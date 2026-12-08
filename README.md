@@ -96,3 +96,58 @@ See [docs/ROADMAP.md](docs/ROADMAP.md). Not yet: building together at a friend's
 GPL-3.0-or-later with the Modding and Linking exceptions; see [LICENSE](LICENSE) and [EXCEPTIONS](EXCEPTIONS).
 
 Fallout 4 is a trademark of Bethesda Softworks LLC. F4Multiplayer is a free fan-made mod, not affiliated with or endorsed by Bethesda Softworks or ZeniMax Media.
+
+## Fallout 4 Online additions (v0.2.0)
+
+Fallout 4 Online is a co-op, PvE-focused fork of F4Multiplayer (GPL-3.0). It is built on F4Multiplayer 0.29.9 and keeps
+that protocol version, so its players can still join each other. These additions only work between Fallout 4 Online
+players. An upstream F4Multiplayer client ignores the new messages.
+
+- **Text chat.** Press **Y** (`iKeyChat` in F4Multiplayer.ini, which you can rebind on the menu's Keybinds page) or
+  choose **Chat** on the F1 menu. Type a line and press Enter to send it. The server passes it on to every player and
+  each line shows on the HUD as "Name: text", then fades. The chat box shows the last lines. The server limits each
+  player to 5 lines per 10 seconds and 160 characters per line, and drops `<` and `>`. A host can mute a player's chat
+  and voice for the session under Host controls > players > Mute.
+- **Trading.** Choose **Trade** on the F1 menu, then pick a player within about 15 m. They get a HUD note and a
+  "Trade request from ..." row on their menu, where they can accept or decline. Each side offers aid, ammo and junk/misc
+  items from the base game and DLC (bobbleheads, magazines, weapons and armor are excluded), plus caps (+10, +100 and
+  +1000 steps). Changing an offer clears both confirmations. When both players confirm, the server does a two-phase
+  swap: it first asks each game to take its own offer out, re-checking the counts. Only if both succeed does it give each
+  side the other's offer. If either side comes up short, each side gets its own offer back, so nothing is duplicated or
+  lost. If the server sends no word within 30 s, the client gives its own offer back too. Either player can cancel at
+  any time before the swap.
+- **Server browser.** Go to F1 > Join > **Server browser**. It lists public Fallout 4 Online sessions from Steam
+  matchmaking lobbies, showing the name, players/max and a [password] tag, with Refresh and Join. A host lists their
+  session with `bPublicLobby = true` and an optional `sLobbyName`. Join by IP address is still on the same page.
+- **Branding.** The menu is titled "Fallout 4 Online". The About page shows the fork credit and an optional community
+  invite from `sDiscordInvite`.
+- **Texts.** The new texts are English only for now (dist/lang/en.txt and en-gb.txt). Other languages fall back to
+  English for them.
+
+## Fallout 4 Online v0.3.0: launcher and online-only play
+
+- **launcher/** contains "Fallout 4 Online.exe", a WinForms app for .NET Framework 4.8. Build it with `launcher\build.cmd`,
+  which uses the C# compiler that ships with Windows. The launcher sits beside `Game\` (a Fallout 4 copy with F4SE)
+  and `MO2\` (a portable Mod Organizer 2 with the profile "Fallout 4 Online"). It keeps a player name and offers
+  **Host Game** (public by default, with an optional name and password), **Join Friend** (a join code or an IP
+  address), **Browse Games** and **Play**. It writes the mod's ini in `MO2\overwrite\F4SE\Plugins` and starts the
+  game through MO2's F4SE entry. Before each launch it also points MO2 at its own folder and limits the profile to
+  the online mod and the Address Library.
+- **bOnlineOnly** (the launcher turns it on): about 5 s after the player is in the world, the mod shows
+  "press F1 for the multiplayer menu - Y to chat". It then hosts (bHost, as upstream), joins the Steam lobby given
+  by **sJoinCode**, or opens the server browser (**bOpenBrowser**).
+- **Join codes** (common/JoinCode.h): a host's Steam lobby id in Crockford base 32, for example `7K2Q-9XA`. A host
+  sees theirs on the HUD and the F1 main page. The game writes it to `F4SE\Plugins\F4Multiplayer_JoinCode.txt`,
+  and the launcher shows it there with a Copy button. Joins go through Steam's relay, so nobody needs port
+  forwarding.
+- See launcher/HOW TO PLAY.txt for setting up a friend.
+
+## Fallout 4 Online v0.3.1: every game open
+
+Every hosted game is always a public Steam lobby, with no password and no join codes, so anyone can join anyone.
+- **Passwords and locks:** sPassword and bPublicLobby are ignored. The hosted server always starts with no password.
+  The F1 Host controls and Settings pages no longer show the lock or password rows, so the host can't set either
+  there. Internally the server still accepts lock and password commands, but nothing in the menus sends them. Kick, ban and mute stay.
+- **Join codes:** no longer shown on the HUD or the F1 menu, and sJoinCode is no longer used.
+- **Launcher:** it now has HOST GAME (always public, with an optional game name), JOIN A GAME (which opens the game
+  list in the game) and PLAY.

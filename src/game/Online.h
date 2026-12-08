@@ -1,0 +1,63 @@
+#pragma once
+
+#include "Protocol.h"
+
+// Fallout 4 Online additions on the game's side: text chat and trading with another player. The server runs the trades
+// (common/TradeBook.h); this keeps our side of them, takes our offer out of our player's inventory when the server says
+// so, and puts in what the server gives. Main thread only.
+namespace Online
+{
+	void SetLocalPlayer(std::uint32_t a_id);
+
+	// ---- chat ----
+	// Sends a line to everyone in the session (our own comes back from the server like everyone's).
+	void SendChat(const std::string& a_text);
+	void ApplyChat(const Protocol::ChatLine& a_line);
+	// The last lines, oldest first ("Name: text"), for the chat box.
+	[[nodiscard]] std::vector<std::string> RecentChat();
+
+	// ---- trading ----
+	struct Tradable
+	{
+		std::uint32_t base = 0;
+		std::string   name;
+		std::uint32_t count = 0;
+	};
+	// What our player carries that may be traded: plain aid, ammo, junk and misc items of the game and its add-ons (no
+	// mods, no legendary effect, no quest items, bobbleheads or magazines). Caps are apart (Caps()).
+	[[nodiscard]] std::vector<Tradable> Tradables();
+	[[nodiscard]] std::uint32_t         Caps();
+	[[nodiscard]] std::string           ItemName(std::uint32_t a_base);
+
+	struct TradeView
+	{
+		std::uint32_t                    tradeId = 0;
+		std::uint32_t                    otherId = 0;
+		bool                             open = false;  // accepted: offers may be made (false: waiting for the other's answer)
+		std::uint32_t                    caps = 0;
+		std::vector<Protocol::TradeItem> mine;
+		std::uint32_t                    theirCaps = 0;
+		std::vector<Protocol::TradeItem> theirs;
+		bool                             mineConfirmed = false;
+		bool                             theirsConfirmed = false;
+		bool                             committing = false;
+	};
+	[[nodiscard]] std::optional<TradeView> Trade();
+	// A request to us that waits for an answer: the trade's id and who asks.
+	[[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> Asked();
+
+	void RequestTrade(std::uint32_t a_other);
+	void AnswerAsked(bool a_accept);
+	// Our offer, whole (replaces what we offered before).
+	void Offer(std::uint32_t a_caps, std::vector<Protocol::TradeItem> a_items);
+	void Confirm();
+	void Cancel();
+	void ApplyTrade(const Protocol::TradeMsg& a_msg);
+
+	// Bumped whenever chat or a trade changes, so a page showing them redraws.
+	[[nodiscard]] std::uint32_t Serial();
+
+	// Every frame: a commit the server never finished is undone after a while.
+	void Frame();
+	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOutgoing();
+}

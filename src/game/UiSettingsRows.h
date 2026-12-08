@@ -245,7 +245,7 @@ namespace UiSettingsRows
 		std::uint32_t Config::Settings::*value;
 		const char*                        key;
 	};
-	inline constexpr std::array<Keybind, 9> KEYBINDS{ {
+	inline constexpr std::array<Keybind, 10> KEYBINDS{ {
 		{ "menu.kb_menu", &Config::Settings::keyMenu, "iKeyMenu" },
 		{ "menu.kb_list", &Config::Settings::keyPlayerList, "iKeyPlayerList" },
 		{ "menu.kb_teleport", &Config::Settings::keyTeleport, "iKeyTeleport" },
@@ -255,11 +255,16 @@ namespace UiSettingsRows
 		{ "menu.kb_cheer", &Config::Settings::keyEmoteCheer, "iKeyEmoteCheer" },
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
 		{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
+		{ "menu.kb_chat", &Config::Settings::keyChat, "iKeyChat" },
 	} };
 	inline constexpr std::array<std::string_view, 4> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses" };
 
 	// Settings left to the ini, each for its reason:
-	inline constexpr std::array<std::string_view, 17> INI_ONLY{
+	inline constexpr std::array<std::string_view, 23> INI_ONLY{
+		// Fallout 4 Online: the server browser's listing and the community link, typed rather than chosen
+		"bPublicLobby", "sLobbyName", "sDiscordInvite",
+		// Fallout 4 Online: what the launcher sets for the next launch
+		"bOnlineOnly", "sJoinCode", "bOpenBrowser",
 		// how the connection is made, for players who know their network (the menu's Join by address joins without them)
 		"sTransport", "iPort", "sServerAddress",
 		// a list of plugin file names and form ids in hex: typed, not chosen

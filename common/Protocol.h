@@ -387,6 +387,8 @@ namespace Protocol
 		kHostCommand = 54,         // the host's own game: kick, ban, unban, lock, unlock or change the password (HostCommand)
 		kRequestHostInfo = 55,     // the host's own game wants the host controls' state (answered with kHostInfo)
 		// 18 and 120 were the ping before version 43, which named only where the sender stood.
+		kChat = 84,                // Fallout 4 Online: a line of text chat the sender typed (ChatLine)
+		kTrade = 85,               // Fallout 4 Online: a step of a trade with another player (TradeMsg)
 		kPing = 56,                // the sender pinged what is under their crosshair: a spot, an NPC, an item or a friend
 		kReportRadiantStart = 58,  // a radiant quest started in the sender's game: who and where it sends them to (RadiantRules)
 		kReportRadiantStage = 59,  // a shared radiant quest reached a new stage in the sender's game
@@ -464,6 +466,8 @@ namespace Protocol
 		kRemoved = 154,           // the host removed you (kicked or banned); the connection closes after it
 		kHostInfo = 155,          // to the host's own game: the session's lock, password and ban list (HostInfo)
 		kPinged = 156,            // another player pinged something
+		kChatRelay = 203,         // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
+		kTradeUpdate = 204,       // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -791,10 +795,12 @@ namespace Protocol
 		kSetPassword = 6,  // password; "" = none
 		kAdmit = 7,        // playerId: a joiner by address who waits (HostInfo::Waiting::id): let in
 		kRefuse = 8,       // playerId: the same, turned away
+		kMute = 9,         // Fallout 4 Online: playerId's text and voice chat is no longer passed on
+		kUnmute = 10,      // Fallout 4 Online: passed on again
 	};
 	[[nodiscard]] constexpr bool IsHostAction(std::uint8_t a_value)
 	{
-		return a_value >= static_cast<std::uint8_t>(HostAction::kKick) && a_value <= static_cast<std::uint8_t>(HostAction::kRefuse);
+		return a_value >= static_cast<std::uint8_t>(HostAction::kKick) && a_value <= static_cast<std::uint8_t>(HostAction::kUnmute);
 	}
 
 	struct HostCommand
@@ -2681,6 +2687,78 @@ namespace Protocol
 		std::uint32_t target = 0;
 		std::uint32_t base = 0;
 		std::string   name;
+	};
+
+	// ---- Fallout 4 Online additions: text chat and trading -------------------------------------------------------
+
+	// Text chat. Client -> server: playerId ignored, text as typed. Server -> client: playerId the sender (0: the server
+	// itself), text cleaned. The server holds a player to CHAT_BURST lines per CHAT_WINDOW and drops longer text.
+	inline constexpr std::size_t MAX_CHAT_LENGTH = 160;
+	inline constexpr std::size_t CHAT_BURST = 5;
+	inline constexpr auto        CHAT_WINDOW = std::chrono::seconds{ 10 };
+	struct ChatLine
+	{
+		std::uint32_t playerId = 0;
+		std::string   text;
+	};
+
+	// Trading between two players, run by the server (common/TradeBook.h). Only plain stackable items (aid, ammo, junk,
+	// misc) and caps are traded: what has mods or a legendary effect is not. The server commits a trade in two steps: each
+	// game is asked to take its own offer out of its inventory (kTake), answers whether all of it was there (kTaken, ok),
+	// and only when both did is each given the other's (kGive); otherwise whoever gave theirs up gets it back (kGive of
+	// its own offer), so nothing is made or lost.
+	enum class TradeOp : std::uint8_t
+	{
+		// client -> server
+		kRequest = 1,   // otherId: ask that player to trade
+		kAccept = 2,    // tradeId: the asked player says yes
+		kDecline = 3,   // tradeId: or no
+		kOffer = 4,     // tradeId, caps, mine: what the sender puts in (replaces their offer; both confirmations reset)
+		kConfirm = 5,   // tradeId: the sender agrees to the offers as they stand
+		kCancel = 6,    // tradeId: either side ends it (before the commit)
+		kTaken = 7,     // tradeId, ok: the sender's game took its offer out (ok), or could not (nothing taken)
+		// server -> client
+		kAsked = 20,     // tradeId, otherId: that player asks us to trade
+		kState = 21,     // tradeId, otherId, caps/mine (ours), theirCaps/theirs, flags: the trade as it stands
+		kTake = 22,      // tradeId, caps/mine: take this out of our player's inventory now and answer kTaken
+		kGive = 23,      // tradeId, caps/mine: put this into our player's inventory
+		kDone = 24,      // tradeId, otherId: the trade went through
+		kCancelled = 25, // tradeId, otherId, reason: it ended without a swap
+	};
+	[[nodiscard]] constexpr bool IsTradeOp(std::uint8_t a_value)
+	{
+		return (a_value >= 1 && a_value <= 7) || (a_value >= 20 && a_value <= 25);
+	}
+	inline constexpr std::size_t   MAX_TRADE_ITEMS = 16;
+	inline constexpr std::uint32_t MAX_TRADE_CAPS = 1'000'000;
+	struct TradeItem
+	{
+		std::uint32_t base = 0;   // the item's base form
+		std::uint32_t count = 0;  // 1 and up
+	};
+	struct TradeMsg
+	{
+		static constexpr std::uint8_t kMineConfirmed = 1;
+		static constexpr std::uint8_t kTheirsConfirmed = 2;
+		static constexpr std::uint8_t kOk = 4;
+
+		TradeOp                op = TradeOp::kRequest;
+		std::uint32_t          tradeId = 0;
+		std::uint32_t          otherId = 0;
+		std::uint32_t          caps = 0;
+		std::vector<TradeItem> mine;
+		std::uint32_t          theirCaps = 0;
+		std::vector<TradeItem> theirs;
+		std::uint8_t           flags = 0;
+		std::uint8_t           reason = 0;  // kCancelled: Protocol::TradeEnd
+	};
+	enum class TradeEnd : std::uint8_t
+	{
+		kCancelled = 0,  // a player cancelled or declined
+		kLeft = 1,       // a player left the session
+		kBusy = 2,       // a player was already trading
+		kShort = 3,      // a game no longer had all it offered
+		kTimeout = 4,    // no answer in time
 	};
 
 	// A line of dialogue. speaker: the NPC who said it (a plugin's reference, or the spawn id of an NPC the sender's game
@@ -6858,6 +6936,86 @@ namespace Protocol
 		if ((msg.cell == 0) == (msg.worldspace == 0) || !PingTargetOk(msg)) {
 			return std::nullopt;
 		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ChatLine& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.Str(a_msg.text, MAX_CHAT_LENGTH);
+		return w.Data();
+	}
+
+	inline std::optional<ChatLine> DecodeChatLine(std::span<const std::uint8_t> a_data)
+	{
+		Reader   r{ a_data };
+		ChatLine msg;
+		r.U8();
+		msg.playerId = r.U32();
+		msg.text = r.Str(MAX_CHAT_LENGTH);
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const TradeMsg& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U8(static_cast<std::uint8_t>(a_msg.op));
+		w.U32(a_msg.tradeId);
+		w.U32(a_msg.otherId);
+		const auto items = [&](std::uint32_t a_caps, const std::vector<TradeItem>& a_items) {
+			w.U32(a_caps);
+			const auto n = (std::min)(a_items.size(), MAX_TRADE_ITEMS);
+			w.U8(static_cast<std::uint8_t>(n));
+			for (std::size_t i = 0; i < n; ++i) {
+				w.U32(a_items[i].base);
+				w.U32(a_items[i].count);
+			}
+		};
+		items(a_msg.caps, a_msg.mine);
+		items(a_msg.theirCaps, a_msg.theirs);
+		w.U8(a_msg.flags);
+		w.U8(a_msg.reason);
+		return w.Data();
+	}
+
+	inline std::optional<TradeMsg> DecodeTradeMsg(std::span<const std::uint8_t> a_data)
+	{
+		Reader   r{ a_data };
+		TradeMsg msg;
+		r.U8();
+		const auto op = r.U8();
+		msg.tradeId = r.U32();
+		msg.otherId = r.U32();
+		bool       good = true;
+		const auto items = [&](std::uint32_t& a_caps, std::vector<TradeItem>& a_items) {
+			a_caps = r.U32();
+			const auto n = r.U8();
+			if (n > MAX_TRADE_ITEMS || a_caps > MAX_TRADE_CAPS) {
+				good = false;
+				return;
+			}
+			for (std::uint8_t i = 0; i < n && r.Ok(); ++i) {
+				TradeItem item;
+				item.base = r.U32();
+				item.count = r.U32();
+				if (item.base == 0 || item.count == 0 || item.count > static_cast<std::uint32_t>(MAX_ITEM_COUNT)) {
+					good = false;
+				}
+				a_items.push_back(item);
+			}
+		};
+		items(msg.caps, msg.mine);
+		items(msg.theirCaps, msg.theirs);
+		msg.flags = r.U8();
+		msg.reason = r.U8();
+		if (!good || !r.Ok() || !r.AtEnd() || !IsTradeOp(op) || msg.reason > static_cast<std::uint8_t>(TradeEnd::kTimeout)) {
+			return std::nullopt;
+		}
+		msg.op = static_cast<TradeOp>(op);
 		return msg;
 	}
 

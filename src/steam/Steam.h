@@ -68,6 +68,25 @@ namespace Steam
 	std::size_t                 RefreshFriends();
 	[[nodiscard]] std::uint32_t PresenceUpdates();
 
+	// Fallout 4 Online: the server browser. RequestLobbies asks Steam for the public Fallout 4 Online sessions (false: no
+	// Steam, or this Steam library can't); the answer comes over the next moment (LobbiesPending until then).
+	struct LobbyInfo
+	{
+		SteamApi::SteamId lobby = 0;
+		std::string       name;
+		int               players = 0;
+		int               maxPlayers = 0;
+		bool              password = false;
+		std::string       version;
+	};
+	bool                                RequestLobbies();
+	[[nodiscard]] bool                  LobbiesPending();
+	[[nodiscard]] std::vector<LobbyInfo> Lobbies();
+	// Our own lobby's listing again (the password or the name changed while we host).
+	void RefreshListing();
+	// Our own lobby while we host it (0: none), and a lobby as a join code and back (JoinCode.h).
+	[[nodiscard]] SteamApi::SteamId OwnLobby();
+
 	// Dev: one line per Steam friend (state, game, lobby, "connect" presence).
 	[[nodiscard]] std::string DescribeFriends();
 

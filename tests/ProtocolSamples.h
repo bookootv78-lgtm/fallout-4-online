@@ -259,6 +259,13 @@ namespace ProtocolSamples
 			s.push_back({ "Ping(item)", Encode(Ping{ 1, 0x0001A2B3, 0, 1.0f, 2.0f, 3.0f, PingKind::kItem, REF_B, 0x00023736, "Stimpak" }, type), D(DecodePing) });
 			s.push_back({ "Ping(player)", Encode(Ping{ 1, 0, 0x3C, 5.0f, 6.0f, 7.0f, PingKind::kPlayer, 2, 0, "" }, type), D(DecodePing) });
 		}
+		for (const auto type : { MT::kChat, MT::kChatRelay }) {
+			s.push_back({ "ChatLine", Encode(ChatLine{ 2, "hello wasteland" }, type), D(DecodeChatLine) });
+		}
+		for (const auto type : { MT::kTrade, MT::kTradeUpdate }) {
+			TradeMsg trade{ TradeOp::kState, 7, 2, 50, { { 0x00023736, 3 } }, 10, { { 0x0001F66A, 20 }, { 0x00059B02, 1 } }, TradeMsg::kMineConfirmed, 0 };
+			s.push_back({ "TradeMsg", Encode(trade, type), D(DecodeTradeMsg) });
+		}
 		for (const auto type : { MT::kReportLine, MT::kLineSpoken }) {
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!" }, type), D(DecodeLine) });
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!", 0x0002A2B3, 1, 0x0002F7A1 }, type), D(DecodeLine) });
@@ -519,6 +526,8 @@ namespace ProtocolSamples
 		case MT::kReportStatus:
 		case MT::kReportTime:
 		case MT::kPing:
+		case MT::kChat:
+		case MT::kTrade:
 		case MT::kReportXp:
 		case MT::kHeartbeat:
 		case MT::kReportQuestDone:
@@ -585,6 +594,8 @@ namespace ProtocolSamples
 		case MT::kPlayerStatus:
 		case MT::kWorldTime:
 		case MT::kPinged:
+		case MT::kChatRelay:
+		case MT::kTradeUpdate:
 		case MT::kPartyXp:
 		case MT::kHeartbeatAck:
 		case MT::kQuestDone:

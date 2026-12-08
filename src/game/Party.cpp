@@ -1084,6 +1084,9 @@ namespace Party
 				case Hotkeys::Action::kEmoteClap:
 					Emote(action == Hotkeys::Action::kEmotePoint ? Protocol::ShotAction::kPoint : action == Hotkeys::Action::kEmoteCheer ? Protocol::ShotAction::kCheer : Protocol::ShotAction::kClap);
 					break;
+				case Hotkeys::Action::kChat:
+					UiPages::OpenChat();  // Fallout 4 Online
+					break;
 				case Hotkeys::Action::kMenu:
 					break;  // handled above
 				}

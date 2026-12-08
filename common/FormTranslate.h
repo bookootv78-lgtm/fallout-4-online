@@ -597,6 +597,23 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kChat:
+		case MessageType::kChatRelay:
+			break;  // Fallout 4 Online: text only
+		case MessageType::kTrade:
+		case MessageType::kTradeUpdate:
+			// Fallout 4 Online: every item or none (a trade that left one out would give or take less than was agreed).
+			Apply<TradeMsg>(a_packet, ctx, DecodeTradeMsg, [&](TradeMsg& m) {
+				for (auto* list : { &m.mine, &m.theirs }) {
+					for (auto& item : *list) {
+						if (!ctx.Key(item.base)) {
+							return false;
+						}
+					}
+				}
+				return true;
+			}, typed);
+			break;
 		case MessageType::kPing:
 		case MessageType::kPinged:
 			Apply<Ping>(a_packet, ctx, DecodePing, [&](Ping& m) { return detail::MapPing(ctx, m); }, typed);

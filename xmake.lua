@@ -12,7 +12,7 @@ if is_plat("windows") then
 end
 
 -- the plugin built for Windows on a Mac (tools/xwin.lua)
-if is_host("macosx") then
+if is_host("macosx", "linux") then
     includes("tools/xwin.lua")
 end
 

@@ -131,8 +131,8 @@ namespace Config
 				detail::ParseInt(value, a_settings.port);
 			} else if (key == "iMaxPlayers") {
 				detail::ParseInt(value, a_settings.maxPlayers);
-			} else if (key == "sPassword") {
-				a_settings.password = value;
+			} else if (key == "sPassword" || key == "bPublicLobby") {
+				// Fallout 4 Online (v0.3.1): every game is open and public: a password or a friends-only listing is ignored.
 			} else if (key == "sAllowedAddresses") {
 				a_settings.allowedAddresses = value;
 			} else if (key == "bFriendlyFire") {
@@ -328,6 +328,20 @@ namespace Config
 				detail::ParseInt(value, a_settings.keyEmoteCheer, 16);
 			} else if (key == "iKeyEmoteClap") {
 				detail::ParseInt(value, a_settings.keyEmoteClap, 16);
+			} else if (key == "iKeyChat") {
+				detail::ParseInt(value, a_settings.keyChat, 16);
+			} else if (key == "bPublicLobby") {
+				a_settings.publicLobby = detail::ParseBool(value);
+			} else if (key == "sLobbyName") {
+				a_settings.lobbyName = value.substr(0, 60);
+			} else if (key == "sDiscordInvite") {
+				a_settings.discordInvite = value.substr(0, 120);
+			} else if (key == "bOnlineOnly") {
+				a_settings.onlineOnly = detail::ParseBool(value);
+			} else if (key == "sJoinCode") {
+				a_settings.joinCode = value.substr(0, 32);
+			} else if (key == "bOpenBrowser") {
+				a_settings.openBrowser = detail::ParseBool(value);
 			} else if (key == "iHangSeconds") {
 				detail::ParseInt(value, a_settings.hangSeconds);
 			} else if (key == "bHangDump") {

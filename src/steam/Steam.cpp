@@ -1,6 +1,7 @@
 #include "steam/Steam.h"
 
 #include "BugReport.h"
+#include "Config.h"
 #include "Redact.h"
 #include "Text.h"
 
@@ -16,6 +17,11 @@ namespace Steam
 		// servers may never be answered, and the host would then never advertise a lobby again.
 		constexpr auto LOBBY_ANSWER_WAIT = 60s;
 		constexpr auto LOBBY_KEY = "f4mp";
+		// Fallout 4 Online: what the server browser lists of a public lobby.
+		constexpr auto LISTED_KEY = "f4o";
+		constexpr auto NAME_KEY = "f4o_name";
+		constexpr auto PASSWORD_KEY = "f4o_pw";
+		constexpr auto VERSION_KEY = "f4o_ver";
 
 		// Steam reports callbacks on the thread that runs SteamAPI_RunCallbacks (the game's main
 		// thread); they're queued and handled in Frame.
@@ -191,6 +197,72 @@ namespace Steam
 			api->SetRichPresence(api->friends, "status", status.c_str());
 		}
 
+		// Fallout 4 Online: our lobby's name, password flag and version for the server browser, and public or friends-only
+		// as bPublicLobby says.
+		void ListLobby()
+		{
+			if (!lobby) {
+				return;
+			}
+			const auto& settings = Config::Get();
+			auto        name = settings.lobbyName.empty() ? PersonaName() : settings.lobbyName;
+			if (name.empty()) {
+				name = "Fallout 4 Online";
+			}
+			api->SetLobbyData(api->matchmaking, lobby, LISTED_KEY, "1");
+			api->SetLobbyData(api->matchmaking, lobby, NAME_KEY, name.c_str());
+			api->SetLobbyData(api->matchmaking, lobby, PASSWORD_KEY, "0");
+			api->SetLobbyData(api->matchmaking, lobby, VERSION_KEY, F4MP_VERSION);
+			if (api->SetLobbyType) {
+				api->SetLobbyType(api->matchmaking, lobby, SteamApi::LOBBY_PUBLIC);  // every game is open (v0.3.1)
+			}
+		}
+
+		std::uint64_t                 lobbyListCall = 0;  // the list asked for and not answered yet (0: none)
+		Clock::time_point             lobbyListAskedAt{};
+		std::vector<Steam::LobbyInfo> lobbyList;
+
+		void PollLobbyList()
+		{
+			if (!lobbyListCall) {
+				return;
+			}
+			bool failed = false;
+			if (!api->IsAPICallCompleted(api->steamUtils, lobbyListCall, &failed)) {
+				if (Clock::now() - lobbyListAskedAt >= 15s) {
+					lobbyListCall = 0;  // no answer: the browser says none were found
+				}
+				return;
+			}
+			std::uint32_t matching = 0;
+			const bool    got = api->GetAPICallResult(api->steamUtils, lobbyListCall, &matching, sizeof(matching), SteamApi::LOBBY_MATCH_LIST, &failed) && !failed;
+			lobbyListCall = 0;
+			lobbyList.clear();
+			if (!got) {
+				Note("the server list could not be fetched");
+				return;
+			}
+			for (int i = 0; i < static_cast<int>((std::min)(matching, 50u)); ++i) {
+				const auto id = api->GetLobbyByIndex(api->matchmaking, i);
+				if (!id) {
+					continue;
+				}
+				const auto       text = [&](const char* a_key) {
+                    const auto value = api->GetLobbyData(api->matchmaking, id, a_key);
+                    return std::string{ value ? value : "" };
+				};
+				Steam::LobbyInfo info;
+				info.lobby = id;
+				info.name = text(NAME_KEY).substr(0, 60);
+				info.players = api->GetNumLobbyMembers(api->matchmaking, id);
+				info.maxPlayers = api->GetLobbyMemberLimit(api->matchmaking, id);
+				info.password = text(PASSWORD_KEY) == "1";
+				info.version = text(VERSION_KEY).substr(0, 16);
+				lobbyList.push_back(std::move(info));
+			}
+			Note(std::format("server list: {} session(s)", lobbyList.size()));
+		}
+
 		bool IsLobbyMember(SteamId a_user)
 		{
 			if (!lobby) {
@@ -240,6 +312,7 @@ namespace Steam
 				}
 				lobby = a_event.lobby;
 				api->SetLobbyData(api->matchmaking, lobby, LOBBY_KEY, "1");
+				ListLobby();
 				AdvertiseLobby();
 				Note(std::format("hosting lobby {}", lobby));
 				LogOverlay("hosting");
@@ -459,6 +532,7 @@ namespace Steam
 		}
 		RecheckUndecided();
 
+		PollLobbyList();  // Fallout 4 Online: the server browser
 		if (creatingLobby && Clock::now() - lobbyAskedAt >= LOBBY_ANSWER_WAIT) {
 			creatingLobby = false;
 			nextLobbyAttempt = {};
@@ -559,6 +633,41 @@ namespace Steam
 	bool LobbyOpen()
 	{
 		return hosting && lobby != 0;
+	}
+
+	bool RequestLobbies()
+	{
+		if (!Available() || !api->RequestLobbyList || !api->steamUtils) {
+			return false;
+		}
+		api->AddRequestLobbyListStringFilter(api->matchmaking, LISTED_KEY, "1", 0);  // k_ELobbyComparisonEqual
+		api->AddRequestLobbyListDistanceFilter(api->matchmaking, SteamApi::LOBBY_DISTANCE_WORLDWIDE);
+		api->AddRequestLobbyListResultCountFilter(api->matchmaking, 50);
+		lobbyListCall = api->RequestLobbyList(api->matchmaking);
+		lobbyListAskedAt = Clock::now();
+		return lobbyListCall != 0;
+	}
+
+	bool LobbiesPending()
+	{
+		return lobbyListCall != 0;
+	}
+
+	std::vector<LobbyInfo> Lobbies()
+	{
+		return lobbyList;
+	}
+
+	SteamApi::SteamId OwnLobby()
+	{
+		return hosting ? lobby : 0;
+	}
+
+	void RefreshListing()
+	{
+		if (Available() && hosting) {
+			ListLobby();
+		}
 	}
 
 	namespace

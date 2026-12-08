@@ -1,4 +1,5 @@
 #include "Server.h"
+#include "TradeBook.h"
 
 #include "AddressAllowList.h"
 #include "BanList.h"
@@ -372,6 +373,9 @@ namespace
 		RateWindow                 rate;
 		std::optional<Protocol::PlayerStatus> status;
 		Clock::time_point          lastPing{};
+		// Fallout 4 Online: text chat. The times of the player's last lines (CHAT_BURST within CHAT_WINDOW), and the host's mute.
+		std::vector<Clock::time_point> chatTimes;
+		bool                           muted = false;
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
@@ -1900,6 +1904,18 @@ void Server::Run()
 		}
 	};
 
+	// Fallout 4 Online: the trades between players (common/TradeBook.h), and the way their messages go out.
+	TradeBook::Book tradeBook;
+	const auto      sendTrades = [&](const std::vector<TradeBook::Out>& a_out) {
+		for (const auto& out : a_out) {
+			for (const auto& [key, other] : players) {
+				if (other.id == out.to && other.welcomed) {
+					send(key, Protocol::Encode(out.msg, Protocol::MessageType::kTradeUpdate), true);
+				}
+			}
+		}
+	};
+
 	// The player is gone: the others are told, the NPCs they ran are free for someone else, and the hits sent to their
 	// game are answered for it.
 	const auto leave = [&](const Player& a_player) {
@@ -1910,6 +1926,7 @@ void Server::Run()
 			}
 			log(std::format("server: player {} left", a_player.id));
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
+			sendTrades(tradeBook.Left(a_player.id));  // Fallout 4 Online
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
 			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
 				log(std::format("server: player {} left within {} s of being sent {} reward(s): sent again when they come back", a_player.id,
@@ -5042,6 +5059,52 @@ void Server::Run()
 		broadcast(Protocol::Encode(*time, Protocol::MessageType::kWorldTime), false, a_player.key);
 	};
 
+	// ---- Fallout 4 Online: text chat and trading ----
+	const auto handleChat = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed) {
+			return;
+		}
+		auto line = Protocol::DecodeChatLine(a_data);
+		if (!line || a_player.muted) {
+			return;
+		}
+		const auto now = Clock::now();
+		std::erase_if(a_player.chatTimes, [&](Clock::time_point a_at) { return now - a_at >= Protocol::CHAT_WINDOW; });
+		if (a_player.chatTimes.size() >= Protocol::CHAT_BURST) {
+			return;  // too many lines too fast: this one is dropped
+		}
+		// Printable text only (no markup the HUD would read), spaces at the ends trimmed.
+		std::string text;
+		for (const unsigned char c : line->text) {
+			if (c >= 0x20 && c != 0x7F && c != '<' && c != '>') {
+				text.push_back(static_cast<char>(c));
+			}
+		}
+		const auto first = text.find_first_not_of(' ');
+		if (first == std::string::npos) {
+			return;
+		}
+		text = text.substr(first, text.find_last_not_of(' ') - first + 1);
+		if (text.size() > Protocol::MAX_CHAT_LENGTH) {
+			text.resize(Protocol::MAX_CHAT_LENGTH);
+		}
+		a_player.chatTimes.push_back(now);
+		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, text }, Protocol::MessageType::kChatRelay), true, 0);
+	};
+	const auto handleTrade = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		const auto msg = Protocol::DecodeTradeMsg(a_data);
+		if (!msg) {
+			return;
+		}
+		sendTrades(tradeBook.Handle(a_player.id, *msg, Clock::now(), [&](std::uint32_t a_id) {
+			const auto other = playerById(a_id);
+			return other && other->welcomed;
+		}));
+	};
+
 	const auto handlePing = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		const auto now = Clock::now();
 		if (!allowEvent(a_player) || now - a_player.lastPing < Protocol::PING_SERVER_GAP) {
@@ -5415,7 +5478,7 @@ void Server::Run()
 
 	// Voice goes to everyone else; each listener sets the volume by distance.
 	const auto handleVoice = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if (!a_player.welcomed) {
+		if (!a_player.welcomed || a_player.muted) {  // Fallout 4 Online: the host's mute
 			return;
 		}
 		a_player.rate.Roll(Clock::now());
@@ -5861,6 +5924,13 @@ void Server::Run()
 			return decideJoin(a_command.playerId, true, a_by);
 		case HostAction::kRefuse:
 			return decideJoin(a_command.playerId, false, a_by);
+		case HostAction::kMute:
+		case HostAction::kUnmute:
+			if (const auto target = playerById(a_command.playerId); target && !target->local) {
+				target->muted = a_command.action == HostAction::kMute;
+				log(std::format("server: player {} {} by {}", target->id, target->muted ? "muted" : "unmuted", a_by));
+			}
+			return Protocol::HostResult::kNone;
 		}
 		return Protocol::HostResult::kNone;
 	};
@@ -6293,6 +6363,12 @@ void Server::Run()
 		case MessageType::kPing:
 			handlePing(a_player, a_data);
 			break;
+		case MessageType::kChat:
+			handleChat(a_player, a_data);
+			break;
+		case MessageType::kTrade:
+			handleTrade(a_player, a_data);
+			break;
 		case MessageType::kReportLine:
 			handleLine(a_player, a_data);
 			break;
@@ -6533,6 +6609,7 @@ void Server::Run()
 		}
 		nextTick = now + TICK_INTERVAL;
 		++tick;
+		sendTrades(tradeBook.Tick(now));  // Fallout 4 Online: trades that waited too long
 		{
 			// Companions held for players gone CompanionBook::HOLD are free (a second's lateness is nothing to a 5-minute hold).
 			std::vector<CompanionBook::Change> freed;

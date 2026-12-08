@@ -15,6 +15,7 @@ namespace Hotkeys
 		kEmotePoint,    // pressed: emotes, played on your stand-in for others
 		kEmoteCheer,
 		kEmoteClap,
+		kChat,          // pressed: Fallout 4 Online's chat box
 	};
 
 	// Actions triggered since the last call. Call once per frame from the main thread.

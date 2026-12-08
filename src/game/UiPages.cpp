@@ -1,4 +1,5 @@
 #include "game/UiPages.h"
+#include "game/Online.h"
 
 #include "BugReport.h"
 #include "Config.h"
@@ -45,7 +46,7 @@ namespace UiPages
 	namespace
 	{
 		constexpr std::size_t MAX_BUTTONS = 4;  // what MessageMenuManager::Create takes
-		constexpr auto        HEADER = "F4Multiplayer";
+		constexpr auto        HEADER = "Fallout 4 Online";  // Fallout 4 Online: the name the player sees
 
 		// A button and what it does. The action runs on the main thread in Frame, after the box has
 		// closed; an empty action just closes the menu.
@@ -105,7 +106,8 @@ namespace UiPages
 			kNone,
 			kPassword,
 			kAddress,
-			kAllow
+			kAllow,
+			kChat  // Fallout 4 Online
 		};
 		Typing              typing = Typing::kNone;
 		std::string         typedAddress;  // the address dialog's text so far: whole in its box, nowhere else, never logged
@@ -163,6 +165,16 @@ namespace UiPages
 		}
 
 		bool mainShowing = false;  // the main page is the one showing
+		// Fallout 4 Online: the chat, trade or server browser page, redrawn when what it shows changes (Frame).
+		struct LivePage
+		{
+			std::function<void()>          show;
+			std::function<std::uint64_t()> stamp;
+			std::uint64_t                  last = 0;
+		};
+		std::optional<LivePage> livePage;
+		std::vector<std::uint32_t> mutedPlayers;  // muted by us as host (for the button's label)
+		Clock::time_point       nextLiveCheck{};
 		int listeningFor = -1;     // the Keybinds row waiting for its key
 		bool modsShowing = false;  // the Mods page is the one showing, in the panel
 		std::string modsBody;      // what it says, to redraw when the host's answer changes that
@@ -172,6 +184,7 @@ namespace UiPages
 		{
 			auto page = std::exchange(nextPage, {});
 			mainShowing = false;  // ShowMainPage says so after this
+			livePage.reset();     // the Fallout 4 Online pages say so after this
 			listeningFor = -1;    // ShowKeybinds says so after this
 			modsShowing = false;  // ShowMods says so after this
 			// The panel: no limit on buttons, and the first, the page's way back (see ShowPaged), is Esc rather than a row.
@@ -752,9 +765,24 @@ namespace UiPages
 				return;
 			}
 			const auto removed = [a_id, name](bool a_ban) { return RemovePlayer(a_id, name, a_ban, [] { ShowHostPlayers(0); }); };
+			// Fallout 4 Online: mute their chat (and voice) for this session.
+			const bool muted = std::ranges::contains(mutedPlayers, a_id);
+			const auto mute = [a_id, name, muted] {
+				if (Session::SendHostCommand({ muted ? Protocol::HostAction::kUnmute : Protocol::HostAction::kMute, a_id })) {
+					if (muted) {
+						std::erase(mutedPlayers, a_id);
+					} else {
+						mutedPlayers.push_back(a_id);
+					}
+					Hud::Notify(Text::Format(muted ? "chat.unmuted" : "chat.muted", { { "player", name } }));
+				}
+				nextPage.keepRow = true;
+				ShowHostPlayer(a_id);
+			};
 			Show(name + "\n" + Text::Get("menu.hc_kick_hint") + "\n" + Text::Get("menu.hc_ban_hint"),
 				{ { Text::Get("menu.back"), [] { ShowHostPlayers(0); } }, { Text::Format("menu.hc_kick", { { "player", name } }), removed(false) },
-					{ Text::Format("menu.hc_ban", { { "player", name } }), removed(true) } });
+					{ Text::Format("menu.hc_ban", { { "player", name } }), removed(true) },
+					{ Text::Format(muted ? "chat.unmute_row" : "chat.mute_row", { { "player", name } }), mute, Text::Get("chat.mute_hint") } });
 		}
 
 		// Everyone else in the session, a button each.
@@ -992,22 +1020,15 @@ namespace UiPages
 			const auto directLine = status.direct && status.steam ? DirectLine(*info) : std::string{};
 			const auto allowed = AllowList().Ranges().size();
 			const auto allowLine = allowed == 0 ? Text::Get("menu.allow_row_all") : Text::Format("menu.allow_row_n", { { "n", allowed } });
+			(void)lockLine;  // Fallout 4 Online: no lock or password controls, every game is open
 			const auto body = inPanel ? std::string{} :
-			                            lockLine + "\n" + PasswordLine(*info) + "\n" + bansLine + "\n" + allowLine + (directLine.empty() ? "" : "\n" + directLine);
+			                            bansLine + "\n" + allowLine + (directLine.empty() ? "" : "\n" + directLine);
 			std::vector<Button> entries;
 			if (!info->waiting.empty()) {
 				// First, so the host sees it: someone by address waits to be let in.
 				entries.push_back({ Text::Format("menu.join_asks", { { "n", info->waiting.size() } }), [] { ShowJoinWaiting(0); }, Text::Get("menu.join_pick") });
 			}
 			entries.push_back({ Text::Format("menu.hc_players", { { "n", others } }), [] { ShowHostPlayers(0); }, Text::Get("menu.hc_pick_player") });
-			entries.push_back({ Text::Get(info->locked ? "menu.hc_unlock" : "menu.hc_lock"), [locked = info->locked, a_page] {
-								   HostDo({ locked ? Protocol::HostAction::kUnlock : Protocol::HostAction::kLock }, [a_page] {
-									   nextPage.keepRow = true;
-									   ShowHostControls(a_page);
-								   });
-							   },
-				lockLine });
-			entries.push_back({ Text::Get("menu.hc_password_button"), ShowHostPassword, PasswordLine(*info) });
 			entries.push_back({ Text::Format("menu.hc_bans", { { "n", info->bans } }), [] { ShowBans(0); }, bansLine });
 			entries.push_back({ allowLine, [] { ShowAllowList(0); }, Text::Get("menu.allow_hint") });
 			if (status.steam) {
@@ -1020,6 +1041,15 @@ namespace UiPages
 		}
 
 		void ShowMainPage(std::size_t a_page);
+		// Fallout 4 Online pages.
+		void ShowChatInput();
+		void ShowTrade(std::size_t a_page);
+		void ShowTradeAsked();
+		void ShowTradeItems(std::size_t a_page);
+		void ShowBrowser(std::size_t a_page);
+		void ShowJoinByAddress(bool a_reveal);
+		bool chatOnOpen = false;  // the chat key opened the panel: the chat box, not the main page
+		bool browserOnOpen = false;  // online only (bOpenBrowser): the server browser, not the main page
 
 		void ShowMain()
 		{
@@ -1063,6 +1093,8 @@ namespace UiPages
 			if (body.empty()) {
 				body = Text::Get("menu.about_missing");
 			}
+			// Fallout 4 Online: who we are, and the community's Discord from the ini (sDiscordInvite).
+			body = Text::Get("about.fork") + "\n" + (Config::Get().discordInvite.empty() ? std::string{} : Text::Format("about.discord", { { "invite", Config::Get().discordInvite } }) + "\n") + "\n" + body;
 			nextPage.framed = true;
 			std::vector<Button> rows{ { Text::Get("menu.back"), ShowMain } };
 			if (inPanel && !ReleaseNotes().empty()) {
@@ -1070,6 +1102,291 @@ namespace UiPages
 			}
 			rows.push_back({ Text::Get("menu.bug_report"), WriteBugReport, Text::Get("menu.bug_report_hint") });
 			Show(body, std::move(rows));
+		}
+
+		// ---- Fallout 4 Online: chat, trading and the server browser ----
+
+		std::string                typedChat;     // the chat line being typed
+		Clock::time_point          tradeOpeningUntil{};  // accepted a trade: "opening" until the server's state comes
+
+		void Live(void (*a_show)(), std::function<std::uint64_t()> a_stamp)
+		{
+			const auto stamp = a_stamp();
+			livePage = LivePage{ a_show, std::move(a_stamp), stamp };
+		}
+
+		std::uint64_t OnlineStamp()
+		{
+			return Online::Serial();
+		}
+
+		void ShowChatInput()
+		{
+			std::string body;
+			for (const auto& line : Online::RecentChat()) {
+				body += line + "\n";
+			}
+			if (body.empty()) {
+				body = Text::Get("chat.empty");
+			}
+			std::vector<Button> rows{ { Text::Get("menu.close"), [] { typedChat.clear(); } } };
+			rows.push_back({ Text::Get("chat.send"), [] {
+								Online::SendChat(std::exchange(typedChat, {}));
+							},
+				Text::Get("chat.send_hint") });
+			nextPage.input = true;
+			nextPage.inputText = typedChat;
+			ShowDialog(Text::Get("chat.title"), body, std::move(rows));
+			typing = Typing::kChat;
+			UiPanel::CaptureText(true);
+			Live(ShowChatInput, OnlineStamp);
+		}
+
+		bool AddChatTyped(std::string& a_typed, std::uint32_t a_character)
+		{
+			if (a_character < 0x20 || a_character > 0x7E || a_character == '<' || a_character == '>' || a_typed.size() >= Protocol::MAX_CHAT_LENGTH) {
+				return false;
+			}
+			a_typed.push_back(static_cast<char>(a_character));
+			return true;
+		}
+
+		std::string DescribeOffer(std::uint32_t a_caps, const std::vector<Protocol::TradeItem>& a_items)
+		{
+			std::string out;
+			if (a_caps > 0) {
+				out = Text::Format("trade.caps_n", { { "n", a_caps } });
+			}
+			for (const auto& item : a_items) {
+				out += (out.empty() ? "" : ", ") + std::format("{} x{}", Online::ItemName(item.base), item.count);
+			}
+			return out.empty() ? Text::Get("trade.nothing") : out;
+		}
+
+		void ShowTradeAsked()
+		{
+			const auto asked = Online::Asked();
+			if (!asked) {
+				ShowMain();
+				return;
+			}
+			const auto name = RemotePlayers::NameOf(asked->second);
+			ShowDialog(Text::Get("trade.title"), Text::Format("trade.asked_body", { { "player", name } }),
+				{ { Text::Get("menu.back"), ShowMain },
+					{ Text::Get("trade.accept"), [] {
+						 Online::AnswerAsked(true);
+						 tradeOpeningUntil = Clock::now() + 5s;
+						 ShowTrade(0);
+					 } },
+					{ Text::Get("trade.decline"), [] {
+						 Online::AnswerAsked(false);
+						 ShowMain();
+					 } } });
+		}
+
+		// Players near enough to trade with (about 15 m, in the same place).
+		std::vector<RemotePlayers::Info> TradePartners()
+		{
+			std::vector<RemotePlayers::Info> out;
+			const auto                       player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return out;
+			}
+			const auto here = player->data.location;
+			for (auto& other : RemotePlayers::List()) {
+				const auto there = RemotePlayers::PositionIn(other.id, player->parentCell);
+				if (!there) {
+					continue;
+				}
+				const float dx = there->x - here.x, dy = there->y - here.y, dz = there->z - here.z;
+				if (dx * dx + dy * dy + dz * dz <= 1000.0f * 1000.0f) {
+					out.push_back(std::move(other));
+				}
+			}
+			return out;
+		}
+
+		void ShowTradeItems(std::size_t a_page)
+		{
+			const auto trade = Online::Trade();
+			if (!trade || !trade->open) {
+				ShowTrade(0);
+				return;
+			}
+			std::vector<Button> entries;
+			for (const auto& item : Online::Tradables()) {
+				const auto offered = std::ranges::find(trade->mine, item.base, &Protocol::TradeItem::base);
+				const bool in = offered != trade->mine.end();
+				entries.push_back({ item.name,
+					[base = item.base, count = item.count, in, a_page] {
+						auto now = Online::Trade();
+						if (!now) {
+							ShowTrade(0);
+							return;
+						}
+						auto items = now->mine;
+						if (in) {
+							std::erase_if(items, [base](const Protocol::TradeItem& a_item) { return a_item.base == base; });
+						} else {
+							items.push_back({ base, count });
+						}
+						Online::Offer(now->caps, std::move(items));
+						nextPage.keepRow = true;
+						ShowTradeItems(a_page);
+					},
+					Text::Get(in ? "trade.item_remove_hint" : "trade.item_add_hint"), in ? Text::Format("trade.offered_n", { { "n", offered->count } }) : std::format("x{}", item.count) });
+			}
+			const auto body = entries.empty() ? Text::Get("trade.no_items") : Text::Get("trade.items_body");
+			ShowPaged(body, std::move(entries), a_page, ShowTradeItems, { Text::Get("menu.back"), [] { ShowTrade(0); } });
+			Live([] { ShowTradeItems(0); }, OnlineStamp);
+		}
+
+		void ShowTradeRedraw()
+		{
+			ShowTrade(0);
+		}
+
+		void ShowTrade(std::size_t a_page)
+		{
+			const auto trade = Online::Trade();
+			if (!trade) {
+				if (Clock::now() < tradeOpeningUntil) {
+					Show(Text::Get("trade.opening"), { { Text::Get("menu.back"), ShowMain } });
+					Live(ShowTradeRedraw, OnlineStamp);
+					return;
+				}
+				std::vector<Button> entries;
+				for (const auto& other : TradePartners()) {
+					entries.push_back({ other.name, [id = other.id] {
+										   Online::RequestTrade(id);
+										   ShowMain();
+									   } });
+				}
+				ShowPaged(entries.empty() ? Text::Get("trade.nobody_near") : Text::Get("trade.pick"), std::move(entries), a_page, ShowTrade, { Text::Get("menu.back"), ShowMain });
+				return;
+			}
+			const auto name = RemotePlayers::NameOf(trade->otherId);
+			if (!trade->open) {
+				Show(Text::Format("trade.waiting", { { "player", name } }), { { Text::Get("menu.back"), ShowMain }, { Text::Get("trade.cancel"), [] {
+																													 Online::Cancel();
+																													 ShowMain();
+																												 } } });
+				Live(ShowTradeRedraw, OnlineStamp);
+				return;
+			}
+			const auto ready = [](bool a_confirmed) { return Text::Get(a_confirmed ? "trade.ready" : "trade.not_ready"); };
+			const auto body = Text::Format("trade.with", { { "player", name } }) + "\n" + Text::Format("trade.yours", { { "offer", DescribeOffer(trade->caps, trade->mine) }, { "state", ready(trade->mineConfirmed) } }) +
+			                  "\n" + Text::Format("trade.theirs", { { "player", name }, { "offer", DescribeOffer(trade->theirCaps, trade->theirs) }, { "state", ready(trade->theirsConfirmed) } }) +
+			                  (trade->committing ? "\n" + Text::Get("trade.committing") : std::string{});
+			std::vector<Button> entries;
+			const auto          caps = [](std::int64_t a_add) {
+                return [a_add] {
+                    if (const auto now = Online::Trade()) {
+                        const auto next = a_add == 0 ? 0 : std::clamp<std::int64_t>(static_cast<std::int64_t>(now->caps) + a_add, 0, (std::min<std::int64_t>)(Online::Caps(), Protocol::MAX_TRADE_CAPS));
+                        Online::Offer(static_cast<std::uint32_t>(next), now->mine);
+                    }
+                    nextPage.keepRow = true;
+                    ShowTrade(0);
+                };
+			};
+			if (!trade->committing) {
+				entries.push_back({ Text::Get("trade.add_items"), [] { ShowTradeItems(0); }, Text::Get("trade.add_items_hint") });
+				entries.push_back({ Text::Get("trade.caps_10"), caps(10), {}, Text::Format("trade.caps_have", { { "n", Online::Caps() } }) });
+				entries.push_back({ Text::Get("trade.caps_100"), caps(100) });
+				entries.push_back({ Text::Get("trade.caps_1000"), caps(1000) });
+				entries.push_back({ Text::Get("trade.caps_clear"), caps(0) });
+				entries.push_back({ Text::Get("trade.confirm"), [] {
+									   Online::Confirm();
+									   nextPage.keepRow = true;
+									   ShowTrade(0);
+								   },
+					Text::Get("trade.confirm_hint") });
+				entries.push_back({ Text::Get("trade.cancel"), [] {
+									   Online::Cancel();
+									   ShowMain();
+								   } });
+			}
+			ShowPaged(body, std::move(entries), a_page, ShowTrade, { Text::Get("menu.back"), ShowMain });
+			Live(ShowTradeRedraw, OnlineStamp);
+		}
+
+		void ShowBrowserRedraw()
+		{
+			ShowBrowser(0);
+		}
+
+		void ShowBrowser(std::size_t a_page)
+		{
+			std::vector<Button> entries;
+			entries.push_back({ Text::Get("browser.refresh"), [] {
+								   Steam::RequestLobbies();
+								   nextPage.keepRow = true;
+								   ShowBrowser(0);
+							   } });
+			std::string body;
+			const auto  lobbies = Steam::Lobbies();
+			if (!Steam::Available()) {
+				body = Text::Get("menu.steam_missing");
+			} else if (Steam::LobbiesPending()) {
+				body = Text::Get("browser.looking");
+			} else if (lobbies.empty()) {
+				body = Text::Get("browser.none");
+			} else {
+				body = Text::Format("browser.found", { { "n", lobbies.size() } });
+			}
+			for (const auto& lobby : lobbies) {
+				const auto label = (lobby.name.empty() ? Text::Get("browser.unnamed") : lobby.name);
+				const bool sameVersion = lobby.version == F4MP_VERSION;
+				entries.push_back({ label,
+					[id = lobby.lobby, name = lobby.name] {
+						Steam::Join(id);
+						Hud::Notify(Text::Format("menu.joining_host", { { "player", name } }));
+					},
+					sameVersion ? Text::Get("browser.join_hint") : Text::Format("browser.version_hint", { { "version", lobby.version } }),
+					std::format("{}/{}", lobby.players, lobby.maxPlayers) });
+			}
+			entries.push_back({ Text::Get("menu.join_by_address"), [] { ShowJoinByAddress(false); }, Text::Get("browser.ip_hint") });
+			ShowPaged(body, std::move(entries), a_page, ShowBrowser, { Text::Get("menu.back"), [] { ShowJoin(0); } });
+			Live(ShowBrowserRedraw, [] { return static_cast<std::uint64_t>(Steam::LobbiesPending()) + 2 * Steam::Lobbies().size(); });
+		}
+
+		// Fallout 4 Online, online only (bOnlineOnly, set by the launcher): once the player is in the world for a moment,
+		// say how to open the menu, and join the launcher's join code or open the server browser (hosting is bHost's,
+		// as upstream). While we host, our join code is said once and kept in a file the launcher shows.
+		void AutoOnline()
+		{
+			static bool              done = false;
+			static Clock::time_point inWorldSince{};
+				const auto&              settings = Config::Get();
+			if (done) {
+				return;
+			}
+			if (!settings.onlineOnly) {
+				done = true;
+				return;
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !player->parentCell) {
+				inWorldSince = {};
+				return;
+			}
+			if (inWorldSince == Clock::time_point{}) {
+				inWorldSince = Clock::now();
+			}
+			if (Clock::now() - inWorldSince < 5s) {
+				return;
+			}
+			done = true;
+			Hud::Notify(Text::Format("online.hint", { { "menu", UiKeyNames::Display(settings.keyMenu) }, { "chat", UiKeyNames::Display(settings.keyChat) } }));
+			if (settings.host) {
+				REX::INFO("Online only: hosting (bHost)");
+				return;
+			}
+			if (settings.openBrowser && !UiPanel::Showing()) {
+				Steam::RequestLobbies();
+				browserOnOpen = true;
+				OpenFromKey();
+			}
 		}
 
 		// The main page in the panel stays true: redrawn when what it says changes (the second it's seen, not at once).
@@ -1109,6 +1426,14 @@ namespace UiPages
 			} else {
 				entries.push_back({ Text::Get("menu.host"), Host });
 				entries.push_back({ Text::Get("menu.join"), [] { RequestJoin(0); } });
+			}
+			// Fallout 4 Online: chat and trading, in a session.
+			if (inPanel && (status.hosting || status.link == Session::Status::Link::kJoined)) {
+				if (const auto asked = Online::Asked()) {
+					entries.insert(entries.begin(), { Text::Format("trade.asked_row", { { "player", RemotePlayers::NameOf(asked->second) } }), ShowTradeAsked });
+				}
+				entries.push_back({ Text::Get("chat.row"), ShowChatInput, Text::Format("chat.row_hint", { { "key", UiKeyNames::Display(Config::Get().keyChat) } }) });
+				entries.push_back({ Text::Get("trade.row"), [] { ShowTrade(0); }, Text::Get("trade.row_hint") });
 			}
 			entries.push_back({ Text::Get("menu.settings"), [] { ShowSettings(0); } });
 			if (inPanel) {
@@ -1274,6 +1599,11 @@ namespace UiPages
 								   } });
 			}
 			if (inPanel) {
+				entries.push_back({ Text::Get("browser.row"), [] {
+									   Steam::RequestLobbies();
+									   ShowBrowser(0);
+								   },
+					Text::Get("browser.row_hint") });  // Fallout 4 Online
 				entries.push_back({ Text::Get("menu.join_by_address"), [] { ShowJoinByAddress(false); } });
 			} else {
 				// The message box can't type: it takes the two most recent addresses.
@@ -1471,9 +1801,6 @@ namespace UiPages
 			for (const auto group : UiSettingsRows::OWN_PAGES) {
 				entries.push_back({ Text::Get(UiSettingsRows::PageName(group)), [group] { ShowGroup(group, 0); } });
 			}
-			if (inPanel) {
-				entries.push_back({ Text::Get("menu.hc_password_button"), ShowPasswordPage, Text::Get("menu.pw_setting_hint") });
-			}
 			entries.push_back({ Text::Get("menu.session_options"), [] { ShowSessionOptions(0); }, inPanel ? Text::Get("menu.session_options_what") : std::string{} });
 			ShowPaged(Text::Get("menu.settings_saved"), std::move(entries), a_page, ShowSettings, { Text::Get("menu.back"), ShowMain });
 		}
@@ -1522,7 +1849,24 @@ namespace UiPages
 			return;
 		}
 		pendingHost.reset();
+		if (std::exchange(chatOnOpen, false)) {
+			ShowChatInput();
+			return;
+		}
+		if (std::exchange(browserOnOpen, false)) {
+			ShowBrowser(0);
+			return;
+		}
 		ShowMain();
+	}
+
+	void OpenChat()
+	{
+		if (UiPanel::Showing()) {
+			return;
+		}
+		chatOnOpen = true;
+		OpenFromKey();
 	}
 
 	void PanelPress(std::uint32_t a_serial, std::uint32_t a_row)
@@ -1569,6 +1913,19 @@ namespace UiPages
 		if (!inPanel || typing == Typing::kNone) {
 			return;
 		}
+		if (typing == Typing::kChat) {  // Fallout 4 Online
+			if (a_key == UiKeyNames::BACKSPACE) {
+				if (typedChat.empty()) {
+					return;
+				}
+				typedChat.pop_back();
+			} else if (!AddChatTyped(typedChat, a_character)) {
+				return;
+			}
+			nextPage.keepRow = true;
+			ShowChatInput();
+			return;
+		}
 		if (typing == Typing::kAllow) {
 			if (a_key == UiKeyNames::BACKSPACE) {
 				if (typedAllow.empty()) {
@@ -1606,6 +1963,14 @@ namespace UiPages
 			return;
 		}
 		const auto text = ReadClipboard();  // nothing of it is logged
+		if (typing == Typing::kChat) {  // Fallout 4 Online: the first line, what fits
+			for (const unsigned char c : std::string_view{ text }.substr(0, text.find_first_of("\r\n"))) {
+				AddChatTyped(typedChat, c);
+			}
+			nextPage.keepRow = true;
+			ShowChatInput();
+			return;
+		}
 		if (typing == Typing::kAddress) {
 			const auto address = UiAddressEntry::FromClipboard(text);
 			nextPage.keepRow = true;
@@ -1707,11 +2072,20 @@ namespace UiPages
 			UiPanel::Close();
 		}
 		wasDown = down;
+		AutoOnline();  // Fallout 4 Online
 		if (std::exchange(keyWaiting, false)) {
 			UiPanel::OpenCentered();
 		}
 		if (std::exchange(openWaiting, false)) {
 			pendingHost.reset();
+			if (std::exchange(chatOnOpen, false)) {
+				ShowChatInput();
+				return;
+			}
+			if (std::exchange(browserOnOpen, false)) {
+				ShowBrowser(0);
+				return;
+			}
 			ShowMain();
 			return;  // a press from the page that was up before is stale by now
 		}
@@ -1758,6 +2132,14 @@ namespace UiPages
 				if (!diff || ModDiff::Pages(*diff, ALL_NAMES).front() != modsBody) {
 					nextPage.keepRow = true;
 					ShowMods(0);
+				}
+			}
+			if (inPanel && livePage && !pendingJoin && !pendingHost && Clock::now() >= nextLiveCheck) {
+				nextLiveCheck = Clock::now() + 250ms;
+				if (livePage->stamp() != livePage->last) {
+					const auto show = livePage->show;
+					nextPage.keepRow = true;
+					show();
 				}
 			}
 			if (inPanel && mainShowing && !pendingJoin && !pendingHost && Clock::now() >= nextMainCheck) {

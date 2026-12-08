@@ -201,7 +201,22 @@ namespace SteamApi
 		std::uint32_t (*GetAppID)(void*) = nullptr;
 		bool (*IsOverlayEnabled)(void*) = nullptr;
 		bool (*IsSteamRunningOnSteamDeck)(void*) = nullptr;
+
+		// Fallout 4 Online: the server browser (public lobbies), optional: RequestLobbyList is nullptr if this Steam
+		// library lacks any of them (or steamUtils is missing: the list's answer is polled through it).
+		std::uint64_t (*RequestLobbyList)(void*) = nullptr;
+		SteamId (*GetLobbyByIndex)(void*, int) = nullptr;
+		void (*AddRequestLobbyListStringFilter)(void*, const char*, const char*, int) = nullptr;
+		void (*AddRequestLobbyListDistanceFilter)(void*, int) = nullptr;
+		void (*AddRequestLobbyListResultCountFilter)(void*, int) = nullptr;
+		int (*GetLobbyMemberLimit)(void*, SteamId) = nullptr;
+		bool (*SetLobbyType)(void*, SteamId, int) = nullptr;
+		bool (*IsAPICallCompleted)(void*, std::uint64_t, bool*) = nullptr;
+		bool (*GetAPICallResult)(void*, std::uint64_t, void*, int, int, bool*) = nullptr;
 	};
+	constexpr int LOBBY_PUBLIC = 2;
+	constexpr int LOBBY_MATCH_LIST = 510;  // LobbyMatchList_t: { uint32 lobbiesMatching }
+	constexpr int LOBBY_DISTANCE_WORLDWIDE = 3;
 
 	constexpr int VOICE_OK = 0;
 	constexpr int VOICE_NO_DATA = 3;

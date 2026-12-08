@@ -1,4 +1,5 @@
 ﻿#include "net/Session.h"
+#include "game/Online.h"
 
 #include "BugReport.h"
 #include "Config.h"
@@ -663,6 +664,7 @@ namespace Session
 					localId = msg->playerId;
 					NpcSync::SetLocalPlayer(localId);
 					Party::SetLocalPlayer(localId);
+					Online::SetLocalPlayer(localId);  // Fallout 4 Online
 					RadiantSync::SetLocalPlayer(localId);
 					EncounterRuns::SetLocalPlayer(localId);
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
@@ -1037,6 +1039,16 @@ namespace Session
 					Party::ApplyPing(*msg);
 				}
 				break;
+			case MessageType::kChatRelay:  // Fallout 4 Online
+				if (const auto msg = Protocol::DecodeChatLine(a_data)) {
+					Online::ApplyChat(*msg);
+				}
+				break;
+			case MessageType::kTradeUpdate:  // Fallout 4 Online
+				if (const auto msg = Protocol::DecodeTradeMsg(a_data)) {
+					Online::ApplyTrade(*msg);
+				}
+				break;
 			case MessageType::kPartyXp:
 				if (const auto msg = Protocol::DecodeXpGain(a_data)) {
 					Party::ApplyXp(*msg);
@@ -1381,6 +1393,7 @@ namespace Session
 			DeathDrops::Reset();
 			RackDisplays::Reset();
 			RadiantSync::SetLocalPlayer(0);
+			Online::SetLocalPlayer(0);  // Fallout 4 Online
 			EncounterRuns::SetLocalPlayer(0);
 			Storage::OnDisconnected();  // before WorldSync forgets: the session's things leave a friend's copy we view
 			RemotePlayers::RemoveAll();
@@ -1606,7 +1619,7 @@ namespace Session
 		Server::Options options;
 		options.port = settings.port;
 		options.maxPlayers = settings.maxPlayers;
-		options.password = settings.password;
+		options.password.clear();  // Fallout 4 Online: every game is open
 		options.allowedAddresses = settings.allowedAddresses;
 		options.approveJoins = true;  // a joiner by address waits for our word; Steam friends are not asked about
 		// With Steam, friends never connect over UDP, so only our own game may (no firewall prompt).
@@ -2184,6 +2197,12 @@ namespace Session
 			WorldClock::Frame();
 		}
 		for (auto& packet : Party::TakeOutgoing()) {
+			if (welcomed) {
+				SendOut(std::move(packet), true);
+			}
+		}
+		Online::Frame();  // Fallout 4 Online: chat and trades
+		for (auto& packet : Online::TakeOutgoing()) {
 			if (welcomed) {
 				SendOut(std::move(packet), true);
 			}

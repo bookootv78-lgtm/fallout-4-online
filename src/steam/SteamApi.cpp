@@ -115,6 +115,19 @@ namespace SteamApi
 		const bool diagnostics = Resolve(module, "SteamAPI_SteamUtils_v010", steamUtils) && Resolve(module, "SteamAPI_ISteamUtils_GetAppID", api.GetAppID) &&
 		                         Resolve(module, "SteamAPI_ISteamUtils_IsOverlayEnabled", api.IsOverlayEnabled);
 		Resolve(module, "SteamAPI_ISteamUtils_IsSteamRunningOnSteamDeck", api.IsSteamRunningOnSteamDeck);
+		// Fallout 4 Online: the server browser.
+		const bool browser = diagnostics && Resolve(module, "SteamAPI_ISteamMatchmaking_RequestLobbyList", api.RequestLobbyList) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_GetLobbyByIndex", api.GetLobbyByIndex) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter", api.AddRequestLobbyListStringFilter) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter", api.AddRequestLobbyListDistanceFilter) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter", api.AddRequestLobbyListResultCountFilter) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit", api.GetLobbyMemberLimit) &&
+		                     Resolve(module, "SteamAPI_ISteamMatchmaking_SetLobbyType", api.SetLobbyType) &&
+		                     Resolve(module, "SteamAPI_ISteamUtils_IsAPICallCompleted", api.IsAPICallCompleted) &&
+		                     Resolve(module, "SteamAPI_ISteamUtils_GetAPICallResult", api.GetAPICallResult);
+		if (!browser) {
+			api.RequestLobbyList = nullptr;  // the browser checks this one
+		}
 
 		reportedMissing = true;
 		if (!ok) {

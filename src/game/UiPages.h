@@ -15,6 +15,9 @@ namespace UiPages
 	// load, the message box (Open).
 	void OpenFromKey();
 
+	// Fallout 4 Online: the chat key: the panel with the chat box.
+	void OpenChat();
+
 	// Shows the main page in the multiplayer menu of our own (MPMenu), which shows every page from then on until it closes.
 	void OpenInPanel();
 

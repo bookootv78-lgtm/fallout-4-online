@@ -154,6 +154,21 @@ namespace Config
 		std::uint32_t keyEmotePoint = 0x71;  // F2: point (F9 is the game's quickload)
 		std::uint32_t keyEmoteCheer = 0x72;  // F3: cheer
 		std::uint32_t keyEmoteClap = 0x73;   // F4: clap
+		// Fallout 4 Online: text chat (Y: T is the game's Wait key, and Enter is the menu's own key).
+		std::uint32_t keyChat = 0x59;
+
+		// Fallout 4 Online: the server browser. Hosting with publicLobby on lists the session in every player's server
+		// browser (F1 > Server browser) under lobbyName (the player's name if empty); off, it is friends-only, as before.
+		bool        publicLobby = false;
+		std::string lobbyName;
+		// Fallout 4 Online: a Discord invite link the About page shows ("" = none).
+		std::string discordInvite;
+		// Fallout 4 Online's launcher: online only. Once the player is in the world the mod hosts (bHost) or joins
+		// sJoinCode (a host's Steam lobby as a join code) or opens the server browser (bOpenBrowser) on its own, and says
+		// how to open the menu.
+		bool        onlineOnly = false;
+		std::string joinCode;
+		bool        openBrowser = false;
 
 		// Proximity voice chat through Steam: hold keyVoice to talk (or always, with an open mic).
 		// You hear a friend at full volume within 8 m, fading out at voiceRange meters (0 = you hear

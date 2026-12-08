@@ -1,0 +1,43 @@
+FALLOUT 4 ONLINE - HOW TO PLAY (v0.3.1)
+=======================================
+Co-op Fallout 4 for you and your friends. Every game is open: no passwords and no join codes.
+Anyone can join anyone. Everyone needs their own copy of Fallout 4 on Steam (version 1.11.240),
+and Steam must be running and signed in.
+
+PLAYING
+-------
+1. Start Steam. Double-click "Fallout 4 Online" on the desktop (or "Fallout 4 Online.exe" in this folder).
+2. Type your player name once (it is remembered).
+3. HOST: optionally type a game name, then click HOST GAME. Load a save or start a new game. A few
+   seconds after you are in the world your game hosts on its own and appears in everyone's game list.
+4. FRIEND: click JOIN A GAME, then load any save (or start a new game). A few seconds after you are
+   in the world the list of open games opens by itself. Pick a game and you join it.
+5. In the game: F1 = multiplayer menu (game list, chat, trade, players, settings), Y = chat.
+   The host can kick, ban or mute players there (F1, Host controls).
+   Do NOT use "Join Game" from the Steam friends list: Steam would start your normal Fallout 4 without
+   the mod. Use JOIN A GAME (or F1, Join, game list) while you are already in this game.
+
+PORT FORWARDING? No. Hosting and joining go through Steam (Steam's relay network), so nobody opens
+ports or changes their router.
+
+FRIEND SETUP (once)
+-------------------
+You get "Fallout4Online-v0.3.1-friend-package.zip" from the host. It has everything except the game
+files and two free downloads you get yourself (their authors don't allow passing them around):
+1. Unzip it somewhere with ~40 GB free, for example Desktop\Fallout 4 Online.
+2. Run "Fallout 4 Online.exe" and click "Copy my Steam Fallout 4 into this folder...". It copies your
+   Steam Fallout 4 (your Steam copy is not changed). Make sure Steam has Fallout 4 updated first.
+3. F4SE: download "F4SE" for runtime 1.11.240 from https://f4se.silverlock.org (or Nexus mod 42147).
+   Open the download and copy f4se_loader.exe and f4se_1_11_240.dll into this folder's "Game" folder.
+4. Address Library: download "Address Library for F4SE Plugins" from Nexus Mods
+   (https://www.nexusmods.com/fallout4/mods/47327), the file for 1.11.240. Copy version-1-11-240-0.bin into
+   MO2\mods\Address Library for F4SE Plugins\F4SE\Plugins\  (make the folders if they're missing).
+5. The launcher's bottom line says "Ready to play." when everything is there.
+Your normal Fallout 4, its saves and its settings are never used or changed: this copy keeps its own
+saves and settings inside the MO2 folder.
+
+TROUBLE?
+--------
+- "Steam is not running": start Steam and sign in.
+- The game list is empty: press Refresh. Make sure the host is in the world and hosting.
+- Everyone must have the same Fallout 4 Online version.
