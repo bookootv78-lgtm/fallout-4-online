@@ -163,6 +163,10 @@ namespace Config
 		std::string lobbyName;
 		// Fallout 4 Online: a Discord invite link the About page shows ("" = none).
 		std::string discordInvite;
+		// Fallout 4 Online: a new game skips the opening to a random safe spot, then looks, name, S.P.E.C.I.A.L. and a
+		// starter pack (AltStart). bAutoStart (online only): no main menu, the newest save or a new game.
+		bool        altStart = true;
+		bool        autoStart = false;
 		// Fallout 4 Online's launcher: online only. Once the player is in the world the mod hosts (bHost) or joins
 		// sJoinCode (a host's Steam lobby as a join code) or opens the server browser (bOpenBrowser) on its own, and says
 		// how to open the menu.

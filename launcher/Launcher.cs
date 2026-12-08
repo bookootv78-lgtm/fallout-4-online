@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Fallout 4 Online")]
 [assembly: System.Reflection.AssemblyProduct("Fallout 4 Online")]
-[assembly: System.Reflection.AssemblyVersion("0.3.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.3.2.0")]
 
 namespace Fallout4Online
 {
@@ -42,8 +42,6 @@ namespace Fallout4Online
 		const string PROFILE = "Fallout 4 Online";
 		static readonly string[] MODS = { "Fallout 4 Online", "Address Library for F4SE Plugins" };  // top wins in MO2
 
-		readonly TextBox name = new TextBox();
-		readonly TextBox lobbyName = new TextBox();
 		readonly Label steam = new Label();
 		readonly Label setup = new Label();
 		readonly Button setupButton = new Button();
@@ -69,29 +67,16 @@ namespace Fallout4Online
 			steam.TextAlign = ContentAlignment.MiddleCenter;
 			Controls.Add(steam);
 
-			Controls.Add(new Label { Text = "Player name", Bounds = new Rectangle(20, 92, 120, 24) });
-			name.Bounds = new Rectangle(140, 90, 400, 26);
-			Controls.Add(name);
-
-			// Host
-			var host = Box("Host a game (always open: anyone can join)", 128, 80);
-			host.Controls.Add(new Label { Text = "Game name", Bounds = new Rectangle(12, 28, 110, 24) });
-			lobbyName.Bounds = new Rectangle(122, 26, 230, 26);
-			host.Controls.Add(lobbyName);
-			var hostButton = Big("HOST GAME", new Rectangle(365, 18, 145, 52));
+			// Only two buttons. The player name is the Steam name (change it in game: F1, Settings); the game starts or
+			// carries on by itself (no main menu, no intro), straight into the world.
+			var hostButton = Big("HOST", new Rectangle(20, 100, 520, 110));
+			hostButton.Font = new Font("Segoe UI", 20f, FontStyle.Bold);
 			hostButton.Click += delegate { Launch(Mode.Host); };
-			host.Controls.Add(hostButton);
-			Controls.Add(host);
-
-			var join = Big("JOIN A GAME", new Rectangle(20, 216, 520, 64));
-			join.Font = new Font("Segoe UI", 14f, FontStyle.Bold);
+			Controls.Add(hostButton);
+			var join = Big("JOIN", new Rectangle(20, 230, 520, 110));
+			join.Font = new Font("Segoe UI", 20f, FontStyle.Bold);
 			join.Click += delegate { Launch(Mode.Browse); };
 			Controls.Add(join);
-			Controls.Add(new Label { Text = "Opens the list of open games in game: pick one to join.", ForeColor = Color.Silver, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(20, 284, 520, 22) });
-
-			var play = Big("PLAY (no auto host or join)", new Rectangle(20, 312, 520, 46));
-			play.Click += delegate { Launch(Mode.Play); };
-			Controls.Add(play);
 
 			setup.Bounds = new Rectangle(20, 376, 520, 44);
 			setup.ForeColor = Color.Silver;
@@ -105,7 +90,6 @@ namespace Fallout4Online
 			help.LinkClicked += delegate { var file = Path.Combine(root, "HOW TO PLAY.txt"); if (File.Exists(file)) Process.Start(file); };
 			Controls.Add(help);
 
-			LoadSettings();
 			timer.Interval = 2000;
 			timer.Tick += delegate { Refresh2(); };
 			timer.Start();
@@ -142,19 +126,6 @@ namespace Fallout4Online
 
 		// ---- settings ----
 
-		void LoadSettings()
-		{
-			var values = ReadKeys(Settings);
-			string v;
-			name.Text = values.TryGetValue("name", out v) ? v : Environment.UserName;
-			if (values.TryGetValue("lobby", out v)) lobbyName.Text = v;
-		}
-
-		void SaveSettings()
-		{
-			File.WriteAllText(Settings, "name=" + Clean(name.Text) + "\r\nlobby=" + Clean(lobbyName.Text) + "\r\n");
-		}
-
 		static Dictionary<string, string> ReadKeys(string a_file)
 		{
 			var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -175,15 +146,14 @@ namespace Fallout4Online
 
 		// ---- launch ----
 
-		enum Mode { Host, Browse, Play }
+		enum Mode { Host, Browse }
 
 		void Launch(Mode a_mode)
 		{
 			try {
-				if (Clean(name.Text).Length == 0) { MessageBox.Show(this, "Type a player name first.", Text); return; }
 				if (!File.Exists(Path.Combine(GameDir, "f4se_loader.exe"))) { MessageBox.Show(this, setup.Text, Text); return; }
-				SaveSettings();
 				FixMo2();
+				FixGameIni();
 				WriteModIni(a_mode);
 				var start = new ProcessStartInfo(Path.Combine(Mo2, "ModOrganizer.exe"), "\"moshortcut://:F4SE\"") { WorkingDirectory = Mo2, WindowStyle = ProcessWindowStyle.Minimized, UseShellExecute = true };
 				Process.Start(start);
@@ -213,10 +183,43 @@ namespace Fallout4Online
 			if (!File.Exists(appId)) File.WriteAllText(appId, "377160");
 		}
 
+		// No Bethesda intro video and no wait on the main menu: this copy's own profile ini only (MO2 local settings). The
+		// normal Fallout 4's ini in Documents is never touched.
+		void FixGameIni()
+		{
+			var file = Path.Combine(Mo2, @"profiles\" + PROFILE + @"\fallout4custom.ini");
+			SetIniKey(file, "General", "sIntroSequence", "");
+			SetIniKey(file, "General", "uMainMenuDelayBeforeAllowSkip", "0");
+		}
+
+		static void SetIniKey(string a_file, string a_section, string a_key, string a_value)
+		{
+			var lines = File.Exists(a_file) ? new List<string>(File.ReadAllLines(a_file)) : new List<string>();
+			int section = -1, end = lines.Count;
+			for (int i = 0; i < lines.Count; i++) {
+				var t = lines[i].Trim();
+				if (t.StartsWith("[")) {
+					if (section >= 0) { end = i; break; }
+					if (t.Equals("[" + a_section + "]", StringComparison.OrdinalIgnoreCase)) section = i;
+				}
+			}
+			if (section < 0) { lines.Add("[" + a_section + "]"); section = lines.Count - 1; end = lines.Count; }
+			for (int i = section + 1; i < end; i++) {
+				if (Regex.IsMatch(lines[i], "^\\s*" + a_key + "\\s*=", RegexOptions.IgnoreCase)) { lines[i] = a_key + "=" + a_value; File.WriteAllLines(a_file, lines.ToArray()); return; }
+			}
+			lines.Insert(end, a_key + "=" + a_value);
+			File.WriteAllLines(a_file, lines.ToArray());
+		}
+
 		void WriteModIni(Mode a_mode)
 		{
 			var values = new Dictionary<string, string>();
-			values["sPlayerName"] = Clean(name.Text);
+			// 0.3.1 wrote the name typed in the launcher: from 0.3.2 the Steam name (empty), once; a name set in game stays.
+			if (File.Exists(Settings)) {
+				values["sPlayerName"] = "";
+				try { File.Delete(Settings); } catch { }
+			}
+			values["bAutoStart"] = "true";
 			values["bOnlineOnly"] = "true";
 			values["bHost"] = a_mode == Mode.Host ? "true" : "false";
 			values["sJoinCode"] = "";
@@ -225,7 +228,7 @@ namespace Fallout4Online
 			values["bOpenBrowser"] = a_mode == Mode.Browse ? "true" : "false";
 			if (a_mode == Mode.Host) {
 				values["bPublicLobby"] = "true";
-				values["sLobbyName"] = Clean(lobbyName.Text);
+				values["sLobbyName"] = "";
 			}
 			Directory.CreateDirectory(Path.GetDirectoryName(ModIni));
 			var lines = File.Exists(ModIni) ? new List<string>(File.ReadAllLines(ModIni)) : new List<string> { "# F4Multiplayer settings (the game adds the rest on its first start)" };

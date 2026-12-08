@@ -1,4 +1,4 @@
-FALLOUT 4 ONLINE - HOW TO PLAY (v0.3.1)
+FALLOUT 4 ONLINE - HOW TO PLAY (v0.3.2)
 =======================================
 Co-op Fallout 4 for you and your friends. Every game is open: no passwords and no join codes.
 Anyone can join anyone. Everyone needs their own copy of Fallout 4 on Steam (version 1.11.240),
@@ -7,22 +7,42 @@ and Steam must be running and signed in.
 PLAYING
 -------
 1. Start Steam. Double-click "Fallout 4 Online" on the desktop (or "Fallout 4 Online.exe" in this folder).
-2. Type your player name once (it is remembered).
-3. HOST: optionally type a game name, then click HOST GAME. Load a save or start a new game. A few
-   seconds after you are in the world your game hosts on its own and appears in everyone's game list.
-4. FRIEND: click JOIN A GAME, then load any save (or start a new game). A few seconds after you are
-   in the world the list of open games opens by itself. Pick a game and you join it.
+2. Click HOST (start a game others can join) or JOIN (play in someone else's game). That's it: no intro video,
+   no main menu. Your newest Fallout 4 Online save loads by itself, or a new character starts if you have none.
+   Your player name is your Steam name (change it in the game: F1, Settings).
+3. HOST: a few seconds after you are in the world your game hosts on its own and appears in everyone's game list.
+4. JOIN: a few seconds after you are in the world the list of open games opens by itself. Pick a game to join.
 5. In the game: F1 = multiplayer menu (game list, chat, trade, players, settings), Y = chat.
    The host can kick, ban or mute players there (F1, Host controls).
    Do NOT use "Join Game" from the Steam friends list: Steam would start your normal Fallout 4 without
-   the mod. Use JOIN A GAME (or F1, Join, game list) while you are already in this game.
+   the mod. Use JOIN (or F1, Join, game list) while you are already in this game.
+
+NEW CHARACTER (FAST START)
+--------------------------
+A new character skips the whole pre-war opening and Vault 111:
+- You appear at a random safe spot in the Commonwealth (Sanctuary, Red Rocket, Abernathy Farm, Drumlin Diner,
+  Starlight Drive-In, Tenpines Bluff, Covenant, Diamond City and more). If you JOIN, you are moved next to the
+  host once you are in their game.
+- Nothing can hurt you for the first 30 seconds (and again for 30 seconds after you arrive at the host).
+- Then you make your character: looks, then name and S.P.E.C.I.A.L.
+- Then you pick ONE starter pack (once per character, it can't be picked again):
+    Gunslinger - 10mm pistol and 120 rounds, 50 caps
+    Ranger     - hunting rifle and 40 .308 rounds, 25 caps
+    Scavenger  - baseball bat, 150 caps and useful junk
+    Medic      - pipe gun and 60 .38 rounds, extra stimpaks, RadAway, Rad-X and Med-X
+    Settler    - lead pipe, steel, wood, cloth, food and water, 50 caps
+  Every pack also has a leather chest piece, 3 stimpaks and 2 purified water.
+- The nearest settlement is marked on your map (walk there to unlock fast travel to it).
+- The main quest goes on as normal: your first objective is to go home to Sanctuary (Codsworth).
+To play the game's own opening instead, set bAltStart = false in
+MO2\overwrite\F4SE\Plugins\F4Multiplayer.ini.
 
 PORT FORWARDING? No. Hosting and joining go through Steam (Steam's relay network), so nobody opens
 ports or changes their router.
 
 FRIEND SETUP (once)
 -------------------
-You get "Fallout4Online-v0.3.1-friend-package.zip" from the host. It has everything except the game
+You get "Fallout4Online-v0.3.2-friend-package.zip" from the host. It has everything except the game
 files and two free downloads you get yourself (their authors don't allow passing them around):
 1. Unzip it somewhere with ~40 GB free, for example Desktop\Fallout 4 Online.
 2. Run "Fallout 4 Online.exe" and click "Copy my Steam Fallout 4 into this folder...". It copies your

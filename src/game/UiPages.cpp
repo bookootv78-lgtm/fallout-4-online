@@ -1,5 +1,6 @@
 #include "game/UiPages.h"
 #include "game/Online.h"
+#include "game/AltStart.h"
 
 #include "BugReport.h"
 #include "Config.h"
@@ -1366,7 +1367,7 @@ namespace UiPages
 				return;
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			if (!player || !player->parentCell) {
+			if (!player || !player->parentCell || AltStart::Busy()) {  // a new character's menus come first
 				inWorldSince = {};
 				return;
 			}

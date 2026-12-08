@@ -1,0 +1,602 @@
+#include "game/AltStart.h"
+
+#include "Config.h"
+#include "game/Hud.h"
+#include "game/Papyrus.h"
+#include "game/Party.h"
+
+#include <ShlObj.h>
+#include <filesystem>
+#include <random>
+
+// Fallout 4 Online: see AltStart.h. Everything here is our own; the quest stages it sets are the game's own (MQ101's
+// last stage, 1000, closes the opening as the game does when the player leaves the cryo pod; Out of Time's stage 10 is
+// "out of the vault"), found by reading the game's own quest fragments (tools/questscan.cs).
+namespace AltStart
+{
+	namespace
+	{
+		using Clock = std::chrono::steady_clock;
+		using namespace std::chrono_literals;
+
+		constexpr std::uint32_t PREWAR_WORLDSPACE = 0x000A7FF4;  // SanctuaryHillsWorld before the bombs
+		constexpr std::uint32_t VAULT_SUIT = 0x0001EED7;         // Vault 111 jumpsuit
+		constexpr std::uint32_t PIPBOY = 0x00021B3B;
+		constexpr auto          GRACE = 30s;
+		constexpr auto          SETTLE = 3s;   // in the world this long before anything is done
+		constexpr auto          MENU_WAIT = 8s;  // a menu asked for that never opens is let go after this
+
+		// Low-danger outdoor spots: the cells' own names, as the console's coc takes them. No raider, gunner, super
+		// mutant or Institute place; settlements and farms of the north-west and the Diamond City market's gate.
+		struct Spot
+		{
+			const char* name;
+			const char* cell;
+		};
+		constexpr Spot SPOTS[] = {
+			{ "Sanctuary", "SanctuaryExt" },
+			{ "Vault 111", "Vault111Ext" },
+			{ "Red Rocket truck stop", "RedRocketExt" },
+			{ "Abernathy Farm", "AbernathyFarmExt" },
+			{ "Drumlin Diner", "DrumlinDinerExt" },
+			{ "Starlight Drive-In", "StarlightDriveInExt" },
+			{ "Tenpines Bluff", "TenpinesBluffExt" },
+			{ "Oberland Station", "OberlandStationExt" },
+			{ "County Crossing", "CountyCrossingExt" },
+			{ "Covenant", "CovenantExt" },
+			{ "Sunshine Tidings co-op", "SunshineTidingsExt" },
+			{ "Greentop Nursery", "GreentopNurseryExt" },
+			{ "Graygarden", "GraygardenExt" },
+			{ "Finch Farm", "FinchFarmExt" },
+			{ "Coastal Cottage", "CoastalCottageExt" },
+			{ "Nordhagen Beach", "NordhagenBeachExt" },
+			{ "Somerville Place", "SomervillePlaceExt" },
+			{ "Diamond City", "DiamondCityExt" },
+		};
+
+		// ---- starter packs: five of about the same worth, one weapon each, the same armor for all ----
+		enum class Kind
+		{
+			kWeapon,
+			kAmmo,
+			kAid,
+			kMisc,
+			kArmor
+		};
+		struct Item
+		{
+			Kind          kind;
+			const char*   name;   // the game's English name (looked up among Fallout4.esm's forms)
+			std::uint32_t hint;   // its form ID when known (other languages), 0 = by name only
+			std::uint32_t count;
+			bool          equip = false;
+		};
+		struct Pack
+		{
+			const char*       name;
+			const char*       about;
+			std::vector<Item> items;
+		};
+		const std::vector<Item> COMMON = {
+			{ Kind::kArmor, "Leather Chest Piece", 0, 1, true },
+			{ Kind::kAid, "Stimpak", 0x00023736, 3 },
+			{ Kind::kAid, "Purified Water", 0, 2 },
+		};
+		const std::vector<Pack> PACKS = {
+			{ "Gunslinger", "10mm pistol, 120 rounds, 50 caps",
+				{ { Kind::kWeapon, "10mm", 0x0004822B, 1, true }, { Kind::kAmmo, "10mm Round", 0x0001F276, 120 }, { Kind::kMisc, "Bottle Cap", 0x0000000F, 50 } } },
+			{ "Ranger", "Hunting rifle, 40 .308 rounds, 25 caps",
+				{ { Kind::kWeapon, "Hunting Rifle", 0x0004F46A, 1, true }, { Kind::kAmmo, ".308 Round", 0, 40 }, { Kind::kMisc, "Bottle Cap", 0x0000000F, 25 } } },
+			{ "Scavenger", "Baseball bat, 150 caps, useful junk",
+				{ { Kind::kWeapon, "Baseball Bat", 0, 1, true }, { Kind::kMisc, "Bottle Cap", 0x0000000F, 150 }, { Kind::kMisc, "Duct Tape", 0, 3 },
+					{ Kind::kMisc, "Wonderglue", 0, 2 }, { Kind::kMisc, "Desk Fan", 0, 2 }, { Kind::kMisc, "Hot Plate", 0, 2 } } },
+			{ "Medic", "Pipe gun, 60 .38 rounds, extra stimpaks and chems",
+				{ { Kind::kWeapon, "Pipe Gun", 0, 1, true }, { Kind::kAmmo, ".38 Round", 0, 60 }, { Kind::kAid, "Stimpak", 0x00023736, 4 },
+					{ Kind::kAid, "RadAway", 0x00023742, 3 }, { Kind::kAid, "Rad-X", 0, 2 }, { Kind::kAid, "Med-X", 0, 2 } } },
+			{ "Settler", "Lead pipe, building materials, food and water, 50 caps",
+				{ { Kind::kWeapon, "Lead Pipe", 0, 1, true }, { Kind::kMisc, "Steel", 0x000731A4, 25 }, { Kind::kMisc, "Wood", 0x000731A3, 25 },
+					{ Kind::kMisc, "Cloth", 0, 10 }, { Kind::kMisc, "Duct Tape", 0, 2 }, { Kind::kAid, "Purified Water", 0, 4 }, { Kind::kAid, "Cram", 0, 4 },
+					{ Kind::kMisc, "Bottle Cap", 0x0000000F, 50 } } },
+		};
+
+		enum class Phase
+		{
+			kOff,
+			kWaitWorld,   // a new game: waiting to be in the world
+			kArrive,      // sent to the spot, waiting to land
+			kLooks,       // the looks menu (face and body)
+			kSpecial,     // name and S.P.E.C.I.A.L.
+			kPack,        // the starter pack box
+			kGrace,       // unhittable for a while
+			kDone
+		};
+
+		Phase             phase = Phase::kOff;
+		Clock::time_point since{};       // when the phase (or its wait) began
+		bool              menuSeen = false;
+		int               tries = 0;
+		std::size_t       spot = 0;
+		bool              packTaken = false;  // this character's starter pack (co-save)
+		int               packChosen = -1;
+		bool              graceSaved = false;  // a save made in the grace period: it ends after that save's load
+		Clock::time_point graceUntil{};
+		std::uint32_t     hostToReach = 0;    // a joiner's host, once welcomed
+		Clock::time_point hostTry{};
+		Clock::time_point hostSince{};
+		bool              freshFromMenu = false;  // we started this game from the main menu (coc): it counts as new
+		bool              menuDone = false;
+		Clock::time_point mainMenuSince{};
+
+		// The pack box's answer, from whichever thread runs the box.
+		std::mutex                pressLock;
+		std::optional<std::uint8_t> pressed;
+		int                       boxPage = 0;
+
+		class BoxCallback final : public RE::IMessageBoxCallback
+		{
+		public:
+			void operator()(std::uint8_t a_button) override
+			{
+				std::scoped_lock l{ pressLock };
+				pressed = a_button;
+			}
+		};
+
+		void Set(Phase a_phase)
+		{
+			phase = a_phase;
+			since = Clock::now();
+			menuSeen = false;
+		}
+
+		void Run(const std::string& a_command)
+		{
+			REX::INFO("AltStart: {}", a_command);
+			RE::Console::ExecuteCommand(a_command.c_str());
+		}
+
+		bool MenuOpen(const char* a_name)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			return ui && ui->GetMenuOpen(RE::BSFixedString{ a_name });
+		}
+
+		bool Joiner()
+		{
+			const auto& settings = Config::Get();
+			return settings.onlineOnly && !settings.host;
+		}
+
+		std::uint32_t WorldspaceOf(const RE::TESObjectREFR* a_ref)
+		{
+			const auto cell = a_ref ? a_ref->GetParentCell() : nullptr;
+			return cell && !cell->IsInterior() && cell->worldSpace ? cell->worldSpace->GetFormID() : 0;
+		}
+
+		bool InWorld()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			return player && player->GetParentCell() && player->Get3D() && !MenuOpen("LoadingMenu") && !MenuOpen("MainMenu");
+		}
+
+		bool SameName(std::string_view a_left, std::string_view a_right)
+		{
+			return std::ranges::equal(a_left, a_right, [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+		}
+
+		template <class T>
+		std::uint32_t Find(const Item& a_item)
+		{
+			const auto hinted = a_item.hint ? RE::TESForm::GetFormByID(a_item.hint) : nullptr;
+			const bool hintOk = hinted && hinted->GetFormType() == T::FORM_ID;
+			if (hintOk && SameName(RE::TESFullName::GetFullName(*hinted), a_item.name)) {
+				return a_item.hint;
+			}
+			std::uint32_t best = 0;
+			if (const auto data = RE::TESDataHandler::GetSingleton()) {
+				for (const auto form : data->GetFormArray<T>()) {
+					if (form && (form->GetFormID() >> 24) == 0 && SameName(RE::TESFullName::GetFullName(*form), a_item.name) && (best == 0 || form->GetFormID() < best)) {
+						best = form->GetFormID();
+					}
+				}
+			}
+			return best ? best : (hintOk ? a_item.hint : 0);  // a game in another language: the known form ID
+		}
+
+		std::uint32_t FindItem(const Item& a_item)
+		{
+			switch (a_item.kind) {
+			case Kind::kWeapon:
+				return Find<RE::TESObjectWEAP>(a_item);
+			case Kind::kAmmo:
+				return Find<RE::TESAmmo>(a_item);
+			case Kind::kAid:
+				return Find<RE::AlchemyItem>(a_item);
+			case Kind::kArmor:
+				return Find<RE::TESObjectARMO>(a_item);
+			default:
+				return Find<RE::TESObjectMISC>(a_item);
+			}
+		}
+
+		void Give(const Item& a_item)
+		{
+			const auto id = FindItem(a_item);
+			if (!id) {
+				REX::WARN("AltStart: no {} in this game: left out", a_item.name);
+				return;
+			}
+			Run(std::format("player.additem {:08X} {} 1", id, a_item.count));
+			if (a_item.equip) {
+				Run(std::format("player.equipitem {:08X} 1", id));
+			}
+		}
+
+		void Ghost(bool a_on)
+		{
+			Run(std::format("player.setghost {}", a_on ? 1 : 0));
+		}
+
+		void GameCall(std::string_view a_function, std::function<void(RE::BSScrapArray<RE::BSScript::Variable>&)> a_args)
+		{
+			if (!Papyrus::CallStatic("Game", a_function, a_args)) {
+				REX::WARN("AltStart: Game.{} could not be called", a_function);
+			}
+		}
+
+		// The pre-war opening, closed the way the game closes it, and the story set to just out of Vault 111.
+		void SkipOpening()
+		{
+			REX::INFO("AltStart: a new character: skipping the opening");
+			Run("setstage MQ101 1000");          // the opening's own last stage: chargen off, the quest stopped
+			Run("stopquest MQ101SanctuaryHills");  // the pre-war neighbors
+			Run("player.removeallitems");
+			Run(std::format("player.additem {:08X} 1 1", VAULT_SUIT));
+			Run(std::format("player.equipitem {:08X} 1", VAULT_SUIT));
+			Run(std::format("player.additem {:08X} 1 1", PIPBOY));
+			Run(std::format("player.equipitem {:08X} 1", PIPBOY));
+			Run("setstage MQ102 10");  // Out of Time: out of the vault ("Go home"), as when the vault door is passed
+			Run("set timescale to 20");
+			GameCall("SetCharGenHUDMode", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(0); });
+			// No saving until the character is made (the game does the same in its own character creation).
+			GameCall("SetInCharGen", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(true, true, false); });
+			Ghost(true);
+		}
+
+		void GoToSpot()
+		{
+			if (Joiner() && tries == 0) {
+				spot = 1;  // Vault 111: a joiner goes on to the host once in the session
+			} else if (tries == 0) {
+				std::random_device seed;
+				spot = std::uniform_int_distribution<std::size_t>{ 0, std::size(SPOTS) - 1 }(seed);
+			} else {
+				spot = tries == 1 ? 0 : 1;  // a spot that didn't take: Sanctuary, then Vault 111
+			}
+			REX::INFO("AltStart: spawning at {} (try {})", SPOTS[spot].name, tries + 1);
+			Run(std::format("coc {}", SPOTS[spot].cell));
+			++tries;
+			Set(Phase::kArrive);
+		}
+
+		// The settlement nearest the player: shown on the map (no fast travel to it until it is found on foot).
+		void MarkNearestSettlement()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto world = WorldspaceOf(player);
+			if (!player || !data || !world) {
+				return;
+			}
+			RE::NiPointer<RE::TESObjectREFR> best;
+			std::string                      bestName;
+			float                            bestDistance = 0.0f;
+			for (const auto location : data->GetFormArray<RE::BGSLocation>()) {
+				if (!location || !location->HasKeywordString("LocTypeWorkshopSettlement")) {
+					continue;
+				}
+				auto marker = location->worldLocMarker.get();
+				if (!marker || WorldspaceOf(marker.get()) != world) {
+					continue;
+				}
+				const auto dx = marker->data.location.x - player->data.location.x;
+				const auto dy = marker->data.location.y - player->data.location.y;
+				const auto distance = std::sqrt(dx * dx + dy * dy);
+				if (!best || distance < bestDistance) {
+					best = marker;
+					bestDistance = distance;
+					bestName = std::string{ RE::TESFullName::GetFullName(*location) };
+				}
+			}
+			if (!best) {
+				REX::INFO("AltStart: no settlement marker in this worldspace");
+				return;
+			}
+			if (Papyrus::CallMethod(best.get(), "ObjectReference", "AddToMap", true, false)) {
+				REX::INFO("AltStart: nearest settlement {} ({:.0f} units) marked on the map", bestName, bestDistance);
+				Hud::Notify(std::format("Nearest settlement: {} (marked on your map)", bestName));
+			}
+		}
+
+		void ShowPackBox()
+		{
+			const auto manager = RE::MessageMenuManager::GetSingleton();
+			if (!manager) {
+				return;
+			}
+			{
+				std::scoped_lock l{ pressLock };
+				pressed.reset();
+			}
+			std::string body = "Pick your starter pack (one per character). Every pack also has a leather chest piece, 3 stimpaks and 2 purified water.\n\n";
+			if (boxPage == 0) {
+				for (std::size_t i = 0; i < 3; ++i) {
+					body += std::format("{}: {}\n", PACKS[i].name, PACKS[i].about);
+				}
+				manager->Create("Fallout 4 Online", body.c_str(), new BoxCallback(), RE::WARNING_TYPES::kDefault, PACKS[0].name, PACKS[1].name, PACKS[2].name, "More packs...");
+			} else {
+				for (std::size_t i = 3; i < PACKS.size(); ++i) {
+					body += std::format("{}: {}\n", PACKS[i].name, PACKS[i].about);
+				}
+				manager->Create("Fallout 4 Online", body.c_str(), new BoxCallback(), RE::WARNING_TYPES::kDefault, PACKS[3].name, PACKS[4].name, "Back", nullptr);
+			}
+		}
+
+		void GivePack(int a_pack)
+		{
+			packTaken = true;
+			packChosen = a_pack;
+			REX::INFO("AltStart: starter pack {}", PACKS[a_pack].name);
+			for (const auto& item : COMMON) {
+				Give(item);
+			}
+			for (const auto& item : PACKS[a_pack].items) {
+				Give(item);
+			}
+			Hud::Notify(std::format("Starter pack: {}", PACKS[a_pack].name));
+		}
+
+		void StartGrace()
+		{
+			Ghost(true);
+			graceUntil = Clock::now() + GRACE;
+			Set(Phase::kGrace);
+			Hud::Notify("You can't be hurt for 30 seconds");
+		}
+
+		void FinishCharacter()
+		{
+			GameCall("SetInCharGen", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(false, false, false); });
+			StartGrace();
+		}
+
+		std::filesystem::path NewestSave()
+		{
+			PWSTR docs = nullptr;
+			if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) {
+				return {};
+			}
+			// Only this copy's own saves (its MO2 profile's local saves, sLocalSavePath=__MO_Saves\): never the normal game's.
+			const auto folder = std::filesystem::path{ docs } / "My Games" / "Fallout4" / "__MO_Saves";
+			CoTaskMemFree(docs);
+			std::error_code             error;
+			std::filesystem::path       newest;
+			std::filesystem::file_time_type newestTime{};
+			for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
+				if (entry.path().extension() == ".fos" && (newest.empty() || entry.last_write_time(error) > newestTime)) {
+					newest = entry.path();
+					newestTime = entry.last_write_time(error);
+				}
+			}
+			return newest;
+		}
+
+		// The launcher's start: no main menu. The newest save of this copy, or a new game started in the world (coc), which
+		// the steps above then treat as a new character.
+		void SkipMainMenu()
+		{
+			const auto& settings = Config::Get();
+			if (menuDone || !settings.onlineOnly || !settings.autoStart) {
+				menuDone = true;
+				return;
+			}
+			if (!MenuOpen("MainMenu") || MenuOpen("LoadingMenu")) {
+				mainMenuSince = {};
+				return;
+			}
+			if (mainMenuSince == Clock::time_point{}) {
+				mainMenuSince = Clock::now();
+			}
+			if (Clock::now() - mainMenuSince < 1500ms) {
+				return;
+			}
+			menuDone = true;
+			if (const auto save = NewestSave(); !save.empty()) {
+				REX::INFO("AltStart: main menu skipped: loading the newest save, {}", save.stem().string());
+				Run(std::format("load \"{}\"", save.stem().string()));
+				return;
+			}
+			REX::INFO("AltStart: main menu skipped: no save yet, starting a new game");
+			freshFromMenu = true;
+			Run("coc Vault111Ext");
+			OnNewGame();
+		}
+	}
+
+	void OnNewGame()
+	{
+		if (!Config::Get().altStart) {
+			REX::INFO("AltStart: off (bAltStart)");
+			return;
+		}
+		packTaken = false;
+		packChosen = -1;
+		tries = 0;
+		hostToReach = 0;
+		boxPage = 0;
+		Set(Phase::kWaitWorld);
+	}
+
+	void OnLoaded()
+	{
+		if (std::exchange(freshFromMenu, false) && phase == Phase::kWaitWorld) {
+			return;  // the game we started from the main menu said it loaded: still our new game
+		}
+		phase = Phase::kOff;
+		hostToReach = 0;
+		if (std::exchange(graceSaved, false)) {
+			Ghost(false);  // a save made in a grace period
+		}
+	}
+
+	void OnWelcome(std::uint32_t a_hostId)
+	{
+		if (Joiner() && phase != Phase::kOff && a_hostId != 0) {
+			REX::INFO("AltStart: joined: going to the host ({}) once the start is done", a_hostId);
+			hostToReach = a_hostId;
+			hostSince = Clock::now();
+		}
+	}
+
+	bool Busy()
+	{
+		return phase != Phase::kOff && phase != Phase::kGrace && phase != Phase::kDone;
+	}
+
+	void Frame()
+	{
+		SkipMainMenu();
+		const auto now = Clock::now();
+		switch (phase) {
+		case Phase::kWaitWorld:
+			if (!InWorld()) {
+				since = now;
+			} else if (now - since >= SETTLE) {
+				SkipOpening();
+				GoToSpot();
+			}
+			break;
+		case Phase::kArrive:
+			if (!InWorld()) {
+				break;
+			}
+			if (WorldspaceOf(RE::PlayerCharacter::GetSingleton()) == PREWAR_WORLDSPACE || now - since < 2s) {
+				if (now - since > 12s) {
+					REX::WARN("AltStart: {} didn't take", SPOTS[spot].cell);
+					if (tries < 3) {
+						GoToSpot();
+					} else {
+						Set(Phase::kLooks);
+					}
+				}
+				break;
+			}
+			REX::INFO("AltStart: in the world at {}", SPOTS[spot].name);
+			MarkNearestSettlement();
+			Set(Phase::kLooks);
+			Run("showlooksmenu player 1");
+			break;
+		case Phase::kLooks:
+			if (MenuOpen("LooksMenu")) {
+				menuSeen = true;
+			} else if (menuSeen || now - since > MENU_WAIT) {
+				if (!menuSeen) {
+					REX::WARN("AltStart: the looks menu never opened");
+				}
+				Set(Phase::kSpecial);
+				GameCall("ShowSPECIALMenu", [](auto&) {});
+			}
+			break;
+		case Phase::kSpecial:
+			if (MenuOpen("SPECIALMenu")) {
+				menuSeen = true;
+			} else if (menuSeen || now - since > MENU_WAIT) {
+				if (!menuSeen) {
+					REX::WARN("AltStart: the S.P.E.C.I.A.L. menu never opened");
+				}
+				if (packTaken) {
+					FinishCharacter();
+				} else {
+					Set(Phase::kPack);
+					boxPage = 0;
+					ShowPackBox();
+				}
+			}
+			break;
+		case Phase::kPack:
+			{
+				std::optional<std::uint8_t> press;
+				{
+					std::scoped_lock l{ pressLock };
+					press = std::exchange(pressed, std::nullopt);
+				}
+				if (!press) {
+					if (!MenuOpen("MessageBoxMenu") && now - since > 3s) {
+						ShowPackBox();  // the box went away without an answer (another menu): again
+						since = now;
+					}
+					break;
+				}
+				const int choice = boxPage == 0 ? (*press < 3 ? *press : -1) : (*press < 2 ? 3 + *press : -1);
+				if (choice < 0) {
+					boxPage = boxPage == 0 ? 1 : 0;
+					ShowPackBox();
+					since = now;
+					break;
+				}
+				if (!packTaken) {
+					GivePack(choice);
+				}
+				FinishCharacter();
+			}
+			break;
+		case Phase::kGrace:
+			if (now >= graceUntil) {
+				Ghost(false);
+				Hud::Notify("Grace period over");
+				REX::INFO("AltStart: grace period over");
+				Set(Phase::kDone);
+			}
+			[[fallthrough]];
+		case Phase::kDone:
+			if (hostToReach) {
+				if (Party::TeleportedTo(hostToReach)) {
+					REX::INFO("AltStart: next to the host");
+					hostToReach = 0;
+					StartGrace();
+				} else if (now - hostSince > 3min) {
+					REX::WARN("AltStart: couldn't reach the host: {}", Party::TeleportProblem());
+					hostToReach = 0;
+				} else if (now - hostTry > 5s && !Party::TeleportingTo(hostToReach)) {
+					hostTry = now;
+					Party::TeleportTo(hostToReach);
+				}
+			}
+			break;
+		default:
+			break;
+		}
+	}
+
+	std::vector<std::uint8_t> SaveRecord()
+	{
+		if (!packTaken && phase != Phase::kGrace) {
+			return {};
+		}
+		return { static_cast<std::uint8_t>(packTaken ? 1 + (std::max)(packChosen, 0) : 0), static_cast<std::uint8_t>(phase == Phase::kGrace ? 1 : 0) };
+	}
+
+	void LoadRecord(const std::vector<std::uint8_t>& a_bytes)
+	{
+		packTaken = !a_bytes.empty() && a_bytes[0] != 0;
+		packChosen = packTaken ? a_bytes[0] - 1 : -1;
+		graceSaved = a_bytes.size() > 1 && a_bytes[1] != 0;
+	}
+
+	void RevertRecord()
+	{
+		packTaken = false;
+		packChosen = -1;
+		graceSaved = false;
+	}
+}

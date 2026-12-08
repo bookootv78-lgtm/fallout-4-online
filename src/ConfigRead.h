@@ -336,6 +336,10 @@ namespace Config
 				a_settings.lobbyName = value.substr(0, 60);
 			} else if (key == "sDiscordInvite") {
 				a_settings.discordInvite = value.substr(0, 120);
+			} else if (key == "bAltStart") {
+				a_settings.altStart = detail::ParseBool(value);
+			} else if (key == "bAutoStart") {
+				a_settings.autoStart = detail::ParseBool(value);
 			} else if (key == "bOnlineOnly") {
 				a_settings.onlineOnly = detail::ParseBool(value);
 			} else if (key == "sJoinCode") {

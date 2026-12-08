@@ -1,5 +1,6 @@
 ﻿#include "net/Session.h"
 #include "game/Online.h"
+#include "game/AltStart.h"
 
 #include "BugReport.h"
 #include "Config.h"
@@ -667,7 +668,8 @@ namespace Session
 					Online::SetLocalPlayer(localId);  // Fallout 4 Online
 					RadiantSync::SetLocalPlayer(localId);
 					EncounterRuns::SetLocalPlayer(localId);
-					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
+					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);
+					AltStart::OnWelcome(msg->hostId);  // Fallout 4 Online: a new character goes to the host  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
 					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
 					Equipment::OnSessionStart();

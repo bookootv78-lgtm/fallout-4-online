@@ -11,6 +11,7 @@
 #include "game/Drops.h"
 #include "game/EnableParents.h"
 #include "game/LooksMenu.h"
+#include "game/AltStart.h"
 #include "RewardBook.h"
 #include "game/QuestRewards.h"
 #include "game/Rolls.h"
@@ -272,6 +273,8 @@ namespace
 	// FrameLoan::Encode: 17 bytes, at most 16 tags of 262, a byte and at most 64 forfeited of 262.
 	constexpr std::uint32_t LOAN_MAX_LENGTH = 1u << 15;
 	static_assert(17 + 16 * 262 + 1 + FrameLoan::MAX_FORFEITS * 262 <= LOAN_MAX_LENGTH);
+	constexpr std::uint32_t ALTSTART_RECORD = 'ASTR';  // Fallout 4 Online: the starter pack taken (AltStart)
+	constexpr std::uint32_t ALTSTART_VERSION = 1;
 	constexpr std::uint32_t LOOKS_RECORD = 'LOOK';
 	constexpr std::uint32_t LOOKS_VERSION = 1;
 	constexpr std::uint32_t LOOKS_MAX_LENGTH = 2 + 4 * 512;  // LooksSave::Encode: a count and at most BodyMorphs::MAX_SAVED IDs
@@ -332,6 +335,9 @@ namespace
 		// The frame our player wears on loan from a friend (FrameLoans): sent out of it, and it goes, after this save's load.
 		if (const auto loan = FrameLoans::SaveRecord(); !loan.empty() && a_intfc->OpenRecord(LOAN_RECORD, LOAN_VERSION)) {
 			a_intfc->WriteRecordData(loan.data(), static_cast<std::uint32_t>(loan.size()));
+		}
+		if (const auto alt = AltStart::SaveRecord(); !alt.empty() && a_intfc->OpenRecord(ALTSTART_RECORD, ALTSTART_VERSION)) {
+			a_intfc->WriteRecordData(alt.data(), static_cast<std::uint32_t>(alt.size()));
 		}
 		// The form IDs LooksMenu may still keep a friend's looks under in this same save (LooksMenu): cleared after its load.
 		if (const auto looks = LooksMenu::SaveRecord(); !looks.empty() && a_intfc->OpenRecord(LOOKS_RECORD, LOOKS_VERSION)) {
@@ -404,6 +410,11 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					FrameLoans::LoadRecord(bytes, version);
 				}
+			} else if (type == ALTSTART_RECORD && version == ALTSTART_VERSION && length <= 16) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					AltStart::LoadRecord(bytes);
+				}
 			} else if (type == LOOKS_RECORD && version == LOOKS_VERSION && length <= LOOKS_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
@@ -450,6 +461,7 @@ namespace
 		RadiantSync::RevertRecord();
 		RemotePlayers::RevertRecord();
 		LooksMenu::RevertRecord();
+		AltStart::RevertRecord();
 		Storage::RevertRecord();
 		FrameLoans::RevertRecord();
 		WeaponFire::RevertGhostRecord();
@@ -728,8 +740,10 @@ namespace
 					if (gameDataReady) {
 						if (loaded) {
 							SaveGuard::AfterLoad();
+							AltStart::OnLoaded();
 						} else {
 							SaveGuard::NewGame();
+							AltStart::OnNewGame();
 						}
 						Session::OnGameLoaded(!loaded);
 						Hud::OnGameLoaded();
@@ -845,6 +859,7 @@ namespace
 				PERF_SCOPE("Background");
 				RunInBackground();
 				if (a_onMain) {
+					AltStart::Frame();  // Fallout 4 Online: the fast start
 					GateInput();
 					SyncAnimMark::Frame();  // a game that starts with the player marked as in a synced animation gets no input
 					MemoryLounger::Frame();  // a press on a memory's lounger that took the controls and never seated the player
