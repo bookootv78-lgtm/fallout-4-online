@@ -1,4 +1,5 @@
 #include "game/Online.h"
+#include "game/Extras.h"
 
 #include "game/Hud.h"
 #include "game/RemotePlayers.h"
@@ -163,6 +164,9 @@ namespace Online
 
 	void SendChat(const std::string& a_text)
 	{
+		if (Extras::Command(a_text)) {
+			return;  // Fallout 4 Online 0.4.0: a /command
+		}
 		if (localId == 0) {
 			Hud::Notify(Text::Get("party.not_in_session"));
 			return;

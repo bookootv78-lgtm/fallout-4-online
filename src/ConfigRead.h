@@ -338,6 +338,10 @@ namespace Config
 				a_settings.discordInvite = value.substr(0, 120);
 			} else if (key == "bAltStart") {
 				a_settings.altStart = detail::ParseBool(value);
+			} else if (key == "iKeyPhoto") {
+				detail::ParseInt(value, a_settings.keyPhoto, 16);
+			} else if (key == "sRulePreset") {
+				// Fallout 4 Online: the last /preset (its values are written to their own keys)
 			} else if (key == "bAutoStart") {
 				a_settings.autoStart = detail::ParseBool(value);
 			} else if (key == "bOnlineOnly") {

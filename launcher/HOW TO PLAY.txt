@@ -1,4 +1,4 @@
-FALLOUT 4 ONLINE - HOW TO PLAY (v0.3.2)
+FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.0)
 =======================================
 Co-op Fallout 4 for you and your friends. Every game is open: no passwords and no join codes.
 Anyone can join anyone. Everyone needs their own copy of Fallout 4 on Steam (version 1.11.240),
@@ -37,12 +37,44 @@ A new character skips the whole pre-war opening and Vault 111:
 To play the game's own opening instead, set bAltStart = false in
 MO2\overwrite\F4SE\Plugins\F4Multiplayer.ini.
 
+PLAYING TOGETHER (v0.4.0)
+-------------------------
+- Downed: at 0 health you go down for 30 seconds. A friend stands next to you for 2 seconds to help you up;
+  it uses one of THEIR stimpaks (no stimpak, no help).
+- Shared quests, kill XP (half of a friend's kills), the group's map: places a friend discovers show on your
+  map, but you can only fast travel there after you find them yourself.
+- Enemies get 25% tougher for each extra player (host setting iGroupDifficulty).
+- Friendly fire is off (host: F1, Host controls). Names and health show over friends' heads.
+- F8 = ping (enemy, item or spot on everyone's compass). F7 = teleport to a friend. F6 = player list.
+- F9 = photo mode (hides the HUD, free camera; F9 again to leave).
+
+CHAT COMMANDS (press Y, type, Enter)
+------------------------------------
+/stats      your level, caps, kills and play time, posted for the party
+/quests     your active quests, posted for the party
+/bounty     marks the nearest enemy as a bounty; you get caps when it's dead
+/need /greed /pass   loot roll (need 1-100 beats greed 1-50)
+/challenge  this week's challenge (kill enemies in co-op, caps reward once a week)
+/preset casual | normal | hard   (host) rule presets: downed time, enemy toughness, revive health, XP share
+/photo      photo mode on/off
+
+IMPORT A CHARACTER
+------------------
+In the launcher click "Import a character..." and pick a save of your normal Fallout 4. It is COPIED into this
+copy's saves (your original is not changed) and loads the next time you click HOST or JOIN. Items from mods this
+copy doesn't have are lost in the copy.
+
+HOST STATUS FILE
+----------------
+While you host, Documents\My Games\Fallout4\F4SE\FalloutOnline-status.json lists the players (updated every
+10 seconds) for a website or a Discord bot.
+
 PORT FORWARDING? No. Hosting and joining go through Steam (Steam's relay network), so nobody opens
 ports or changes their router.
 
 FRIEND SETUP (once)
 -------------------
-You get "Fallout4Online-v0.3.2-friend-package.zip" from the host. It has everything except the game
+You get "Fallout4Online-v0.4.0-friend-package.zip" from the host. It has everything except the game
 files and two free downloads you get yourself (their authors don't allow passing them around):
 1. Unzip it somewhere with ~40 GB free, for example Desktop\Fallout 4 Online.
 2. Run "Fallout 4 Online.exe" and click "Copy my Steam Fallout 4 into this folder...". It copies your

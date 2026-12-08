@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Fallout 4 Online")]
 [assembly: System.Reflection.AssemblyProduct("Fallout 4 Online")]
-[assembly: System.Reflection.AssemblyVersion("0.3.2.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
 
 namespace Fallout4Online
 {
@@ -86,6 +86,9 @@ namespace Fallout4Online
 			setupButton.FlatStyle = FlatStyle.Flat;
 			setupButton.Click += delegate { CopyGame(); };
 			Controls.Add(setupButton);
+			var import = new LinkLabel { Text = "Import a character...", Bounds = new Rectangle(20, 350, 200, 24), LinkColor = GOLD };
+			import.LinkClicked += delegate { ImportCharacter(); };
+			Controls.Add(import);
 			var help = new LinkLabel { Text = "How to play", Bounds = new Rectangle(440, 430, 100, 24), LinkColor = GOLD };
 			help.LinkClicked += delegate { var file = Path.Combine(root, "HOW TO PLAY.txt"); if (File.Exists(file)) Process.Start(file); };
 			Controls.Add(help);
@@ -211,6 +214,31 @@ namespace Fallout4Online
 			File.WriteAllLines(a_file, lines.ToArray());
 		}
 
+		// Copies a save the player picks (normally from their normal Fallout 4) into this copy's own saves, so that character
+		// can play online. Only read: the original save is never changed or moved.
+		void ImportCharacter()
+		{
+			using (var pick = new OpenFileDialog { Title = "Pick a Fallout 4 save to copy", Filter = "Fallout 4 saves (*.fos)|*.fos",
+				InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), @"My Games\Fallout4\Saves") }) {
+				if (pick.ShowDialog(this) != DialogResult.OK) return;
+				try {
+					var saves = Path.Combine(Mo2, @"profiles\" + PROFILE + @"\saves");
+					Directory.CreateDirectory(saves);
+					var name = Path.GetFileNameWithoutExtension(pick.FileName) + " (imported)";
+					var target = Path.Combine(saves, name + ".fos");
+					if (Path.GetFullPath(pick.FileName).Equals(Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase)) return;
+					File.Copy(pick.FileName, target, true);
+					File.SetLastWriteTime(target, DateTime.Now);  // the newest save: it loads on the next HOST or JOIN
+					var cosave = Path.ChangeExtension(pick.FileName, ".f4se");
+					if (File.Exists(cosave)) File.Copy(cosave, Path.Combine(saves, name + ".f4se"), true);
+					MessageBox.Show(this, "Copied. Your original save was not changed.\r\nIt loads the next time you click HOST or JOIN.\r\n\r\n" +
+						"If that character used other mods, the game may warn about missing content: items from those mods will be gone in this copy.", Text);
+				} catch (Exception e) {
+					MessageBox.Show(this, "Could not copy the save: " + e.Message, Text);
+				}
+			}
+		}
+
 		void WriteModIni(Mode a_mode)
 		{
 			var values = new Dictionary<string, string>();
@@ -231,6 +259,10 @@ namespace Fallout4Online
 				values["sLobbyName"] = "";
 			}
 			Directory.CreateDirectory(Path.GetDirectoryName(ModIni));
+			var old = File.Exists(ModIni) ? File.ReadAllText(ModIni) : "";
+			// 0.4.0's new defaults, over the old ones the game wrote at its first start (a value the player changed stays).
+			if (Regex.IsMatch(old, @"(?m)^\s*iBleedOutSeconds\s*=\s*45\s*$")) values["iBleedOutSeconds"] = "30";
+			if (Regex.IsMatch(old, @"(?m)^\s*iGroupDifficulty\s*=\s*0\s*$")) values["iGroupDifficulty"] = "25";
 			var lines = File.Exists(ModIni) ? new List<string>(File.ReadAllLines(ModIni)) : new List<string> { "# F4Multiplayer settings (the game adds the rest on its first start)" };
 			foreach (var pair in values) {
 				bool found = false;

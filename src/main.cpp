@@ -12,6 +12,7 @@
 #include "game/EnableParents.h"
 #include "game/LooksMenu.h"
 #include "game/AltStart.h"
+#include "game/Extras.h"
 #include "RewardBook.h"
 #include "game/QuestRewards.h"
 #include "game/Rolls.h"
@@ -860,6 +861,7 @@ namespace
 				RunInBackground();
 				if (a_onMain) {
 					AltStart::Frame();  // Fallout 4 Online: the fast start
+					Extras::Frame();    // Fallout 4 Online 0.4.0: bounties, photo mode, status file
 					GateInput();
 					SyncAnimMark::Frame();  // a game that starts with the player marked as in a synced animation gets no input
 					MemoryLounger::Frame();  // a press on a memory's lounger that took the controls and never seated the player

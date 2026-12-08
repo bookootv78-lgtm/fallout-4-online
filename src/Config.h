@@ -167,6 +167,8 @@ namespace Config
 		// starter pack (AltStart). bAutoStart (online only): no main menu, the newest save or a new game.
 		bool        altStart = true;
 		bool        autoStart = false;
+		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F9 by default.
+		std::uint32_t keyPhoto = 0x78;
 		// Fallout 4 Online's launcher: online only. Once the player is in the world the mod hosts (bHost) or joins
 		// sJoinCode (a host's Steam lobby as a join code) or opens the server browser (bOpenBrowser) on its own, and says
 		// how to open the menu.
@@ -201,7 +203,7 @@ namespace Config
 		// With friends in the session, a lethal hit knocks you down; a friend who stays next to
 		// you for reviveSeconds helps you up. Otherwise you die after bleedOutSeconds (or when you give up).
 		bool          revive = true;
-		std::uint32_t bleedOutSeconds = 45;
+		std::uint32_t bleedOutSeconds = 30;  // Fallout 4 Online: 30 (upstream 45)
 		float         reviveSeconds = 2.0f;
 		std::uint32_t reviveHealth = 30;           // percent of the maximum a player gets up with
 		std::uint32_t maxRevives = 0;              // times one player can be helped up per window; 0 = no limit
@@ -244,7 +246,7 @@ namespace Config
 		std::uint8_t catchUpXp = 10;
 		// Group difficulty (iGroupDifficulty, common/GroupDifficulty.h): the percent tougher enemies are for each player
 		// in the session beyond the first. 0: off.
-		std::uint8_t groupDifficulty = 0;
+		std::uint8_t groupDifficulty = 25;  // Fallout 4 Online: enemies scale with the party by default
 
 		// Not a host's rule: leveled NPCs are made with the session's roll (docs/SHARED-ROLLS.md). Off only to rule the
 		// hooks out when something goes wrong (bSharedRolls).

@@ -101,15 +101,16 @@ namespace MapShare
 			std::vector<std::string> discovered;
 			for (const auto& marker : a_found.markers) {
 				const auto flags = Flags(marker.refId);
-				const std::uint8_t want = marker.flags & SHARED;
+				// Fallout 4 Online: a friend's discovery is shown on the map only; fast travel to it opens once you find it yourself.
+				const std::uint8_t want = marker.flags & SHARED & VISIBLE;
 				if (!flags || (*flags & want) == want) {
 					continue;
 				}
 				// The console command records the change for the save (writing the flags wouldn't).
-				RE::Console::ExecuteCommand(std::format("showmap {:08X}{}", marker.refId, (want & CAN_TRAVEL) ? " 1" : "").c_str());
+				RE::Console::ExecuteCommand(std::format("showmap {:08X}", marker.refId).c_str());
 				known[marker.refId] = Flags(marker.refId).value_or(want);  // not our discovery
 				++applied;
-				if ((want & CAN_TRAVEL) && !(*flags & CAN_TRAVEL)) {
+				if ((marker.flags & CAN_TRAVEL) && !(*flags & VISIBLE)) {
 					discovered.push_back(NameOf(marker.refId));
 				}
 			}

@@ -7,6 +7,7 @@
 #include "game/GameStop.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
+#include "game/Online.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
 #include "game/SneakKey.h"
@@ -798,6 +799,8 @@ namespace Downed
 		}
 
 		// Stay next to a downed friend's stand-in for a moment to help them up.
+		constexpr std::uint32_t STIMPAK = 0x00023736;
+
 		void HelpFriends(RE::PlayerCharacter* a_player, bool a_able, bool a_fighting, Clock::time_point a_now)
 		{
 			std::vector<DownRules::Helper::Near> near;
@@ -810,7 +813,20 @@ namespace Downed
 					}
 				}
 			}
-			const auto step = helper.Frame(a_able, near, a_now, a_fighting);
+			// Fallout 4 Online: helping a friend up takes a stimpak.
+			static Clock::time_point noStimTold{};
+			bool able = a_able;
+			if (able && !near.empty()) {
+				const auto items = Online::Tradables();
+				if (std::ranges::none_of(items, [](const Online::Tradable& a_item) { return a_item.base == STIMPAK && a_item.count > 0; })) {
+					able = false;
+					if (a_now - noStimTold > std::chrono::seconds(10)) {
+						noStimTold = a_now;
+						Hud::Notify("You need a stimpak to help a friend up");
+					}
+				}
+			}
+			const auto step = helper.Frame(able, near, a_now, a_fighting);
 			const auto nameOf = [&](std::uint32_t a_id) {
 				const auto it = std::ranges::find(friends, a_id, &RemotePlayers::Info::id);
 				return it != friends.end() ? it->name : std::string{};
@@ -830,6 +846,7 @@ namespace Downed
 				Hud::Notify(Text::Format("down.helping", { { "player", nameOf(step.started) } }));
 			}
 			if (step.helped) {
+				RE::Console::ExecuteCommand(std::format("player.removeitem {:08X} 1", STIMPAK).c_str());
 				outgoing.push_back(Protocol::Encode(Protocol::Revive{ step.helped }, Protocol::MessageType::kRevive));
 				REX::INFO("Downed: helped player {} up", step.helped);
 				Hud::Notify(Text::Format("down.helped", { { "player", nameOf(step.helped) } }));

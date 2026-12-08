@@ -1,3 +1,4 @@
+#include "game/Extras.h"
 #include "game/WorldSync.h"
 #include "game/OurActs.h"
 
@@ -374,6 +375,9 @@ namespace WorldSync
 			}
 			Queue(Protocol::Encode(a_death, Protocol::MessageType::kReportDeath));
 			++reported;
+			if (a_death.killed) {
+				Extras::OnOwnKill();  // Fallout 4 Online: stats and the weekly challenge
+			}
 		}
 
 		// A loaded, real (not a stand-in) actor, or nullptr.
