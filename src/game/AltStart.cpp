@@ -1,7 +1,9 @@
 #include "game/AltStart.h"
 
 #include "Config.h"
+#include "game/FadeWatch.h"
 #include "game/Hud.h"
+#include "game/OpenMenus.h"
 #include "game/Papyrus.h"
 #include "game/Party.h"
 
@@ -104,6 +106,7 @@ namespace AltStart
 			kOff,
 			kWaitWorld,   // a new game: waiting to be in the world
 			kArrive,      // sent to the spot, waiting to land
+			kClear,       // the intro's leftovers cleared (fade, image effects, locked controls), a moment to take effect
 			kLooks,       // the looks menu (face and body)
 			kSpecial,     // name and S.P.E.C.I.A.L.
 			kPack,        // the starter pack box
@@ -120,6 +123,8 @@ namespace AltStart
 		int               packChosen = -1;
 		bool              graceSaved = false;  // a save made in the grace period: it ends after that save's load
 		Clock::time_point graceUntil{};
+		Clock::time_point finishedAt{};      // the start is done (grace begins): a screen still faded 5 s later is forced clear
+		bool              finishChecked = true;
 		std::uint32_t     hostToReach = 0;    // a joiner's host, once welcomed
 		Clock::time_point hostTry{};
 		Clock::time_point hostSince{};
@@ -258,9 +263,38 @@ namespace AltStart
 			Run("setstage MQ102 10");  // Out of Time: out of the vault ("Go home"), as when the vault door is passed
 			Run("set timescale to 20");
 			GameCall("SetCharGenHUDMode", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(0); });
-			// No saving until the character is made (the game does the same in its own character creation).
-			GameCall("SetInCharGen", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(true, true, false); });
 			Ghost(true);
+		}
+
+		// What the skipped opening would have cleared: its fade (the new game starts faded; the intro's own scripts fade it in),
+		// its image effects (cryo, character creation, Pip-Boy), its locks on the controls, its hidden HUD.
+		void ClearIntro(const char* a_why)
+		{
+			REX::INFO("AltStart: clearing the intro's fade, image effects and control locks ({})", a_why);
+			for (const bool black : { true, false }) {
+				GameCall("FadeOutGame", [black](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(false, black, 0.0f, 0.1f, false); });
+			}
+			GameCall("SetCharGenHUDMode", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(0); });
+			GameCall("SetInCharGen", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(false, false, false); });
+			GameCall("ForceEnablePlayerControls", [](auto&) {});
+			GameCall("EnablePlayerControls", [](auto& a_out) {
+				a_out = RE::BSScript::detail::PackVariables(true, true, true, true, true, true, true, true, true, true, true);
+			});
+			if (!Papyrus::CallStatic("ImageSpaceModifier", "RemoveCrossFade", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(0.0f); })) {
+				REX::WARN("AltStart: ImageSpaceModifier.RemoveCrossFade could not be called");
+			}
+			// Nothing meant to be on at a start: every image-space modifier is stopped (the cryo, the character creation's
+			// camera and mirror, the Pip-Boy's, and any white-out among them).
+			std::uint32_t stopped = 0;
+			if (const auto data = RE::TESDataHandler::GetSingleton()) {
+				for (const auto imod : data->GetFormArray<RE::TESImageSpaceModifier>()) {
+					if (imod) {
+						RE::ImageSpaceModifierInstanceForm::Stop(imod);
+						++stopped;
+					}
+				}
+			}
+			REX::INFO("AltStart: {} image-space modifiers stopped", stopped);
 		}
 
 		void GoToSpot()
@@ -360,6 +394,8 @@ namespace AltStart
 		{
 			Ghost(true);
 			graceUntil = Clock::now() + GRACE;
+			finishedAt = Clock::now();
+			finishChecked = false;
 			Set(Phase::kGrace);
 			Hud::Notify("You can't be hurt for 30 seconds");
 		}
@@ -467,6 +503,18 @@ namespace AltStart
 	{
 		SkipMainMenu();
 		const auto now = Clock::now();
+		// FadeWatch leaves the opening's fades to the game (an unnamed new character counts as in the opening), so our own
+		// check: 5 s after the start is done the screen must be clear.
+		if (!finishChecked && now - finishedAt >= 5s) {
+			finishChecked = true;
+			if (OpenMenus::Open(OpenMenus::Menu::kFader)) {
+				REX::WARN("AltStart: the screen is still faded 5 s after the start: forcing the fade off");
+				ClearIntro("fallback");
+				FadeWatch::FadeIn();
+			} else {
+				REX::INFO("AltStart: the screen is clear");
+			}
+		}
 		switch (phase) {
 		case Phase::kWaitWorld:
 			if (!InWorld()) {
@@ -493,8 +541,17 @@ namespace AltStart
 			}
 			REX::INFO("AltStart: in the world at {}", SPOTS[spot].name);
 			MarkNearestSettlement();
-			Set(Phase::kLooks);
-			Run("showlooksmenu player 1");
+			ClearIntro("arrived");
+			Set(Phase::kClear);
+			break;
+		case Phase::kClear:
+			if (now - since >= 1500ms) {
+				if (OpenMenus::Open(OpenMenus::Menu::kFader)) {
+					ClearIntro("still faded");  // once more, then on
+				}
+				Set(Phase::kLooks);
+				Run("showlooksmenu player 1");
+			}
 			break;
 		case Phase::kLooks:
 			if (MenuOpen("LooksMenu")) {
