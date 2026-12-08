@@ -4,12 +4,28 @@ Fallout 4 Online is a fork of F4Multiplayer by Jolley71717 (GPL-3.0).
 
 Upstream: https://github.com/Jolley71717/F4Multiplayer (commit 754ae482697b25498eea232753e0e80939e02270, version 0.29.9)
 
-Apart from this NOTICE file, this is an exact copy of the upstream source. All original
-LICENSE (GPL-3.0), EXCEPTIONS and credit files are kept unchanged.
+**This is a modified version.** Fallout 4 Online changed the files listed below, starting with v0.2.0. Everything
+else is the upstream source as of that commit. All of the original LICENSE (GPL-3.0), EXCEPTIONS and credit files
+are kept unchanged. All changes are released under the same GPL-3.0 (with the upstream EXCEPTIONS).
+
+Every changed file compared with upstream 0.29.9 (as of Fallout 4 Online v0.4.2):
+
+- New: `launcher/` (Launcher.cs, build.cmd, Fallout4Online.ico, HOW TO PLAY.txt), `common/TradeBook.h`,
+  `common/JoinCode.h`, `src/game/Online.*`, `src/game/AltStart.*`, `src/game/Extras.*`, `tests/TradeBookTests.cpp`,
+  `tests/JoinCodeTests.cpp`, this NOTICE.md.
+- Changed: README.md, xmake.lua, `common/Protocol.h`, `common/Server.cpp`, `common/FormTranslate.h`,
+  `dist/F4Multiplayer.ini`, `dist/lang/en.txt`, `dist/lang/en-gb.txt`, `src/main.cpp`, `src/Config.h`,
+  `src/ConfigRead.h`, `src/TextEnglish.h`, `src/net/Session.cpp`, `src/steam/Steam.*`, `src/steam/SteamApi.*`,
+  `src/game/UiPages.*`, `src/game/UiSettingsRows.h`, `src/game/Party.cpp`, `src/game/Hotkeys.*`,
+  `src/game/Downed.cpp`, `src/game/MapShare.cpp`, `src/game/WorldSync.cpp`, `tests/ProtocolSamples.h`,
+  `tests/TextTests.cpp`, `tests/HostControlsTests.cpp`.
+
+You can see the exact changes with `git diff 754ae482 HEAD`. Each version is also tagged (`v0.3.1-online` to
+`v0.4.2-online`).
 
 ## Changes in Fallout 4 Online v0.2.0
 
-The fork now carries its own additions; see "Fallout 4 Online additions" in README.md. The changed files are
+The fork now carries its own additions; see "What Fallout 4 Online adds" in README.md. The changed files are
 common/Protocol.h, common/FormTranslate.h, common/Server.cpp, common/TradeBook.h (new), src/game/Online.h/.cpp (new),
 src/game/UiPages.*, src/game/Party.cpp, src/game/Hotkeys.*, src/game/UiSettingsRows.h, src/net/Session.cpp,
 src/steam/*, src/Config.h, src/ConfigRead.h, src/TextEnglish.h, dist/F4Multiplayer.ini, dist/lang/en.txt,
@@ -30,3 +46,27 @@ The protocol version is still 0.29.9.
 Every game is open: no passwords, no locks and no join codes. Changed files: common/Server.cpp, src/ConfigRead.h,
 src/steam/Steam.cpp, src/game/UiPages.cpp, launcher/Launcher.cs, launcher/HOW TO PLAY.txt, dist/F4Multiplayer.ini,
 dist/lang/en.txt, dist/lang/en-gb.txt, src/TextEnglish.h and tests/TextTests.cpp.
+
+## Changes in Fallout 4 Online v0.3.2
+
+Fast start and no main menu. New: src/game/AltStart.cpp/.h. Changed: src/main.cpp, src/net/Session.cpp,
+src/game/UiPages.cpp, src/Config.h, src/ConfigRead.h (bAltStart, bAutoStart), dist/F4Multiplayer.ini,
+launcher/Launcher.cs and launcher/HOW TO PLAY.txt.
+
+## Changes in Fallout 4 Online v0.4.0
+
+Co-op tuning and extras. New: src/game/Extras.cpp/.h (chat commands, weekly challenge, photo mode, host status file).
+Changed: src/game/Downed.cpp (a revive uses the helper's stimpak), src/game/MapShare.cpp (shared places don't unlock
+fast travel), src/game/WorldSync.cpp, src/game/Online.cpp, src/main.cpp, src/Config.h, src/ConfigRead.h,
+dist/F4Multiplayer.ini (iBleedOutSeconds 30, iGroupDifficulty 25, iKeyPhoto), launcher/Launcher.cs (Import a
+character) and launcher/HOW TO PLAY.txt.
+
+## Changes in Fallout 4 Online v0.4.1
+
+Changed: src/game/AltStart.cpp (clears the skipped opening's fade, screen effects and control locks),
+launcher/Launcher.cs and launcher/HOW TO PLAY.txt.
+
+## Changes in Fallout 4 Online v0.4.2
+
+Changed: src/game/AltStart.cpp (every new character starts in Diamond City), launcher/Launcher.cs and
+launcher/HOW TO PLAY.txt.
