@@ -28,34 +28,6 @@ namespace AltStart
 		constexpr auto          SETTLE = 3s;   // in the world this long before anything is done
 		constexpr auto          MENU_WAIT = 8s;  // a menu asked for that never opens is let go after this
 
-		// Low-danger outdoor spots: the cells' own names, as the console's coc takes them. No raider, gunner, super
-		// mutant or Institute place; settlements and farms of the north-west and the Diamond City market's gate.
-		struct Spot
-		{
-			const char* name;
-			const char* cell;
-		};
-		constexpr Spot SPOTS[] = {
-			{ "Sanctuary", "SanctuaryExt" },
-			{ "Vault 111", "Vault111Ext" },
-			{ "Red Rocket truck stop", "RedRocketExt" },
-			{ "Abernathy Farm", "AbernathyFarmExt" },
-			{ "Drumlin Diner", "DrumlinDinerExt" },
-			{ "Starlight Drive-In", "StarlightDriveInExt" },
-			{ "Tenpines Bluff", "TenpinesBluffExt" },
-			{ "Oberland Station", "OberlandStationExt" },
-			{ "County Crossing", "CountyCrossingExt" },
-			{ "Covenant", "CovenantExt" },
-			{ "Sunshine Tidings co-op", "SunshineTidingsExt" },
-			{ "Greentop Nursery", "GreentopNurseryExt" },
-			{ "Graygarden", "GraygardenExt" },
-			{ "Finch Farm", "FinchFarmExt" },
-			{ "Coastal Cottage", "CoastalCottageExt" },
-			{ "Nordhagen Beach", "NordhagenBeachExt" },
-			{ "Somerville Place", "SomervillePlaceExt" },
-			{ "Diamond City", "DiamondCityExt" },
-		};
-
 		// ---- starter packs: five of about the same worth, one weapon each, the same armor for all ----
 		enum class Kind
 		{
@@ -105,7 +77,7 @@ namespace AltStart
 		{
 			kOff,
 			kWaitWorld,   // a new game: waiting to be in the world
-			kArrive,      // sent to the spot, waiting to land
+			kMove,        // being moved to Diamond City: moved again until the player is really there
 			kClear,       // the intro's leftovers cleared (fade, image effects, locked controls), a moment to take effect
 			kLooks,       // the looks menu (face and body)
 			kSpecial,     // name and S.P.E.C.I.A.L.
@@ -118,7 +90,7 @@ namespace AltStart
 		Clock::time_point since{};       // when the phase (or its wait) began
 		bool              menuSeen = false;
 		int               tries = 0;
-		std::size_t       spot = 0;
+		Clock::time_point lastMove{};
 		bool              packTaken = false;  // this character's starter pack (co-save)
 		int               packChosen = -1;
 		bool              graceSaved = false;  // a save made in the grace period: it ends after that save's load
@@ -249,17 +221,49 @@ namespace AltStart
 			}
 		}
 
+		// Every layer of the game's input locks lets everything through (the intro's scripts lock movement, looking, menus, the
+		// Pip-Boy, VATS, fighting, favorites and the journal in layers of their own, and its skipped stages never unlock them).
+		// Game.EnablePlayerControls is no Game function: it is a method of an InputEnableLayer, whose layers are the manager's.
+		void EnableAllControls()
+		{
+			using User = RE::UserEvents::USER_EVENT_FLAG;
+			using Other = RE::OtherInputEvents::OTHER_EVENT_FLAG;
+			if (const auto manager = RE::BSInputEnableManager::GetSingleton()) {
+				const auto layers = static_cast<std::uint32_t>(manager->layers.size());
+				for (std::uint32_t i = 0; i < layers; ++i) {
+					manager->EnableUserEvent(i, static_cast<User>(0xFFFFFFFFu), true, RE::UserEvents::SENDER_ID::kScript);
+					manager->EnableOtherEvent(i, static_cast<Other>(0xFFFFFFFFu), true, RE::UserEvents::SENDER_ID::kScript);
+				}
+				REX::INFO("AltStart: {} input layers opened up", layers);
+			}
+			if (const auto controls = RE::PlayerControls::GetSingleton()) {
+				controls->blockPlayerInput = false;
+			}
+		}
+
+		// The pre-war opening's quests, stopped so nothing pulls the player back to the house (MQ101 and what it starts: the
+		// pre-war Sanctuary, Vault 111's arrival, Kellogg's visit, the TV).
+		void StopIntroQuests()
+		{
+			for (const auto name : { "MQ101", "MQ101SanctuaryHills", "MQ101Vault111", "MQ101KelloggSequence", "MQ101TVStation" }) {
+				const auto quest = RE::TESForm::GetFormByEditorID<RE::TESQuest>(name);
+				REX::INFO("AltStart: stopping {} ({})", name, quest ? std::format("{:08X}", quest->GetFormID()) : std::string{ "not found by name" });
+				Run(std::format("stopquest {}", name));
+			}
+		}
+
 		// The pre-war opening, closed the way the game closes it, and the story set to just out of Vault 111.
 		void SkipOpening()
 		{
 			REX::INFO("AltStart: a new character: skipping the opening");
 			Run("setstage MQ101 1000");          // the opening's own last stage: chargen off, the quest stopped
-			Run("stopquest MQ101SanctuaryHills");  // the pre-war neighbors
+			StopIntroQuests();
 			Run("player.removeallitems");
 			Run(std::format("player.additem {:08X} 1 1", VAULT_SUIT));
 			Run(std::format("player.equipitem {:08X} 1", VAULT_SUIT));
 			Run(std::format("player.additem {:08X} 1 1", PIPBOY));
 			Run(std::format("player.equipitem {:08X} 1", PIPBOY));
+			Run("startquest MQ102");
 			Run("setstage MQ102 10");  // Out of Time: out of the vault ("Go home"), as when the vault door is passed
 			Run("set timescale to 20");
 			GameCall("SetCharGenHUDMode", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(0); });
@@ -276,10 +280,7 @@ namespace AltStart
 			}
 			GameCall("SetCharGenHUDMode", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(0); });
 			GameCall("SetInCharGen", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(false, false, false); });
-			GameCall("ForceEnablePlayerControls", [](auto&) {});
-			GameCall("EnablePlayerControls", [](auto& a_out) {
-				a_out = RE::BSScript::detail::PackVariables(true, true, true, true, true, true, true, true, true, true, true);
-			});
+			EnableAllControls();
 			if (!Papyrus::CallStatic("ImageSpaceModifier", "RemoveCrossFade", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(0.0f); })) {
 				REX::WARN("AltStart: ImageSpaceModifier.RemoveCrossFade could not be called");
 			}
@@ -297,20 +298,67 @@ namespace AltStart
 			REX::INFO("AltStart: {} image-space modifiers stopped", stopped);
 		}
 
-		void GoToSpot()
+		// Diamond City's own marker (its location's map marker reference): the start of everyone.
+		RE::NiPointer<RE::TESObjectREFR> DiamondCityMarker()
 		{
-			if (Joiner() && tries == 0) {
-				spot = 1;  // Vault 111: a joiner goes on to the host once in the session
-			} else if (tries == 0) {
-				std::random_device seed;
-				spot = std::uniform_int_distribution<std::size_t>{ 0, std::size(SPOTS) - 1 }(seed);
-			} else {
-				spot = tries == 1 ? 0 : 1;  // a spot that didn't take: Sanctuary, then Vault 111
+			if (const auto data = RE::TESDataHandler::GetSingleton()) {
+				for (const auto location : data->GetFormArray<RE::BGSLocation>()) {
+					if (location && SameName(RE::TESFullName::GetFullName(*location), "Diamond City")) {
+						if (auto marker = location->worldLocMarker.get()) {
+							return marker;
+						}
+					}
+				}
 			}
-			REX::INFO("AltStart: spawning at {} (try {})", SPOTS[spot].name, tries + 1);
-			Run(std::format("coc {}", SPOTS[spot].cell));
+			return {};
+		}
+
+		// Where the player really is, from the game: the cell and the worldspace.
+		std::string WhereIs()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto cell = player ? player->GetParentCell() : nullptr;
+			if (!cell) {
+				return "no cell";
+			}
+			return std::format("cell {:08X}{}, worldspace {:08X}", cell->GetFormID(), cell->IsInterior() ? " (interior)" : "", cell->worldSpace ? cell->worldSpace->GetFormID() : 0u);
+		}
+
+		// The player stands outside in Diamond City's land (within about 80 m of its marker): read from the player's own cell
+		// and position, never from a timer or a flag of ours. An interior (the pre-war house, a vault) and the pre-war
+		// worldspace never count.
+		bool AtDiamondCity()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto world = WorldspaceOf(player);
+			if (!player || !world || world == PREWAR_WORLDSPACE) {
+				return false;
+			}
+			const auto marker = DiamondCityMarker();
+			if (!marker) {
+				return tries > 0;  // no marker to measure by: in the open world after a try
+			}
+			const auto markerWorld = WorldspaceOf(marker.get());
+			if (markerWorld && markerWorld != world) {
+				return false;
+			}
+			const auto dx = marker->data.location.x - player->data.location.x;
+			const auto dy = marker->data.location.y - player->data.location.y;
+			return std::sqrt(dx * dx + dy * dy) < 5600.0f;
+		}
+
+		void MoveToDiamondCity()
+		{
 			++tries;
-			Set(Phase::kArrive);
+			lastMove = Clock::now();
+			REX::INFO("AltStart: moving to Diamond City (try {}); the player is now in {}", tries, WhereIs());
+			StopIntroQuests();
+			if (const auto marker = DiamondCityMarker()) {
+				Run(std::format("player.moveto {:08X}", marker->GetFormID()));
+			} else {
+				REX::WARN("AltStart: Diamond City's marker was not found: trying its cell by name");
+				Run("coc DiamondCityExt");
+			}
 		}
 
 		// The settlement nearest the player: shown on the map (no fast travel to it until it is found on foot).
@@ -521,31 +569,38 @@ namespace AltStart
 				since = now;
 			} else if (now - since >= SETTLE) {
 				SkipOpening();
-				GoToSpot();
+				tries = 0;
+				lastMove = {};
+				Set(Phase::kMove);
 			}
 			break;
-		case Phase::kArrive:
+		case Phase::kMove:
 			if (!InWorld()) {
-				break;
+				break;  // a loading screen (the move's own, or the intro's): wait for it
 			}
-			if (WorldspaceOf(RE::PlayerCharacter::GetSingleton()) == PREWAR_WORLDSPACE || now - since < 2s) {
-				if (now - since > 12s) {
-					REX::WARN("AltStart: {} didn't take", SPOTS[spot].cell);
-					if (tries < 3) {
-						GoToSpot();
-					} else {
-						Set(Phase::kLooks);
-					}
+			if (AtDiamondCity()) {
+				REX::INFO("AltStart: really in Diamond City after {} move(s): {}", tries, WhereIs());
+				MarkNearestSettlement();
+				ClearIntro("arrived");
+				Set(Phase::kClear);
+			} else if (tries == 0 || now - lastMove >= 6s) {
+				if (tries >= 4) {
+					REX::WARN("AltStart: still not in Diamond City after {} moves ({}): going on", tries, WhereIs());
+					ClearIntro("gave up moving");
+					Set(Phase::kClear);
+				} else {
+					MoveToDiamondCity();
 				}
-				break;
 			}
-			REX::INFO("AltStart: in the world at {}", SPOTS[spot].name);
-			MarkNearestSettlement();
-			ClearIntro("arrived");
-			Set(Phase::kClear);
 			break;
 		case Phase::kClear:
 			if (now - since >= 1500ms) {
+				if (!AtDiamondCity() && tries < 4) {
+					REX::WARN("AltStart: pulled away from Diamond City ({}): moving again", WhereIs());
+					Set(Phase::kMove);
+					lastMove = {};
+					break;
+				}
 				if (OpenMenus::Open(OpenMenus::Menu::kFader)) {
 					ClearIntro("still faded");  // once more, then on
 				}

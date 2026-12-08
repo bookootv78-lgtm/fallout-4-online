@@ -1,4 +1,4 @@
-FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.1)
+FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.2)
 =======================================
 Co-op Fallout 4 for you and your friends. Every game is open: no passwords and no join codes.
 Anyone can join anyone. Everyone needs their own copy of Fallout 4 on Steam (version 1.11.240),
@@ -20,9 +20,8 @@ PLAYING
 NEW CHARACTER (FAST START)
 --------------------------
 A new character skips the whole pre-war opening and Vault 111:
-- You appear at a random safe spot in the Commonwealth (Sanctuary, Red Rocket, Abernathy Farm, Drumlin Diner,
-  Starlight Drive-In, Tenpines Bluff, Covenant, Diamond City and more). If you JOIN, you are moved next to the
-  host once you are in their game.
+- You start in Boston, in Diamond City (everyone starts at the same safe place). If you JOIN, you are moved next
+  to the host once you are in their game.
 - Nothing can hurt you for the first 30 seconds (and again for 30 seconds after you arrive at the host).
 - Then you make your character: looks, then name and S.P.E.C.I.A.L.
 - Then you pick ONE starter pack (once per character, it can't be picked again):
@@ -37,7 +36,7 @@ A new character skips the whole pre-war opening and Vault 111:
 To play the game's own opening instead, set bAltStart = false in
 MO2\overwrite\F4SE\Plugins\F4Multiplayer.ini.
 
-PLAYING TOGETHER (v0.4.1)
+PLAYING TOGETHER (v0.4.2)
 -------------------------
 - Downed: at 0 health you go down for 30 seconds. A friend stands next to you for 2 seconds to help you up;
   it uses one of THEIR stimpaks (no stimpak, no help).
@@ -74,7 +73,7 @@ ports or changes their router.
 
 FRIEND SETUP (once)
 -------------------
-You get "Fallout4Online-v0.4.1-friend-package.zip" from the host. It has everything except the game
+You get "Fallout4Online-v0.4.2-friend-package.zip" from the host. It has everything except the game
 files and two free downloads you get yourself (their authors don't allow passing them around):
 1. Unzip it somewhere with ~40 GB free, for example Desktop\Fallout 4 Online.
 2. Run "Fallout 4 Online.exe" and click "Copy my Steam Fallout 4 into this folder...". It copies your
