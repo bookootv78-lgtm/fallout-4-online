@@ -169,6 +169,16 @@ namespace Config
 		bool        autoStart = false;
 		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F9 by default.
 		std::uint32_t keyPhoto = 0x78;
+		// Fallout 4 Online: the host's anti-cheat checks on joiners (common/CheatGuard.h, the server's Options::antiCheat).
+		// The host's rules: only the host's ini counts. Defaults match CheatGuard::Rules.
+		bool          antiCheat = true;
+		bool          antiCheatKick = true;
+		std::uint32_t antiCheatStrikes = 3;
+		std::uint32_t antiCheatMaxCaps = 250000;
+		std::uint32_t antiCheatMaxStack = 25000;
+		std::uint32_t antiCheatTradesPerMinute = 10;
+		std::uint32_t antiCheatDropsPerMinute = 150;
+		std::uint32_t antiCheatContainerMovesPerMinute = 3000;
 		// Fallout 4 Online's launcher: online only. Once the player is in the world the mod hosts (bHost) or joins
 		// sJoinCode (a host's Steam lobby as a join code) or opens the server browser (bOpenBrowser) on its own, and says
 		// how to open the menu.

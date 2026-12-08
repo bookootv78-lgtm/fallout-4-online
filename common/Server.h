@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CheatGuard.h"
 #include "Protocol.h"
 #include "Transport.h"
 
@@ -61,6 +62,10 @@ public:
 
 		// The host's rules for everyone (revive, real-time VATS and menus), sent with each welcome.
 		Protocol::SessionRules rules;
+
+		// Fallout 4 Online: the host's anti-cheat checks on joiners' trades, drops and container moves (common/CheatGuard.h:
+		// bAntiCheat and the iAntiCheat* keys). The host's own game is never checked.
+		CheatGuard::Rules antiCheat;
 
 		// The host's group VATS speed (bGroupVatsSlowdown, fGroupVatsSpeed; common/TimeScaleBook.h GroupSpeed): while anyone
 		// is in VATS, every game runs at this time multiplier. 0: off (the default), each game keeps its own time. Sent in

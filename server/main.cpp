@@ -103,6 +103,12 @@ int main(int argc, char* argv[])
 			options.sharedStory = false;
 		} else if (arg == "--shared-story") {  // the default since 0.8.7, still accepted
 			options.sharedStory = true;
+		} else if (arg == "--no-anti-cheat") {  // Fallout 4 Online (common/CheatGuard.h)
+			options.antiCheat.enabled = false;
+		} else if (arg == "--anti-cheat-log-only") {
+			options.antiCheat.kick = false;
+		} else if (arg == "--anti-cheat-strikes" && hasValue && ParseNumber(argv[i + 1], options.antiCheat.strikesToKick)) {
+			++i;
 		} else if (arg == "--no-revive") {
 			options.rules.revive = false;
 		} else if (arg == "--bleed-out" && hasValue && ParseNumber(argv[i + 1], options.rules.bleedOutSeconds)) {
@@ -165,6 +171,7 @@ int main(int argc, char* argv[])
 			++i;
 		} else {
 			std::cerr << "usage: F4MPServer [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH] [--loopback-only] [--max-world-entries N] [--max-share N]\n"
+						 "                  [--no-anti-cheat] [--anti-cheat-log-only] [--anti-cheat-strikes N]\n"
 						 "                  [--no-revive] [--bleed-out SECONDS] [--revive-seconds SECONDS] [--revive-health PERCENT] [--max-revives N]\n"
 						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--slow-vats] [--group-vats SPEED]\n"
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"

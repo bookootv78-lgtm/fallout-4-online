@@ -340,6 +340,22 @@ namespace Config
 				a_settings.altStart = detail::ParseBool(value);
 			} else if (key == "iKeyPhoto") {
 				detail::ParseInt(value, a_settings.keyPhoto, 16);
+			} else if (key == "bAntiCheat") {
+				a_settings.antiCheat = detail::ParseBool(value);
+			} else if (key == "bAntiCheatKick") {
+				a_settings.antiCheatKick = detail::ParseBool(value);
+			} else if (key == "iAntiCheatStrikes") {
+				detail::ParseInt(value, a_settings.antiCheatStrikes);
+			} else if (key == "iAntiCheatMaxCaps") {
+				detail::ParseInt(value, a_settings.antiCheatMaxCaps);
+			} else if (key == "iAntiCheatMaxStack") {
+				detail::ParseInt(value, a_settings.antiCheatMaxStack);
+			} else if (key == "iAntiCheatTradesPerMinute") {
+				detail::ParseInt(value, a_settings.antiCheatTradesPerMinute);
+			} else if (key == "iAntiCheatDropsPerMinute") {
+				detail::ParseInt(value, a_settings.antiCheatDropsPerMinute);
+			} else if (key == "iAntiCheatContainerMovesPerMinute") {
+				detail::ParseInt(value, a_settings.antiCheatContainerMovesPerMinute);
 			} else if (key == "sRulePreset") {
 				// Fallout 4 Online: the last /preset (its values are written to their own keys)
 			} else if (key == "bAutoStart") {

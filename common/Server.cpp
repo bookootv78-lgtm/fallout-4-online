@@ -1,5 +1,6 @@
 #include "Server.h"
 #include "TradeBook.h"
+#include "CheatGuard.h"
 
 #include "AddressAllowList.h"
 #include "BanList.h"
@@ -1916,6 +1917,25 @@ void Server::Run()
 		}
 	};
 
+	// Fallout 4 Online: the host's anti-cheat checks (common/CheatGuard.h). A joiner's report past a limit is logged; one past
+	// the strikes is kicked once the message is handled (kickCheaters, each tick), not from inside a handler. The host's own
+	// game is never checked.
+	CheatGuard::Guard          cheatGuard(options.antiCheat);
+	std::vector<std::uint32_t> cheatKicks;
+	// Whether a_player's report is refused. Logs and queues a kick as the guard says.
+	const auto cheatRefused = [&](const Player& a_player, const CheatGuard::Result& a_result) {
+		if (a_player.local || !a_result.Refused()) {
+			return false;
+		}
+		if (!a_result.log.empty()) {
+			log(std::format("server: {}", a_result.log));
+		}
+		if (a_result.verdict == CheatGuard::Verdict::kKick && std::ranges::find(cheatKicks, a_player.id) == cheatKicks.end()) {
+			cheatKicks.push_back(a_player.id);
+		}
+		return true;
+	};
+
 	// The player is gone: the others are told, the NPCs they ran are free for someone else, and the hits sent to their
 	// game are answered for it.
 	const auto leave = [&](const Player& a_player) {
@@ -1927,6 +1947,7 @@ void Server::Run()
 			log(std::format("server: player {} left", a_player.id));
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			sendTrades(tradeBook.Left(a_player.id));  // Fallout 4 Online
+			cheatGuard.Left(a_player.id);             // Fallout 4 Online
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
 			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
 				log(std::format("server: player {} left within {} s of being sent {} reward(s): sent again when they come back", a_player.id,
@@ -3282,7 +3303,13 @@ void Server::Run()
 	};
 
 	const auto handleContainer = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		takeContainerChange(a_player, a_player.welcomed ? Protocol::DecodeContainerChange(a_data) : std::nullopt, false);
+		auto change = a_player.welcomed ? Protocol::DecodeContainerChange(a_data) : std::nullopt;
+		// Fallout 4 Online anti-cheat: only struck and logged, never refused here (their game made the move already;
+		// takeContainerChange's own refusals are the only ones their game undoes).
+		if (change && !a_player.local && change->item != 0 && change->item != Protocol::CONTAINER_EMPTIED) {
+			cheatRefused(a_player, cheatGuard.ContainerMove(a_player.id, change->item, change->count, Clock::now()));
+		}
+		takeContainerChange(a_player, change, false);
 	};
 
 	// A built piece the session's loot named (builtHolders) leaves the session's building, whichever way: its builder's
@@ -4037,6 +4064,13 @@ void Server::Run()
 		if (item->holder != 0 && !options.rules.containerGifts) {
 			tlaReport(0, "refused");
 			refuse();  // a gift, without the host's bContainerGifts: the weapon stays in its player's own copy of the container
+			return;
+		}
+		// Fallout 4 Online anti-cheat: a stack no game holds, or drops at a pace no game makes, are refused: their game keeps
+		// the item, nobody else gets it.
+		if (!a_player.local && cheatRefused(a_player, cheatGuard.Drop(a_player.id, item->base, item->count, Clock::now()))) {
+			tlaReport(0, "refused");
+			refuse();
 			return;
 		}
 		// Kept only near where its dropper is (or just was): a drop or a gift is made where they stand, never at another
@@ -5095,9 +5129,18 @@ void Server::Run()
 		if (!allowEvent(a_player)) {
 			return;
 		}
-		const auto msg = Protocol::DecodeTradeMsg(a_data);
+		auto msg = Protocol::DecodeTradeMsg(a_data);
 		if (!msg) {
 			return;
+		}
+		// Anti-cheat: trade request spam is dropped; an offer of more caps or items than any game holds ends the trade.
+		if (!a_player.local) {
+			if (msg->op == Protocol::TradeOp::kRequest && cheatRefused(a_player, cheatGuard.TradeRequest(a_player.id, Clock::now()))) {
+				return;
+			}
+			if (msg->op == Protocol::TradeOp::kOffer && cheatRefused(a_player, cheatGuard.TradeOffer(a_player.id, msg->caps, msg->mine, Clock::now()))) {
+				msg->op = Protocol::TradeOp::kCancel;
+			}
 		}
 		sendTrades(tradeBook.Handle(a_player.id, *msg, Clock::now(), [&](std::uint32_t a_id) {
 			const auto other = playerById(a_id);
@@ -6610,6 +6653,12 @@ void Server::Run()
 		nextTick = now + TICK_INTERVAL;
 		++tick;
 		sendTrades(tradeBook.Tick(now));  // Fallout 4 Online: trades that waited too long
+		// Fallout 4 Online: players the anti-cheat checks struck out (cheatRefused) are kicked, as a host's kick.
+		for (const auto id : std::exchange(cheatKicks, {})) {
+			if (removePlayer(id, false, "anti-cheat") == Protocol::HostResult::kDone) {
+				log(std::format("server: anti-cheat kicked player {} (bAntiCheatKick)", id));
+			}
+		}
 		{
 			// Companions held for players gone CompanionBook::HOLD are free (a second's lateness is nothing to a 5-minute hold).
 			std::vector<CompanionBook::Change> freed;

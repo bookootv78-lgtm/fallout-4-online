@@ -23,6 +23,7 @@ protocol version.
 | Open games | Every hosted game is a public Steam lobby: no passwords and no join codes. Steam's relay handles joining, so nobody needs port forwarding. The host can still kick, ban and mute. | `src/steam/`, `common/Server.cpp` |
 | Text chat | **Y** opens chat. The server allows 5 lines per 10 s, 160 characters per line, and the host can mute a player. | `common/Protocol.h`, `common/Server.cpp` |
 | Trading | **F1 > Trade** with a player within about 15 m. Aid, ammo, junk and caps can be traded. The server swaps the items in two phases, so nothing is duplicated or lost. | `common/TradeBook.h` |
+| Anti-cheat (host) | The host's server checks joiners' trade offers, dropped items and container moves. Too many caps (250,000) or items in one stack (25,000), or trades/drops faster than anyone does by hand, is refused where it safely can be and logged as a strike. Three strikes in 15 minutes is a kick. The host's own game isn't checked. Toggle and tune with `bAntiCheat`, `bAntiCheatKick` and the `iAntiCheat*` keys. | `common/CheatGuard.h`, `common/Server.cpp` |
 | Co-op tuning | Reviving a downed friend uses one of your stimpaks. Enemies are 25% tougher for each extra player. A place a friend finds shows on your map, but you only get fast travel there once you find it yourself. | `src/game/Downed.cpp`, `src/game/MapShare.cpp`, `dist/F4Multiplayer.ini` |
 | Extras | Chat commands `/stats` `/quests` `/bounty` `/need` `/greed` `/pass` `/challenge` `/preset` `/photo`, photo mode (**F9**), and a host status file (`FalloutOnline-status.json`) for a website or a Discord bot. | `src/game/Extras.*` |
 
@@ -32,6 +33,7 @@ These additions only work between Fallout 4 Online players. A plain F4Multiplaye
 
 | Version | Changes |
 |---|---|
+| (next) | Host anti-cheat checks on trades, drops and container moves, with log/kick and ini toggles. |
 | 0.4.2 | Every new character starts in Diamond City, not at a random spot. |
 | 0.4.1 | Fast start fix: clears the skipped opening's leftover fade, screen effects and control locks. |
 | 0.4.0 | Downed and stimpak revives, group difficulty on by default, map sharing that's shown but doesn't unlock fast travel, chat commands, photo mode, weekly challenge, character import, host status file. |

@@ -1632,6 +1632,15 @@ namespace Session
 		options.rules = HostRules::FromSettings(settings);
 		options.groupVatsSpeed = TimeScaleBook::GroupSpeed(settings.groupVatsSlowdown, settings.groupVatsSpeed);
 		options.ignoredPlugins = settings.ignoredPlugins;
+		// Fallout 4 Online: anti-cheat checks on joiners (common/CheatGuard.h).
+		options.antiCheat.enabled = settings.antiCheat;
+		options.antiCheat.kick = settings.antiCheatKick;
+		options.antiCheat.strikesToKick = settings.antiCheatStrikes;
+		options.antiCheat.maxCaps = settings.antiCheatMaxCaps;
+		options.antiCheat.maxStack = settings.antiCheatMaxStack;
+		options.antiCheat.tradesPerMinute = settings.antiCheatTradesPerMinute;
+		options.antiCheat.dropsPerMinute = settings.antiCheatDropsPerMinute;
+		options.antiCheat.containerMovesPerMinute = settings.antiCheatContainerMovesPerMinute;
 		const auto character = CurrentCharacter();
 		binding.OnHostingStarted(character);
 		if (settings.saveSession) {
