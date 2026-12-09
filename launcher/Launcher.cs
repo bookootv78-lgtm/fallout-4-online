@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Fallout 4 Online")]
 [assembly: System.Reflection.AssemblyProduct("Fallout 4 Online")]
-[assembly: System.Reflection.AssemblyVersion("0.4.4.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.5.0")]
 
 namespace Fallout4Online
 {
@@ -28,9 +28,12 @@ namespace Fallout4Online
 		{
 			Application.EnableVisualStyles();
 			Application.SetCompatibleTextRenderingDefault(false);
-			bool setup = false;
-			foreach (var arg in a_args) if (arg.Equals("--setup", StringComparison.OrdinalIgnoreCase)) setup = true;
-			Application.Run(new MainForm(setup));
+			bool setup = false, menu = (Control.ModifierKeys & Keys.Shift) != 0;  // hold Shift (or --menu) to stay in the launcher
+			foreach (var arg in a_args) {
+				if (arg.Equals("--setup", StringComparison.OrdinalIgnoreCase)) setup = true;
+				if (arg.Equals("--menu", StringComparison.OrdinalIgnoreCase)) menu = true;
+			}
+			Application.Run(new MainForm(setup, !menu));
 		}
 	}
 
@@ -42,7 +45,7 @@ namespace Fallout4Online
 		string ModIni { get { return Path.Combine(Mo2, @"overwrite\F4SE\Plugins\F4Multiplayer.ini"); } }
 				string Settings { get { return Path.Combine(root, "launcher-settings.ini"); } }
 		const string PROFILE = "Fallout 4 Online";
-		const string VERSION = "0.4.4";
+		const string VERSION = "0.4.5";
 		static readonly string[] MODS = { "Fallout 4 Online", "Address Library for F4SE Plugins" };  // top wins in MO2
 
 		readonly Label steam = new Label();
@@ -56,8 +59,16 @@ namespace Fallout4Online
 			ACCENT = Color.FromArgb(245, 182, 40), GOLD = ACCENT, GOOD = Color.FromArgb(80, 210, 130), BAD = Color.FromArgb(255, 110, 110);
 		readonly AccentButton mainButton = new AccentButton();
 
-		public MainForm(bool a_autoSetup)
+		// 0.4.5: the shortcut goes straight into the game. When everything is set up the launcher starts Steam if needed,
+		// starts the game connected to the server and closes; the window only shows for setup (or with Shift / --menu).
+		readonly bool autoConnect;
+		bool waitingForSteam;
+		DateTime steamStarted;
+
+		public MainForm(bool a_autoSetup, bool a_autoConnect)
 		{
+			autoConnect = a_autoConnect;
+			if (autoConnect && Ready()) { Opacity = 0; ShowInTaskbar = false; }  // straight in: no window flash
 			Text = "Fallout 4 Online";
 			try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 			FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -127,7 +138,10 @@ namespace Fallout4Online
 			timer.Start();
 			Refresh2();
 			UpdateMain();
-			if (a_autoSetup) Shown += delegate { StartSetup(false); UpdateMain(); };
+			Shown += delegate {
+				if (autoConnect && Ready()) AutoConnect();
+				else if (a_autoSetup || autoConnect) { StartSetup(false); UpdateMain(); }
+			};
 		}
 
 		protected override void OnHandleCreated(EventArgs e)
@@ -198,6 +212,32 @@ namespace Fallout4Online
 			mainButton.Invalidate();
 		}
 
+		// Starts Steam if it isn't running, waits for it, then starts the game connected to the server and closes.
+		void AutoConnect()
+		{
+			if (ServerAddress().Length == 0) { Opacity = 1; ShowInTaskbar = true; return; }
+			if (Process.GetProcessesByName("steam").Length == 0) {
+				if (!waitingForSteam) {
+					waitingForSteam = true;
+					steamStarted = DateTime.Now;
+					Opacity = 1; ShowInTaskbar = true;
+					setup.Text = "Starting Steam... the game starts by itself once you are signed in.";
+					setup.ForeColor = MUTED;
+					mainButton.Text = "STARTING STEAM..."; mainButton.Enabled = false;
+					Open("steam://open/main");
+					var wait = new System.Windows.Forms.Timer { Interval = 1000 };
+					wait.Tick += delegate {
+						if (Process.GetProcessesByName("steam").Length > 0 && (DateTime.Now - steamStarted).TotalSeconds > 12) { wait.Stop(); waitingForSteam = false; AutoConnect(); }
+						else if ((DateTime.Now - steamStarted).TotalSeconds > 120) { wait.Stop(); waitingForSteam = false; setup.Text = "Steam didn't start. Start Steam, then click Connect to Server."; UpdateMain(); }
+					};
+					wait.Start();
+				}
+				return;
+			}
+			if (Launch(Mode.Server)) Close();
+			else { Opacity = 1; ShowInTaskbar = true; }
+		}
+
 		void MainClick()
 		{
 			if (Ready()) JoinServer();
@@ -225,7 +265,8 @@ namespace Fallout4Online
 			setupButton.Text = "Finish setup";
 			if (missing.Count == 0 && setupRunning) {
 				setupRunning = false;
-				MessageBox.Show(this, "Setup is done: Fallout 4 Online is ready.\r\n\r\nStart Steam, then click CONNECT TO SERVER.", Text);
+				if (autoConnect) AutoConnect();
+				else MessageBox.Show(this, "Setup is done: Fallout 4 Online is ready.\r\n\r\nStart Steam, then click CONNECT TO SERVER.", Text);
 			}
 		}
 
@@ -304,18 +345,20 @@ namespace Fallout4Online
 			return false;
 		}
 
-		void Launch(Mode a_mode)
+		bool Launch(Mode a_mode)
 		{
 			try {
-				if (!File.Exists(Path.Combine(GameDir, "f4se_loader.exe"))) { MessageBox.Show(this, setup.Text, Text); return; }
+				if (!File.Exists(Path.Combine(GameDir, "f4se_loader.exe"))) { MessageBox.Show(this, setup.Text, Text); return false; }
 				FixMo2();
 				FixGameIni();
 				WriteModIni(a_mode);
 				var start = new ProcessStartInfo(Path.Combine(Mo2, "ModOrganizer.exe"), "\"moshortcut://:F4SE\"") { WorkingDirectory = Mo2, WindowStyle = ProcessWindowStyle.Minimized, UseShellExecute = true };
 				Process.Start(start);
 				WindowState = FormWindowState.Minimized;
+				return true;
 			} catch (Exception e) {
 				MessageBox.Show(this, "Could not start the game: " + e.Message, Text);
+				return false;
 			}
 		}
 

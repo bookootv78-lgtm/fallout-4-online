@@ -9,7 +9,7 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.4.4"
+  !define VERSION "0.4.5"
 !endif
 !ifndef PAYLOAD
   !define PAYLOAD "payload"
@@ -70,6 +70,7 @@ Section "Fallout 4 Online" SecMain
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${APP}.exe"
   CreateDirectory "$SMPROGRAMS\${APP}"
   CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\${APP}.exe"
+  CreateShortcut "$SMPROGRAMS\${APP}\${APP} Settings.lnk" "$INSTDIR\${APP}.exe" "--menu"
   CreateShortcut "$SMPROGRAMS\${APP}\How to play.lnk" "$INSTDIR\HOW TO PLAY.txt"
   CreateShortcut "$SMPROGRAMS\${APP}\Uninstall ${APP}.lnk" "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APP}"
