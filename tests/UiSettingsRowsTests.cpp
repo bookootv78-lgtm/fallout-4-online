@@ -250,7 +250,7 @@ TEST("settings rows: the values a row shows, a player's own value from the ini i
 	const auto       shown = [&](std::string_view a_key) { return ShownOf(a_key, settings); };
 	CHECK(shown("bFriendlyFire") == "Off");
 	CHECK(shown("sStory") == "On");
-	CHECK(shown("iBleedOutSeconds") == "45 s");
+	CHECK(shown("iBleedOutSeconds") == "30 s");  // Fallout 4 Online's default (upstream: 45)
 	CHECK(shown("fReviveSeconds") == "2 s");
 	CHECK(shown("iReviveHealth") == "30%");
 	CHECK(shown("iMaxRevives") == "No limit");

@@ -56,7 +56,7 @@ PLAYING TOGETHER (v0.4.2)
 - Enemies get 25% tougher for each extra player (host setting iGroupDifficulty).
 - Friendly fire is off (host: F1, Host controls). Names and health show over friends' heads.
 - F8 = ping (enemy, item or spot on everyone's compass). F7 = teleport to a friend. F6 = player list.
-- F9 = photo mode (hides the HUD, free camera; F9 again to leave).
+- F11 = photo mode (hides the HUD, free camera; F11 again to leave).
 
 CHAT COMMANDS (press Y, type, Enter)
 ------------------------------------

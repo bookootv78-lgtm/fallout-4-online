@@ -91,7 +91,10 @@ namespace Online
 			const auto player = Player();
 			const auto form = RE::TESForm::GetFormByID(a_base);
 			const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
-			if (!player || !object || a_count == 0) {
+			if (a_count == 0) {
+				return;  // nothing to give (a trade without caps gives 0 caps): not worth a warning
+			}
+			if (!player || !object) {
 				REX::WARN("Online: could not give {} of {:08X} (no such item here)", a_count, a_base);
 				return;
 			}
@@ -222,6 +225,11 @@ namespace Online
 	std::uint32_t Caps()
 	{
 		return CountOf(CAPS);
+	}
+
+	std::uint32_t Count(std::uint32_t a_base)
+	{
+		return CountOf(a_base);
 	}
 
 	std::string ItemName(std::uint32_t a_base)

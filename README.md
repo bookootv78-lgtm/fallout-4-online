@@ -25,7 +25,7 @@ protocol version.
 | Text chat | **Y** opens chat. The server allows 5 lines per 10 s, 160 characters per line, and the host can mute a player. | `common/Protocol.h`, `common/Server.cpp` |
 | Trading | **F1 > Trade** with a player within about 15 m. Aid, ammo, junk and caps can be traded. The server swaps the items in two phases, so nothing is duplicated or lost. | `common/TradeBook.h` |
 | Co-op tuning | Reviving a downed friend uses one of your stimpaks. Enemies are 25% tougher for each extra player. A place a friend finds shows on your map, but you only get fast travel there once you find it yourself. | `src/game/Downed.cpp`, `src/game/MapShare.cpp`, `dist/F4Multiplayer.ini` |
-| Extras | Chat commands `/stats` `/quests` `/bounty` `/need` `/greed` `/pass` `/challenge` `/preset` `/photo`, photo mode (**F9**), and a host status file (`FalloutOnline-status.json`) for a website or a Discord bot. | `src/game/Extras.*` |
+| Extras | Chat commands `/stats` `/quests` `/bounty` `/need` `/greed` `/pass` `/challenge` `/preset` `/photo`, photo mode (**F11**), and a host status file (`FalloutOnline-status.json`) for a website or a Discord bot. | `src/game/Extras.*` |
 
 These additions only work between Fallout 4 Online players. A plain F4Multiplayer client ignores the new messages.
 

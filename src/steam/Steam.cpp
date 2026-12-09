@@ -20,7 +20,6 @@ namespace Steam
 		// Fallout 4 Online: what the server browser lists of a public lobby.
 		constexpr auto LISTED_KEY = "f4o";
 		constexpr auto NAME_KEY = "f4o_name";
-		constexpr auto PASSWORD_KEY = "f4o_pw";
 		constexpr auto VERSION_KEY = "f4o_ver";
 
 		// Steam reports callbacks on the thread that runs SteamAPI_RunCallbacks (the game's main
@@ -197,8 +196,7 @@ namespace Steam
 			api->SetRichPresence(api->friends, "status", status.c_str());
 		}
 
-		// Fallout 4 Online: our lobby's name, password flag and version for the server browser, and public or friends-only
-		// as bPublicLobby says.
+		// Fallout 4 Online: our lobby's name and version for the server browser, always public (every game is open).
 		void ListLobby()
 		{
 			if (!lobby) {
@@ -211,7 +209,6 @@ namespace Steam
 			}
 			api->SetLobbyData(api->matchmaking, lobby, LISTED_KEY, "1");
 			api->SetLobbyData(api->matchmaking, lobby, NAME_KEY, name.c_str());
-			api->SetLobbyData(api->matchmaking, lobby, PASSWORD_KEY, "0");
 			api->SetLobbyData(api->matchmaking, lobby, VERSION_KEY, F4MP_VERSION);
 			if (api->SetLobbyType) {
 				api->SetLobbyType(api->matchmaking, lobby, SteamApi::LOBBY_PUBLIC);  // every game is open (v0.3.1)
@@ -256,7 +253,6 @@ namespace Steam
 				info.name = text(NAME_KEY).substr(0, 60);
 				info.players = api->GetNumLobbyMembers(api->matchmaking, id);
 				info.maxPlayers = api->GetLobbyMemberLimit(api->matchmaking, id);
-				info.password = text(PASSWORD_KEY) == "1";
 				info.version = text(VERSION_KEY).substr(0, 16);
 				lobbyList.push_back(std::move(info));
 			}
@@ -656,18 +652,6 @@ namespace Steam
 	std::vector<LobbyInfo> Lobbies()
 	{
 		return lobbyList;
-	}
-
-	SteamApi::SteamId OwnLobby()
-	{
-		return hosting ? lobby : 0;
-	}
-
-	void RefreshListing()
-	{
-		if (Available() && hosting) {
-			ListLobby();
-		}
 	}
 
 	namespace
