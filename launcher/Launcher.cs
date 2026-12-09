@@ -17,18 +17,20 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Fallout 4 Online")]
 [assembly: System.Reflection.AssemblyProduct("Fallout 4 Online")]
-[assembly: System.Reflection.AssemblyVersion("0.4.2.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.2.1")]
 
 namespace Fallout4Online
 {
 	static class Program
 	{
 		[STAThread]
-		static void Main()
+		static void Main(string[] a_args)
 		{
 			Application.EnableVisualStyles();
 			Application.SetCompatibleTextRenderingDefault(false);
-			Application.Run(new MainForm());
+			bool setup = false;
+			foreach (var arg in a_args) if (arg.Equals("--setup", StringComparison.OrdinalIgnoreCase)) setup = true;
+			Application.Run(new MainForm(setup));
 		}
 	}
 
@@ -49,7 +51,7 @@ namespace Fallout4Online
 
 		static readonly Color BACK = Color.FromArgb(18, 28, 42), PANEL = Color.FromArgb(28, 42, 62), GOLD = Color.FromArgb(240, 200, 40);
 
-		public MainForm()
+		public MainForm(bool a_autoSetup)
 		{
 			Text = "Fallout 4 Online";
 			try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -81,10 +83,10 @@ namespace Fallout4Online
 			setup.Bounds = new Rectangle(20, 376, 520, 44);
 			setup.ForeColor = Color.Silver;
 			Controls.Add(setup);
-			setupButton.Text = "Copy my Steam Fallout 4 into this folder...";
+			setupButton.Text = "Finish setup";
 			setupButton.Bounds = new Rectangle(20, 424, 320, 30);
 			setupButton.FlatStyle = FlatStyle.Flat;
-			setupButton.Click += delegate { CopyGame(); };
+			setupButton.Click += delegate { if (setupButton.Text == PICK_TEXT) PickDownload(); else StartSetup(true); };
 			Controls.Add(setupButton);
 			var import = new LinkLabel { Text = "Import a character...", Bounds = new Rectangle(20, 350, 200, 24), LinkColor = GOLD };
 			import.LinkClicked += delegate { ImportCharacter(); };
@@ -97,6 +99,7 @@ namespace Fallout4Online
 			timer.Tick += delegate { Refresh2(); };
 			timer.Start();
 			Refresh2();
+			if (a_autoSetup) Shown += delegate { StartSetup(false); };
 		}
 
 		GroupBox Box(string a_title, int a_top, int a_height)
@@ -120,11 +123,18 @@ namespace Fallout4Online
 			steam.ForeColor = running ? Color.LightGreen : Color.Salmon;
 			var missing = new List<string>();
 			if (!File.Exists(Path.Combine(GameDir, "Fallout4.exe"))) missing.Add("Fallout 4 (Game folder)");
-			if (!File.Exists(Path.Combine(GameDir, "f4se_loader.exe"))) missing.Add("F4SE (f4se_loader.exe in Game)");
-			if (!File.Exists(Path.Combine(Mo2, @"mods\Address Library for F4SE Plugins\F4SE\Plugins\version-1-11-240-0.bin"))) missing.Add("Address Library (see HOW TO PLAY)");
-			setup.Text = missing.Count == 0 ? "Ready to play." : "Missing: " + string.Join(", ", missing.ToArray()) + ". See How to play.";
+			if (!File.Exists(Path.Combine(GameDir, "f4se_loader.exe")) || !File.Exists(Path.Combine(GameDir, F4SE_DLL))) missing.Add("F4SE");
+			if (!File.Exists(Path.Combine(Mo2, @"mods\Address Library for F4SE Plugins\F4SE\Plugins\version-1-11-240-0.bin"))) missing.Add("Address Library");
+			if (copying) return;  // the copy shows its own progress
+			if (missing.Count > 0 && setupRunning) { SetupStep(); return; }
+			setup.Text = missing.Count == 0 ? "Ready to play." : "Missing: " + string.Join(", ", missing.ToArray()) + ". Click Finish setup.";
 			setup.ForeColor = missing.Count == 0 ? Color.LightGreen : Color.Salmon;
-			setupButton.Visible = !File.Exists(Path.Combine(GameDir, "Fallout4.exe"));
+			setupButton.Text = "Finish setup";
+			setupButton.Visible = missing.Count > 0;
+			if (missing.Count == 0 && setupRunning) {
+				setupRunning = false;
+				MessageBox.Show(this, "Setup is done: Fallout 4 Online is ready.\r\n\r\nStart Steam, then click JOIN and pick a game from the list (or HOST to start your own).", Text);
+			}
 		}
 
 		// ---- settings ----
@@ -274,42 +284,238 @@ namespace Fallout4Online
 			File.WriteAllLines(ModIni, lines.ToArray());
 		}
 
-		// ---- a friend's first setup: their own Steam Fallout 4 copied into Game ----
+		// ---- a friend's first setup (the installer starts it with --setup; "Finish setup" starts it again) ----
+		// 1. Their own Steam Fallout 4 is copied into Game (found through Steam, nothing to pick). Bethesda's files are never
+		//    shipped with Fallout 4 Online: every player copies the game they own.
+		// 2. F4SE and the Address Library: their authors only allow Nexus Mods to hand them out, so the launcher opens their
+		//    pages and picks the downloads up from the Downloads folder by itself (or from a file the player picks).
+
+		const string PICK_TEXT = "I downloaded it somewhere else...";
+		const string F4SE_DLL = "f4se_1_11_240.dll";
+		const string ADDRESS_BIN = "version-1-11-240-0.bin";
+		const string GAME_VERSION = "1.11.240";
+		const string F4SE_PAGE = "https://www.nexusmods.com/fallout4/mods/42147?tab=files";
+		const string ADDRESS_PAGE = "https://www.nexusmods.com/fallout4/mods/47327?tab=files";
+
+		bool setupRunning, copying, openedF4se, openedAddress;
+		readonly Dictionary<string, DateTime> looked = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+		string AddressDir { get { return Path.Combine(Mo2, @"mods\Address Library for F4SE Plugins\F4SE\Plugins"); } }
+		string SevenZip { get { return Path.Combine(root, @"tools\7za.exe"); } }
+
+		void StartSetup(bool a_clicked)
+		{
+			if (copying) return;
+			setupRunning = true;
+			openedF4se = openedAddress = false;
+			SetupStep();
+		}
+
+		void SetupStep()
+		{
+			if (copying) return;
+			if (!File.Exists(Path.Combine(GameDir, "Fallout4.exe"))) { CopyGame(); return; }
+			bool f4se = File.Exists(Path.Combine(GameDir, "f4se_loader.exe")) && File.Exists(Path.Combine(GameDir, F4SE_DLL));
+			bool address = File.Exists(Path.Combine(AddressDir, ADDRESS_BIN));
+			if (!f4se || !address) LookInDownloads(!f4se, !address);
+			f4se = File.Exists(Path.Combine(GameDir, "f4se_loader.exe")) && File.Exists(Path.Combine(GameDir, F4SE_DLL));
+			address = File.Exists(Path.Combine(AddressDir, ADDRESS_BIN));
+			if (!f4se) {
+				setup.Text = "Step 2 of 3: download F4SE (for game version " + GAME_VERSION + ") from the page that opened: Files, Manual download. Waiting for it in Downloads...";
+				setup.ForeColor = GOLD;
+				if (!openedF4se) { openedF4se = true; Open(F4SE_PAGE); }
+				setupButton.Text = PICK_TEXT;
+				setupButton.Visible = true;
+				return;
+			}
+			if (!address) {
+				setup.Text = "Step 3 of 3: download Address Library (the file for " + GAME_VERSION + " or \"All in one\") from the page that opened. Waiting for it in Downloads...";
+				setup.ForeColor = GOLD;
+				if (!openedAddress) { openedAddress = true; Open(ADDRESS_PAGE); }
+				setupButton.Text = PICK_TEXT;
+				setupButton.Visible = true;
+				return;
+			}
+			setupButton.Text = "Finish setup";
+			Refresh2();
+		}
+
+		static void Open(string a_url)
+		{
+			try { Process.Start(a_url); } catch { }
+		}
+
+		static string DownloadsFolder()
+		{
+			try {
+				using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders")) {
+					var v = k == null ? null : k.GetValue("{374DE290-123F-4565-9164-39C4925E467B}") as string;
+					if (!string.IsNullOrEmpty(v)) { v = Environment.ExpandEnvironmentVariables(v); if (Directory.Exists(v)) return v; }
+				}
+			} catch { }
+			return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+		}
+
+		// Looks at new archives in Downloads whose names look like F4SE's or the Address Library's and takes the files out.
+		void LookInDownloads(bool a_f4se, bool a_address)
+		{
+			var folder = DownloadsFolder();
+			if (!Directory.Exists(folder) || !File.Exists(SevenZip)) return;
+			foreach (var file in Directory.GetFiles(folder)) {
+				var ext = Path.GetExtension(file).ToLowerInvariant();
+				if (ext != ".7z" && ext != ".zip") continue;
+				var name = Path.GetFileName(file).ToLowerInvariant();
+				bool maybeF4se = name.Contains("f4se") || name.Contains("script extender") || name.Contains("42147");
+				bool maybeAddress = name.Contains("address") || name.Contains("47327");
+				if (!(a_f4se && maybeF4se) && !(a_address && maybeAddress)) continue;
+				DateTime seen, written = File.GetLastWriteTimeUtc(file);
+				if (looked.TryGetValue(file, out seen) && seen == written) continue;
+				looked[file] = written;
+				TakeFrom(file, a_f4se, a_address);
+			}
+		}
+
+		// Takes F4SE's two files and/or the Address Library's bin out of an archive, whatever folders they are in.
+		bool TakeFrom(string a_archive, bool a_f4se, bool a_address)
+		{
+			var temp = Path.Combine(Path.GetTempPath(), "Fallout4Online-setup-" + Guid.NewGuid().ToString("N"));
+			try {
+				Directory.CreateDirectory(temp);
+				var start = new ProcessStartInfo(SevenZip, "e -y -r -o\"" + temp + "\" \"" + a_archive + "\" f4se_loader.exe " + F4SE_DLL + " " + ADDRESS_BIN) {
+					CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
+				using (var p = Process.Start(start)) { if (!p.WaitForExit(120000)) { try { p.Kill(); } catch { } } }
+				bool took = false;
+				if (a_f4se && File.Exists(Path.Combine(temp, "f4se_loader.exe")) && File.Exists(Path.Combine(temp, F4SE_DLL))) {
+					File.Copy(Path.Combine(temp, "f4se_loader.exe"), Path.Combine(GameDir, "f4se_loader.exe"), true);
+					File.Copy(Path.Combine(temp, F4SE_DLL), Path.Combine(GameDir, F4SE_DLL), true);
+					took = true;
+				}
+				if (a_address && File.Exists(Path.Combine(temp, ADDRESS_BIN))) {
+					Directory.CreateDirectory(AddressDir);
+					File.Copy(Path.Combine(temp, ADDRESS_BIN), Path.Combine(AddressDir, ADDRESS_BIN), true);
+					took = true;
+				}
+				return took;
+			} catch {
+				return false;
+			} finally {
+				try { Directory.Delete(temp, true); } catch { }
+			}
+		}
+
+		// PICK_TEXT: the player picks the archive.
+		void PickDownload()
+		{
+			using (var pick = new OpenFileDialog { Title = "Pick the F4SE or Address Library download (.7z or .zip)", Filter = "Archives (*.7z;*.zip)|*.7z;*.zip" }) {
+				if (pick.ShowDialog(this) != DialogResult.OK) return;
+				if (!TakeFrom(pick.FileName, true, true))
+					MessageBox.Show(this, "That file has neither F4SE for " + GAME_VERSION + " (" + F4SE_DLL + ") nor the Address Library's " + ADDRESS_BIN + ".", Text);
+				SetupStep();
+			}
+		}
+
+		// The Fallout 4 folders Steam knows of: Bethesda's registry key, then every Steam library.
+		static List<string> SteamFallout4Folders()
+		{
+			var found = new List<string>();
+			Action<string> add = delegate (string a_dir) {
+				if (string.IsNullOrEmpty(a_dir)) return;
+				a_dir = a_dir.Replace('/', '\\').TrimEnd('\\');
+				if (File.Exists(Path.Combine(a_dir, "Fallout4.exe")) && !found.Exists(d => d.Equals(a_dir, StringComparison.OrdinalIgnoreCase))) found.Add(a_dir);
+			};
+			foreach (var key in new[] { @"SOFTWARE\WOW6432Node\Bethesda Softworks\Fallout4", @"SOFTWARE\Bethesda Softworks\Fallout4" }) {
+				try { using (var k = Registry.LocalMachine.OpenSubKey(key)) { if (k != null) add(k.GetValue("installed path") as string); } } catch { }
+			}
+			var steamRoots = new List<string>();
+			try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam")) { if (k != null) steamRoots.Add(k.GetValue("SteamPath") as string); } } catch { }
+			try { using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Valve\Steam")) { if (k != null) steamRoots.Add(k.GetValue("InstallPath") as string); } } catch { }
+			foreach (var steamRoot in steamRoots) {
+				if (string.IsNullOrEmpty(steamRoot)) continue;
+				var libraries = new List<string> { steamRoot };
+				try {
+					var vdf = Path.Combine(steamRoot.Replace('/', '\\'), @"steamapps\libraryfolders.vdf");
+					if (File.Exists(vdf))
+						foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\""))
+							libraries.Add(m.Groups[1].Value.Replace(@"\\", @"\"));
+				} catch { }
+				foreach (var library in libraries) add(Path.Combine(library.Replace('/', '\\'), @"steamapps\common\Fallout 4"));
+			}
+			return found;
+		}
+
+		static string GameVersion(string a_dir)
+		{
+			try {
+				var info = FileVersionInfo.GetVersionInfo(Path.Combine(a_dir, "Fallout4.exe"));
+				return info.FileMajorPart + "." + info.FileMinorPart + "." + info.FileBuildPart;
+			} catch { return "?"; }
+		}
+
+		static long FolderSize(string a_dir)
+		{
+			long size = 0;
+			foreach (var file in Directory.GetFiles(a_dir, "*", SearchOption.AllDirectories)) size += new FileInfo(file).Length;
+			return size;
+		}
 
 		void CopyGame()
 		{
-			string source = null;
-			foreach (var key in new[] { @"SOFTWARE\WOW6432Node\Bethesda Softworks\Fallout4", @"SOFTWARE\Bethesda Softworks\Fallout4" }) {
-				using (var k = Registry.LocalMachine.OpenSubKey(key)) {
-					var v = k == null ? null : k.GetValue("installed path") as string;
-					if (v != null && File.Exists(Path.Combine(v, "Fallout4.exe"))) { source = v; break; }
+			var folders = SteamFallout4Folders();
+			string source = folders.Count > 0 ? folders[0] : null;
+			foreach (var dir in folders) if (GameVersion(dir) == GAME_VERSION) { source = dir; break; }
+			if (source == null) {
+				setupRunning = false;
+				if (MessageBox.Show(this, "Fallout 4 was not found in your Steam library.\r\n\r\nFallout 4 Online needs your own copy of Fallout 4 on Steam, installed and updated. " +
+					"Install it in Steam, then click Finish setup.\r\n\r\nIs it installed somewhere Steam doesn't say? Click Yes to pick its folder.", Text, MessageBoxButtons.YesNo) != DialogResult.Yes) {
+					Open("steam://store/377160");
+					Refresh2();
+					return;
 				}
-			}
-			if (source == null || MessageBox.Show(this, "Copy Fallout 4 from\r\n" + source + "\r\ninto this folder's Game folder? (about 30-40 GB; your Steam copy is not changed)", Text, MessageBoxButtons.YesNo) != DialogResult.Yes) {
 				using (var pick = new FolderBrowserDialog { Description = "Pick your Steam Fallout 4 folder (the one with Fallout4.exe)" }) {
 					if (pick.ShowDialog(this) != DialogResult.OK) return;
 					source = pick.SelectedPath;
 				}
+				if (!File.Exists(Path.Combine(source, "Fallout4.exe"))) { MessageBox.Show(this, "That folder has no Fallout4.exe.", Text); return; }
+				setupRunning = true;
 			}
-			if (!File.Exists(Path.Combine(source, "Fallout4.exe"))) { MessageBox.Show(this, "That folder has no Fallout4.exe.", Text); return; }
 			if (Path.GetFullPath(source).TrimEnd('\\').Equals(GameDir, StringComparison.OrdinalIgnoreCase)) return;
+			var version = GameVersion(source);
+			if (version != GAME_VERSION) {
+				MessageBox.Show(this, "Your Fallout 4 is version " + version + ", and Fallout 4 Online needs " + GAME_VERSION + ".\r\n\r\n" +
+					"Let Steam update Fallout 4 (Library, Fallout 4, Update), then click Finish setup.", Text);
+				setupRunning = false;
+				Refresh2();
+				return;
+			}
+			copying = true;
 			setupButton.Enabled = false;
+			setup.ForeColor = GOLD;
+			setup.Text = "Step 1 of 3: copying your Steam Fallout 4 (your Steam copy is not changed)...";
 			var worker = new Thread(() => {
-				string result;
+				string error = null;
 				try {
-					int files = 0;
+					long need = FolderSize(source), done = 0;
+					var drive = new DriveInfo(Path.GetPathRoot(GameDir));
+					if (drive.AvailableFreeSpace < need + (1L << 30))
+						throw new IOException("not enough free space on " + drive.Name + ": it needs about " + (need >> 30) + " GB free");
 					foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories)) {
 						var target = Path.Combine(GameDir, file.Substring(source.TrimEnd('\\').Length + 1));
 						Directory.CreateDirectory(Path.GetDirectoryName(target));
-						if (!File.Exists(target)) File.Copy(file, target);
-						if (++files % 50 == 0) { int n = files; BeginInvoke((Action)(() => setup.Text = "Copying Fallout 4... " + n + " files")); }
+						long length = new FileInfo(file).Length;
+						if (!File.Exists(target) || new FileInfo(target).Length != length) File.Copy(file, target, true);
+						done += length;
+						long d = done;
+						BeginInvoke((Action)(() => setup.Text = "Step 1 of 3: copying your Steam Fallout 4... " + (d >> 30) + " of " + (need >> 30) + " GB (your Steam copy is not changed)"));
 					}
 					File.WriteAllText(Path.Combine(GameDir, "steam_appid.txt"), "377160");
-					result = "Fallout 4 copied. Now add F4SE and the Address Library (How to play, steps 3-4).";
 				} catch (Exception e) {
-					result = "The copy stopped: " + e.Message;
+					error = e.Message;
 				}
-				BeginInvoke((Action)(() => { setupButton.Enabled = true; MessageBox.Show(this, result, Text); Refresh2(); }));
+				BeginInvoke((Action)(() => {
+					copying = false;
+					setupButton.Enabled = true;
+					if (error != null) { setupRunning = false; MessageBox.Show(this, "The copy stopped: " + error + "\r\nClick Finish setup to carry on.", Text); }
+					Refresh2();
+				}));
 			});
 			worker.IsBackground = true;
 			worker.Start();

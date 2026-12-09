@@ -73,22 +73,27 @@ ports or changes their router.
 
 FRIEND SETUP (once)
 -------------------
-You get "Fallout4Online-v0.4.2-friend-package.zip" from the host. It has everything except the game
-files and two free downloads you get yourself (their authors don't allow passing them around):
-1. Unzip it somewhere with ~40 GB free, for example Desktop\Fallout 4 Online.
-2. Run "Fallout 4 Online.exe" and click "Copy my Steam Fallout 4 into this folder...". It copies your
-   Steam Fallout 4 (your Steam copy is not changed). Make sure Steam has Fallout 4 updated first.
-3. F4SE: download "F4SE" for runtime 1.11.240 from https://f4se.silverlock.org (or Nexus mod 42147).
-   Open the download and copy f4se_loader.exe and f4se_1_11_240.dll into this folder's "Game" folder.
-4. Address Library: download "Address Library for F4SE Plugins" from Nexus Mods
-   (https://www.nexusmods.com/fallout4/mods/47327), the file for 1.11.240. Copy version-1-11-240-0.bin into
-   MO2\mods\Address Library for F4SE Plugins\F4SE\Plugins\  (make the folders if they're missing).
-5. The launcher's bottom line says "Ready to play." when everything is there.
+1. Run "Fallout4Online-Setup.exe" and click Install (pick a drive with about 40 GB free).
+2. When it finishes, Fallout 4 Online opens and sets itself up:
+   - It finds your Steam Fallout 4 and copies it into this folder (your Steam copy is not changed).
+     You need your own Fallout 4 on Steam, updated to 1.11.240. Bethesda's files never come with this mod.
+   - It opens the F4SE page on Nexus Mods: Files, "Manual download" (a free Nexus account is enough).
+   - It opens the Address Library page on Nexus Mods: download the file for 1.11.240 (or "All in one").
+   It picks both downloads up from your Downloads folder by itself. Downloaded them somewhere else? Click
+   "I downloaded it somewhere else..." and pick the file. (Their authors only allow Nexus to hand them out.)
+3. The launcher's bottom line says "Ready to play." Start Steam, click JOIN and pick the game from the list.
 Your normal Fallout 4, its saves and its settings are never used or changed: this copy keeps its own
-saves and settings inside the MO2 folder.
+saves and settings inside the MO2 folder. Uninstall from Windows Settings, Apps (it removes this
+copy, its saves too).
+
+SOURCE CODE
+-----------
+Fallout 4 Online is free software under the GNU GPL v3 (LICENSE.txt), a fork of F4Multiplayer
+(https://github.com/Jolley71717/F4Multiplayer). Its source is in SOURCE.txt's link.
 
 TROUBLE?
 --------
 - "Steam is not running": start Steam and sign in.
+- Setup stopped or something is missing: click "Finish setup" in the launcher.
 - The game list is empty: press Refresh. Make sure the host is in the world and hosting.
 - Everyone must have the same Fallout 4 Online version.
