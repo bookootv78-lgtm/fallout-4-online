@@ -1,4 +1,6 @@
 #include "Server.h"
+
+#include "ChatCommands.h"
 #include "TradeBook.h"
 
 #include "AddressAllowList.h"
@@ -5060,6 +5062,26 @@ void Server::Run()
 	};
 
 	// ---- Fallout 4 Online: text chat and trading ----
+	// Commands typed in chat ("!top"), answered by the server itself (common/ChatCommands.h). Filled further down.
+	ChatCommands::Table chatCommands;
+	const auto sendServerLines = [&](const ChatCommands::Replies& a_replies) {
+		for (const auto& reply : a_replies) {
+			auto text = reply.text;
+			if (text.size() > Protocol::MAX_CHAT_LENGTH) {
+				text.resize(Protocol::MAX_CHAT_LENGTH);
+			}
+			const auto packet = Protocol::Encode(Protocol::ChatLine{ 0, text }, Protocol::MessageType::kChatRelay);
+			if (reply.to == 0) {
+				broadcast(packet, true, 0);
+			} else if (const auto key = keyOfPlayer(reply.to); key != 0) {
+				send(key, packet, true);
+			}
+		}
+	};
+	// Who a player is to the chat commands. admin: the admin commands' own (not set here yet).
+	const auto chatCaller = [&](const Player& a_player) {
+		return ChatCommands::Caller{ a_player.id, a_player.helloId, a_player.name, false };
+	};
 	const auto handleChat = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!a_player.welcomed) {
 			return;
@@ -5089,6 +5111,11 @@ void Server::Run()
 			text.resize(Protocol::MAX_CHAT_LENGTH);
 		}
 		a_player.chatTimes.push_back(now);
+		// "!something": a command for the server, answered by it and never passed on to the others.
+		if (ChatCommands::Table::IsCommand(text)) {
+			sendServerLines(chatCommands.Run(chatCaller(a_player), text));
+			return;
+		}
 		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, text }, Protocol::MessageType::kChatRelay), true, 0);
 	};
 	const auto handleTrade = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
