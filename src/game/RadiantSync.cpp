@@ -2,6 +2,7 @@
 #include "game/OurActs.h"
 
 #include "Config.h"
+#include "Readable.h"
 #include "Text.h"
 #include "game/EncounterRunBook.h"
 #include "game/GameStop.h"
@@ -282,8 +283,11 @@ namespace RadiantSync
 
 		// The form ID at a_address + 0x14 (TESForm::formID), the read guarded: a value that isn't a form's address
 		// costs a 0, not the game.
-		std::uint32_t FormIdAt(std::uint64_t a_address)
+		__declspec(noinline) std::uint32_t FormIdAt(std::uint64_t a_address)
 		{
+			if (!Readable::At(static_cast<std::uintptr_t>(a_address) + 0x14, sizeof(std::uint32_t))) {
+				return 0;  // Fallout 4 Online: see Readable.h
+			}
 			__try {
 				return *reinterpret_cast<const std::uint32_t*>(a_address + 0x14);
 			} __except (1) {

@@ -454,6 +454,67 @@ namespace AltStart
 			StartGrace();
 		}
 
+		// The Pip-Boy, carried and worn: what our player's inventory says of it.
+		struct PipboyState
+		{
+			bool carried = false;
+			bool worn = false;
+		};
+		PipboyState Pipboy()
+		{
+			PipboyState state;
+			const auto  player = RE::PlayerCharacter::GetSingleton();
+			const auto  list = player ? player->inventoryList : nullptr;
+			if (!list) {
+				return state;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& item : list->data) {
+				if (!item.object || item.object->GetFormID() != PIPBOY) {
+					continue;
+				}
+				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+					state.carried = state.carried || stack->count > 0;
+					state.worn = state.worn || stack->IsEquipped();
+				}
+			}
+			return state;
+		}
+
+		// A character of our fast start has its Pip-Boy on, always. The start's removeallitems ran after the Pip-Boy it
+		// gave was added and took it away again (mic's first server game, 2026-12-08: arms up on B, no Pip-Boy, nothing to
+		// see), and a character saved like that is put right as it loads. Looked at every 3 s in the world.
+		// A save was loaded: the character is looked over once it stands in the world (Frame). A save made in the middle of
+		// our start (the game autosaves as the player arrives) holds the start's ghost and no starter pack: loaded, that
+		// character could not be hurt, ever, and never got its Pip-Boy back (mic's, 2026-12-09).
+		bool              loadedCheck = false;
+		Clock::time_point loadedSince{};
+		Clock::time_point pipboyLook{};
+		std::uint32_t     pipboyFixes = 0;
+		void KeepPipboy(Clock::time_point a_now)
+		{
+			if (a_now - pipboyLook < 3s) {
+				return;
+			}
+			pipboyLook = a_now;
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!Config::Get().altStart || !InWorld() || !player || player->IsDead(false) || WorldspaceOf(player) == PREWAR_WORLDSPACE ||
+				MenuOpen("LooksMenu") || MenuOpen("SPECIALMenu") || MenuOpen("PipboyMenu")) {
+				return;
+			}
+			const auto state = Pipboy();
+			if (state.carried && state.worn) {
+				return;
+			}
+			++pipboyFixes;
+			REX::INFO("AltStart: our character's Pip-Boy is {} ({} fix(es) so far): {}", state.carried ? "carried but not worn" : "missing", pipboyFixes,
+				state.carried ? "putting it on" : "giving it and putting it on");
+			if (!state.carried) {
+				Run(std::format("player.additem {:08X} 1 1", PIPBOY));
+			}
+			Run(std::format("player.equipitem {:08X} 1", PIPBOY));
+		}
+
 		std::filesystem::path NewestSave()
 		{
 			PWSTR docs = nullptr;
@@ -528,6 +589,8 @@ namespace AltStart
 		}
 		phase = Phase::kOff;
 		hostToReach = 0;
+		loadedCheck = true;  // looked over once in the world (Frame, kOff)
+		loadedSince = {};
 		if (std::exchange(graceSaved, false)) {
 			Ghost(false);  // a save made in a grace period
 		}
@@ -540,6 +603,26 @@ namespace AltStart
 			hostToReach = a_hostId;
 			hostSince = Clock::now();
 		}
+	}
+
+	bool AtStart()
+	{
+		return AtDiamondCity();
+	}
+
+	void Protect()
+	{
+		if (!Config::Get().altStart || (phase != Phase::kOff && phase != Phase::kGrace && phase != Phase::kDone)) {
+			return;  // off, or the start itself is under way (it has its own ghost)
+		}
+		REX::INFO("AltStart: a respawn: unhittable for the grace period");
+		StartGrace();
+	}
+
+	std::uint32_t StartMarker()
+	{
+		const auto marker = DiamondCityMarker();
+		return marker ? marker->GetFormID() : 0;
 	}
 
 	bool Busy()
@@ -663,6 +746,7 @@ namespace AltStart
 			}
 			break;
 		case Phase::kGrace:
+			KeepPipboy(now);
 			if (now >= graceUntil) {
 				Ghost(false);
 				Hud::Notify("Grace period over");
@@ -671,6 +755,7 @@ namespace AltStart
 			}
 			[[fallthrough]];
 		case Phase::kDone:
+			KeepPipboy(now);
 			if (hostToReach) {
 				if (Party::TeleportedTo(hostToReach)) {
 					REX::INFO("AltStart: next to the host");
@@ -682,6 +767,39 @@ namespace AltStart
 				} else if (now - hostTry > 5s && !Party::TeleportingTo(hostToReach)) {
 					hostTry = now;
 					Party::TeleportTo(hostToReach);
+				}
+			}
+			break;
+		case Phase::kOff:
+			{
+				const auto& settings = Config::Get();
+				const bool  ours = packTaken || (settings.onlineOnly && settings.altStart);  // the launcher's game, or a starter pack's
+				if (loadedCheck && ours) {
+					if (!InWorld()) {
+						loadedSince = {};
+					} else if (loadedSince == Clock::time_point{}) {
+						loadedSince = now;
+					} else if (now - loadedSince >= 3s) {
+						loadedCheck = false;
+						const auto state = Pipboy();
+						const bool offer = !packTaken && settings.onlineOnly && settings.altStart;
+						REX::INFO("AltStart: a loaded character: starter pack {}, Pip-Boy {}{}; the start's ghost is {}", packTaken ? "taken" : "not taken",
+							state.carried ? "carried" : "missing", state.worn ? ", worn" : ", not worn", offer ? "kept on until the pack is picked" : "taken off");
+						// One a save made during the start left on. A character still to pick its pack stays unhittable while the
+						// box is up (mic's went down under it the moment the ghost came off), and its grace period follows.
+						Ghost(offer);
+						GameCall("SetInCharGen", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(false, false, false); });
+						if (!packTaken && settings.onlineOnly && settings.altStart) {
+							REX::INFO("AltStart: this character never got its starter pack (saved mid-start): offering it now");
+							Set(Phase::kPack);
+							boxPage = 0;
+							ShowPackBox();
+							break;
+						}
+					}
+				}
+				if (ours) {
+					KeepPipboy(now);  // a loaded character of our fast start
 				}
 			}
 			break;
