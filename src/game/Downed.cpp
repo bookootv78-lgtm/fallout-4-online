@@ -1114,8 +1114,8 @@ namespace Downed
 			if (const auto values = RE::ActorValue::GetSingleton(); values && values->health) {
 				static_cast<RE::ActorValueOwner&>(*player).RestoreActorValue(*values->health, 100000.0f);
 			}
-			AltStart::Protect();  // unhittable for the grace period: nothing kills a player the moment they are back up
 			// Fallout 4 Online: at the place we discovered nearest to where we last stood outside; Diamond City if none.
+			AltStart::Protect();  // unhittable for the grace period: nothing kills a player the moment they are back up
 			if (const auto near = MapShare::NearestDiscovered(outsideWorld, outsideX, outsideY)) {
 				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", near).c_str());
 				REX::INFO("Downed: respawned: health restored, moved to the nearest place we discovered ({:08X})", near);
