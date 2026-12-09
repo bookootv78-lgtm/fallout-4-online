@@ -59,9 +59,9 @@ namespace Fallout4Online
 			public string Page { get { return "https://www.nexusmods.com/fallout4/mods/" + Id + "?tab=files"; } }
 		}
 		static readonly Extra[] EXTRAS = {
-			new Extra("High FPS Physics Fix", "44798", "HighFPSPhysicsFix.dll", "the main file", new string[0], "high fps physics", "highfpsphysics", "-44798-"),
-			new Extra("Unofficial Fallout 4 Patch", "4598", "Unofficial Fallout 4 Patch.esp", "the main file", new[] { "Unofficial Fallout 4 Patch.esp" }, "unofficial fallout 4 patch", "ufo4p", "-4598-"),
-			new Extra("Previsibines Repair Pack", "46403", "PRP.esp", "the file for " + "1.11.240", new[] { "PPF.esm", "PRP.esp" }, "previsibines", "prp", "-46403-"),
+			new Extra("High FPS Physics Fix", "44798", "HighFPSPhysicsFix.dll", "the main file", new string[0], "high fps physics", "highfpsphysics", "-44798-", " 44798 "),
+			new Extra("Unofficial Fallout 4 Patch", "4598", "Unofficial Fallout 4 Patch.esp", "the main file", new[] { "Unofficial Fallout 4 Patch.esp" }, "unofficial fallout 4 patch", "ufo4p", "-4598-", " 4598 "),
+			new Extra("Previsibines Repair Pack", "46403", "PRP.esp", "the file for " + "1.11.240", new[] { "PPF.esm", "PRP.esp" }, "previsibines", "prp", "-46403-", " 46403 "),
 		};
 		// Load order of the extras' plugins (after the game's, the DLCs' and the Creation Club's, which the game loads itself).
 		static readonly string[] PLUGIN_ORDER = { "Unofficial Fallout 4 Patch.esp", "PPF.esm", "PRP.esp" };
