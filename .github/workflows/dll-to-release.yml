@@ -24,4 +24,4 @@ jobs:
         run: |
           gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y 2>/dev/null || true
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Plugin build $TAG" --notes "Build run $RUN_ID" \
-            out/F4Multiplayer.dll out/F4Multiplayer.pdb out/F4MPServer.exe out/tests.log
+            $(find out -name F4Multiplayer.dll -o -name F4Multiplayer.pdb -o -name F4MPServer.exe -o -name tests.log)
