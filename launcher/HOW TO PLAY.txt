@@ -1,4 +1,4 @@
-FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.3)
+FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.4)
 =======================================
 Co-op Fallout 4 for you and your friends. Every game is open: no passwords and no join codes.
 Anyone can join anyone. Everyone needs their own copy of Fallout 4 on Steam (version 1.11.240),
@@ -7,23 +7,20 @@ and Steam must be running and signed in.
 PLAYING
 -------
 1. Start Steam. Double-click "Fallout 4 Online" on the desktop (or "Fallout 4 Online.exe" in this folder).
-2. Click PLAY ON SERVER (the group's always-on server), HOST (start a game others can join) or
-   BROWSE GAMES (play in someone else's game). That's it: no intro video,
-   no main menu. Your newest Fallout 4 Online save loads by itself, or a new character starts if you have none.
+2. Click CONNECT TO SERVER. That's it: no intro video, no main menu. Your newest Fallout 4 Online save loads
+   by itself (or a new character starts if you have none) and you join the group's server.
    Your player name is your Steam name (change it in the game: F1, Settings).
-3. HOST: a few seconds after you are in the world your game hosts on its own and appears in everyone's game list.
-4. BROWSE GAMES: a few seconds after you are in the world the list of open games opens by itself. Pick a game to join.
-5. In the game: F1 = multiplayer menu (game list, chat, trade, players, settings), Y = chat.
-   The host can kick, ban or mute players there (F1, Host controls).
+3. In the game: F1 = multiplayer menu (game list, chat, trade, players, settings), Y = chat.
+   Want a private game with friends instead? In the game press F1: Host, or Join to see everyone's open games.
    Do NOT use "Join Game" from the Steam friends list: Steam would start your normal Fallout 4 without
-   the mod. Use PLAY ON SERVER or BROWSE GAMES (or F1, Join) while you are already in this game.
+   the mod. Use the launcher or F1, Join while you are already in this game.
 
-PLAY ON SERVER (v0.4.3)
------------------------
+THE SERVER (v0.4.4)
+-------------------
 The group's dedicated server runs all the time, so nobody has to keep their own game open as host.
-- The launcher shows "Server: <address>" under the button. The address comes from server.txt in this folder.
-  If it's empty or wrong, click "Change server..." and type the address the server's owner gave you.
-- Click PLAY ON SERVER: your game starts and connects to the server by itself.
+- The launcher shows the server's address above the button. It comes from server.txt in this folder.
+  If it's empty or wrong, click "Change server" at the bottom and type the address the server's owner gave you.
+- Click CONNECT TO SERVER: your game starts and connects to the server by itself.
 - Your character is still your own save on your PC. The server keeps the shared world (kills, loot, doors, quests).
 - On the server nobody is "host": there are no host controls in F1. The server's owner kicks and bans from the server PC.
 - Not shared on the server yet: settlement building (everyone builds their own pieces) and settlement attacks.
@@ -80,7 +77,7 @@ HOST STATUS FILE
 While you host, Documents\My Games\Fallout4\F4SE\FalloutOnline-status.json lists the players (updated every
 10 seconds) for a website or a Discord bot.
 
-PORT FORWARDING? Not for players. HOST and BROWSE GAMES go through Steam (Steam's relay network), so nobody opens
+PORT FORWARDING? Not for players. Games hosted in game (F1, Host) go through Steam (Steam's relay network), so nobody opens
 ports or changes their router.
 
 FRIEND SETUP (once)
@@ -93,7 +90,7 @@ FRIEND SETUP (once)
    - It opens the Address Library page on Nexus Mods: download the file for 1.11.240 (or "All in one").
    It picks both downloads up from your Downloads folder by itself. Downloaded them somewhere else? Click
    "I downloaded it somewhere else..." and pick the file. (Their authors only allow Nexus to hand them out.)
-3. The launcher's bottom line says "Ready to play." Start Steam and click PLAY ON SERVER.
+3. When the big button says CONNECT TO SERVER, setup is done. Start Steam and click it.
 Your normal Fallout 4, its saves and its settings are never used or changed: this copy keeps its own
 saves and settings inside the MO2 folder. Uninstall from Windows Settings, Apps (it removes this
 copy, its saves too).

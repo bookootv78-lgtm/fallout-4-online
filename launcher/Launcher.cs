@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Fallout 4 Online")]
 [assembly: System.Reflection.AssemblyProduct("Fallout 4 Online")]
-[assembly: System.Reflection.AssemblyVersion("0.4.3.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.4.0")]
 
 namespace Fallout4Online
 {
@@ -42,6 +42,7 @@ namespace Fallout4Online
 		string ModIni { get { return Path.Combine(Mo2, @"overwrite\F4SE\Plugins\F4Multiplayer.ini"); } }
 				string Settings { get { return Path.Combine(root, "launcher-settings.ini"); } }
 		const string PROFILE = "Fallout 4 Online";
+		const string VERSION = "0.4.4";
 		static readonly string[] MODS = { "Fallout 4 Online", "Address Library for F4SE Plugins" };  // top wins in MO2
 
 		readonly Label steam = new Label();
@@ -50,7 +51,10 @@ namespace Fallout4Online
 		readonly Button setupButton = new Button();
 		readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
 
-		static readonly Color BACK = Color.FromArgb(18, 28, 42), PANEL = Color.FromArgb(28, 42, 62), GOLD = Color.FromArgb(240, 200, 40);
+		static readonly Color BACK = Color.FromArgb(13, 16, 22), PANEL = Color.FromArgb(22, 27, 36), LINE = Color.FromArgb(38, 45, 58),
+			TEXT = Color.FromArgb(236, 239, 244), MUTED = Color.FromArgb(150, 158, 172), FAINT = Color.FromArgb(95, 103, 118),
+			ACCENT = Color.FromArgb(245, 182, 40), GOLD = ACCENT, GOOD = Color.FromArgb(80, 210, 130), BAD = Color.FromArgb(255, 110, 110);
+		readonly AccentButton mainButton = new AccentButton();
 
 		public MainForm(bool a_autoSetup)
 		{
@@ -59,73 +63,146 @@ namespace Fallout4Online
 			FormBorderStyle = FormBorderStyle.FixedSingle;
 			MaximizeBox = false;
 			StartPosition = FormStartPosition.CenterScreen;
-			ClientSize = new Size(560, 470);
+			ClientSize = new Size(620, 440);
 			BackColor = BACK;
-			ForeColor = Color.White;
+			ForeColor = TEXT;
 			Font = new Font("Segoe UI", 10f);
+			DoubleBuffered = true;
+			Paint += PaintBackground;
 
-			var title = new Label { Text = "FALLOUT 4 ONLINE", Font = new Font("Segoe UI", 22f, FontStyle.Bold), ForeColor = GOLD, AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(0, 10, 560, 46) };
-			Controls.Add(title);
-			steam.Bounds = new Rectangle(20, 58, 520, 22);
-			steam.TextAlign = ContentAlignment.MiddleCenter;
+			// One action: connect to the group's server. Setup (copying Fallout 4, F4SE, Address Library) runs from the
+			// same button until everything is there. Hosting and the game list stay in the game (F1).
+			mainButton.Bounds = new Rectangle(40, 214, 540, 74);
+			mainButton.Font = new Font("Segoe UI Semibold", 17f);
+			mainButton.Click += delegate { MainClick(); };
+			Controls.Add(mainButton);
+
+			serverLabel.Bounds = new Rectangle(40, 158, 420, 22);
+			serverLabel.ForeColor = MUTED;
+			serverLabel.TextAlign = ContentAlignment.MiddleLeft;
+			serverLabel.BackColor = Color.Transparent;
+			serverLabel.Font = new Font("Segoe UI", 9.5f);
+			Controls.Add(serverLabel);
+			steam.Bounds = new Rectangle(380, 158, 200, 22);
+			steam.TextAlign = ContentAlignment.MiddleRight;
+			steam.BackColor = Color.Transparent;
+			steam.Font = new Font("Segoe UI", 9.5f);
 			Controls.Add(steam);
 
-			// Only two buttons. The player name is the Steam name (change it in game: F1, Settings); the game starts or
-			// carries on by itself (no main menu, no intro), straight into the world.
-			// 0.4.3: a third button joins the community's dedicated server (F4MPServer) by its address, kept in server.txt
-			// beside this launcher, so nobody's own game has to host.
-			var serverButton = Big("PLAY ON SERVER", new Rectangle(20, 96, 520, 78));
-			serverButton.Font = new Font("Segoe UI", 18f, FontStyle.Bold);
-			serverButton.Click += delegate { JoinServer(); };
-			Controls.Add(serverButton);
-			serverLabel.Bounds = new Rectangle(20, 176, 400, 20);
-			serverLabel.ForeColor = Color.Silver;
-			serverLabel.Font = new Font("Segoe UI", 8.5f);
-			Controls.Add(serverLabel);
-			var change = new LinkLabel { Text = "Change server...", Bounds = new Rectangle(420, 176, 120, 20), LinkColor = GOLD, TextAlign = ContentAlignment.TopRight, Font = new Font("Segoe UI", 8.5f) };
-			change.LinkClicked += delegate { AskServer(); };
-			Controls.Add(change);
-			var hostButton = Big("HOST", new Rectangle(20, 204, 255, 64));
-			hostButton.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
-			hostButton.Click += delegate { Launch(Mode.Host); };
-			Controls.Add(hostButton);
-			var join = Big("BROWSE GAMES", new Rectangle(285, 204, 255, 64));
-			join.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
-			join.Click += delegate { Launch(Mode.Browse); };
-			Controls.Add(join);
-
-			setup.Bounds = new Rectangle(20, 376, 520, 44);
-			setup.ForeColor = Color.Silver;
+			setup.Bounds = new Rectangle(40, 300, 540, 46);
+			setup.ForeColor = MUTED;
+			setup.BackColor = Color.Transparent;
+			setup.TextAlign = ContentAlignment.TopCenter;
+			setup.Font = new Font("Segoe UI", 9.5f);
 			Controls.Add(setup);
+
+			// Only shown while setup waits for a download: lets the player pick a file that isn't in Downloads.
 			setupButton.Text = "Finish setup";
-			setupButton.Bounds = new Rectangle(20, 424, 320, 30);
+			setupButton.Bounds = new Rectangle(180, 348, 260, 28);
 			setupButton.FlatStyle = FlatStyle.Flat;
+			setupButton.FlatAppearance.BorderColor = LINE;
+			setupButton.BackColor = PANEL;
+			setupButton.ForeColor = TEXT;
+			setupButton.Font = new Font("Segoe UI", 9f);
 			setupButton.Click += delegate { if (setupButton.Text == PICK_TEXT) PickDownload(); else StartSetup(true); };
 			Controls.Add(setupButton);
-			var import = new LinkLabel { Text = "Import a character...", Bounds = new Rectangle(20, 350, 200, 24), LinkColor = GOLD };
-			import.LinkClicked += delegate { ImportCharacter(); };
-			Controls.Add(import);
-			var help = new LinkLabel { Text = "How to play", Bounds = new Rectangle(440, 430, 100, 24), LinkColor = GOLD };
-			help.LinkClicked += delegate { var file = Path.Combine(root, "HOW TO PLAY.txt"); if (File.Exists(file)) Process.Start(file); };
-			Controls.Add(help);
+
+			int x = 40;
+			foreach (var item in new[] { "How to play", "Import a character", "Change server" }) {
+				var link = new LinkLabel { Text = item, AutoSize = true, Location = new Point(x, 404), LinkColor = MUTED, ActiveLinkColor = ACCENT, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Color.Transparent, Font = new Font("Segoe UI", 9f) };
+				var name = item;
+				link.LinkClicked += delegate {
+					if (name == "How to play") { var file = Path.Combine(root, "HOW TO PLAY.txt"); if (File.Exists(file)) Process.Start(file); }
+					else if (name == "Import a character") ImportCharacter();
+					else AskServer();
+				};
+				Controls.Add(link);
+				x += TextRenderer.MeasureText(item, link.Font).Width + 18;
+			}
+			var version = new Label { Text = "v" + VERSION, AutoSize = false, Bounds = new Rectangle(480, 404, 100, 20), TextAlign = ContentAlignment.TopRight, ForeColor = FAINT, BackColor = Color.Transparent, Font = new Font("Segoe UI", 9f) };
+			Controls.Add(version);
 
 			timer.Interval = 2000;
-			timer.Tick += delegate { Refresh2(); };
+			timer.Tick += delegate { Refresh2(); UpdateMain(); };
 			timer.Start();
 			Refresh2();
-			if (a_autoSetup) Shown += delegate { StartSetup(false); };
+			UpdateMain();
+			if (a_autoSetup) Shown += delegate { StartSetup(false); UpdateMain(); };
 		}
 
-		GroupBox Box(string a_title, int a_top, int a_height)
+		protected override void OnHandleCreated(EventArgs e)
 		{
-			return new GroupBox { Text = a_title, ForeColor = GOLD, BackColor = PANEL, Bounds = new Rectangle(20, a_top, 520, a_height) };
+			base.OnHandleCreated(e);
+			try { int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, 4); } catch { }  // dark title bar (Windows 10 2004+ / 11)
 		}
 
-		Button Big(string a_text, Rectangle a_bounds)
+		[System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+		static extern int DwmSetWindowAttribute(IntPtr a_hwnd, int a_attribute, ref int a_value, int a_size);
+
+		void PaintBackground(object a_sender, PaintEventArgs e)
 		{
-			var b = new Button { Text = a_text, Bounds = a_bounds, BackColor = GOLD, ForeColor = BACK, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 12f, FontStyle.Bold) };
-			b.FlatAppearance.BorderSize = 0;
-			return b;
+			var g = e.Graphics;
+			g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+			g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+			// header band: a dark gradient with faint scanlines and an amber rule
+			var header = new Rectangle(0, 0, ClientSize.Width, 140);
+			using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(header, Color.FromArgb(24, 30, 40), BACK, 90f)) g.FillRectangle(brush, header);
+			using (var line = new Pen(Color.FromArgb(10, 255, 255, 255))) for (int y = 0; y < 140; y += 4) g.DrawLine(line, 0, y, ClientSize.Width, y);
+			using (var glow = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 138, ClientSize.Width, 2), Color.FromArgb(0, ACCENT), ACCENT, 0f)) {
+				var blend = new System.Drawing.Drawing2D.ColorBlend(3);
+				blend.Colors = new[] { Color.FromArgb(0, ACCENT), ACCENT, Color.FromArgb(0, ACCENT) };
+				blend.Positions = new[] { 0f, .5f, 1f };
+				glow.InterpolationColors = blend;
+				g.FillRectangle(glow, 0, 138, ClientSize.Width, 2);
+			}
+			using (var small = new Font("Segoe UI Semibold", 9f))
+			using (var brush = new SolidBrush(ACCENT)) g.DrawString("CO-OP  WASTELAND", small, brush, 40, 38);
+			using (var big = new Font("Segoe UI", 30f, FontStyle.Bold))
+			using (var brush = new SolidBrush(TEXT)) g.DrawString("FALLOUT 4 ONLINE", big, brush, 34, 56);
+			// server card behind the server and Steam lines
+			var card = new Rectangle(28, 150, ClientSize.Width - 56, 38);
+			using (var path = Rounded(card, 10))
+			using (var fill = new SolidBrush(PANEL))
+			using (var pen = new Pen(LINE)) { g.FillPath(fill, path); g.DrawPath(pen, path); }
+			// footer rule
+			using (var pen = new Pen(LINE)) g.DrawLine(pen, 40, 392, ClientSize.Width - 40, 392);
+		}
+
+		internal static System.Drawing.Drawing2D.GraphicsPath Rounded(Rectangle a_rect, int a_radius)
+		{
+			var path = new System.Drawing.Drawing2D.GraphicsPath();
+			int d = a_radius * 2;
+			path.AddArc(a_rect.X, a_rect.Y, d, d, 180, 90);
+			path.AddArc(a_rect.Right - d, a_rect.Y, d, d, 270, 90);
+			path.AddArc(a_rect.Right - d, a_rect.Bottom - d, d, d, 0, 90);
+			path.AddArc(a_rect.X, a_rect.Bottom - d, d, d, 90, 90);
+			path.CloseFigure();
+			return path;
+		}
+
+		bool Ready()
+		{
+			return File.Exists(Path.Combine(GameDir, "Fallout4.exe")) && File.Exists(Path.Combine(GameDir, "f4se_loader.exe")) && File.Exists(Path.Combine(GameDir, F4SE_DLL))
+				&& File.Exists(Path.Combine(AddressDir, ADDRESS_BIN));
+		}
+
+		// The one button: Connect when everything is there, otherwise it runs (or shows) the setup.
+		void UpdateMain()
+		{
+			bool ready = Ready();
+			if (ready) { mainButton.Text = "CONNECT TO SERVER"; mainButton.Enabled = true; }
+			else if (copying) { mainButton.Text = "SETTING UP..."; mainButton.Enabled = false; }
+			else if (setupRunning) { mainButton.Text = "WAITING FOR DOWNLOADS..."; mainButton.Enabled = false; }
+			else { mainButton.Text = "FINISH SETUP"; mainButton.Enabled = true; }
+			setupButton.Visible = !ready && setupButton.Text == PICK_TEXT;
+			mainButton.Invalidate();
+		}
+
+		void MainClick()
+		{
+			if (Ready()) JoinServer();
+			else StartSetup(true);
+			UpdateMain();
 		}
 
 		// ---- status ----
@@ -133,23 +210,22 @@ namespace Fallout4Online
 		void Refresh2()
 		{
 			var address = ServerAddress();
-			serverLabel.Text = address.Length == 0 ? "No server set yet: click Change server..." : "Server: " + address;
+			serverLabel.Text = address.Length == 0 ? "No server set: click Change server below" : "Server   " + address;
 			bool running = Process.GetProcessesByName("steam").Length > 0;
-			steam.Text = running ? "Steam is running" : "Steam is not running - start Steam and sign in first";
-			steam.ForeColor = running ? Color.LightGreen : Color.Salmon;
+			steam.Text = running ? "\u25CF  Steam running" : "\u25CF  Start Steam first";
+			steam.ForeColor = running ? GOOD : BAD;
 			var missing = new List<string>();
 			if (!File.Exists(Path.Combine(GameDir, "Fallout4.exe"))) missing.Add("Fallout 4 (Game folder)");
 			if (!File.Exists(Path.Combine(GameDir, "f4se_loader.exe")) || !File.Exists(Path.Combine(GameDir, F4SE_DLL))) missing.Add("F4SE");
-			if (!File.Exists(Path.Combine(Mo2, @"mods\Address Library for F4SE Plugins\F4SE\Plugins\version-1-11-240-0.bin"))) missing.Add("Address Library");
+			if (!File.Exists(Path.Combine(AddressDir, ADDRESS_BIN))) missing.Add("Address Library");
 			if (copying) return;  // the copy shows its own progress
 			if (missing.Count > 0 && setupRunning) { SetupStep(); return; }
-			setup.Text = missing.Count == 0 ? "Ready to play." : "Missing: " + string.Join(", ", missing.ToArray()) + ". Click Finish setup.";
-			setup.ForeColor = missing.Count == 0 ? Color.LightGreen : Color.Salmon;
+			setup.Text = missing.Count == 0 ? "Ready. Your character loads straight into the world on the server." : "Setup isn't finished (" + string.Join(", ", missing.ToArray()) + "). Click Finish setup.";
+			setup.ForeColor = missing.Count == 0 ? MUTED : BAD;
 			setupButton.Text = "Finish setup";
-			setupButton.Visible = missing.Count > 0;
 			if (missing.Count == 0 && setupRunning) {
 				setupRunning = false;
-				MessageBox.Show(this, "Setup is done: Fallout 4 Online is ready.\r\n\r\nStart Steam, then click PLAY ON SERVER (or BROWSE GAMES to join a friend's game, or HOST to start your own).", Text);
+				MessageBox.Show(this, "Setup is done: Fallout 4 Online is ready.\r\n\r\nStart Steam, then click CONNECT TO SERVER.", Text);
 			}
 		}
 
@@ -588,6 +664,46 @@ namespace Fallout4Online
 			});
 			worker.IsBackground = true;
 			worker.Start();
+		}
+	}
+
+	// The launcher's big action button: rounded, amber gradient, hover and pressed states.
+	class AccentButton : Control
+	{
+		bool hover, down;
+
+		public AccentButton()
+		{
+			SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+			BackColor = Color.Transparent;
+			Cursor = Cursors.Hand;
+		}
+
+		protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+		protected override void OnMouseLeave(EventArgs e) { hover = down = false; Invalidate(); base.OnMouseLeave(e); }
+		protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+		protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+		protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
+		protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+
+		protected override void OnPaint(PaintEventArgs e)
+		{
+			var g = e.Graphics;
+			g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+			var rect = new Rectangle(0, down ? 2 : 0, Width - 1, Height - 3);
+			Color top, bottom, text;
+			if (!Enabled) { top = Color.FromArgb(44, 50, 62); bottom = Color.FromArgb(36, 41, 52); text = Color.FromArgb(150, 158, 172); }
+			else if (hover) { top = Color.FromArgb(255, 214, 92); bottom = Color.FromArgb(240, 168, 30); text = Color.FromArgb(20, 22, 28); }
+			else { top = Color.FromArgb(252, 200, 64); bottom = Color.FromArgb(226, 150, 20); text = Color.FromArgb(20, 22, 28); }
+			if (Enabled && !down)
+				using (var shadow = MainForm.Rounded(new Rectangle(2, 6, Width - 5, Height - 7), 12))
+				using (var brush = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.FillPath(brush, shadow);
+			using (var path = MainForm.Rounded(rect, 12))
+			using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(rect, top, bottom, 90f)) {
+				g.FillPath(brush, path);
+				using (var hi = new Pen(Color.FromArgb(Enabled ? 90 : 25, 255, 255, 255))) g.DrawArc(hi, rect.X + 1, rect.Y + 1, 22, 22, 180, 90);
+			}
+			TextRenderer.DrawText(g, Text, Font, rect, text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
 		}
 	}
 }
