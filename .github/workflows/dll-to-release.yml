@@ -1,0 +1,27 @@
+# Fallout 4 Online: copies a finished Build run's plugin (its artifact) into a draft release, so it can be fetched
+# where the artifact store can't be reached. Runs on a push to fix/** branches that changes this file, or by hand.
+name: DLL to draft release
+on:
+  push:
+    branches: ["fix/**"]
+    paths: [".github/workflows/dll-to-release.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  copy:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: "48221622796"
+      TAG: dll-fix-first-server-test
+    steps:
+      - name: Fetch the artifact
+        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-fix-first-server-test -D out && ls -la out
+      - name: Draft release with the plugin
+        run: |
+          gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y 2>/dev/null || true
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Plugin build $TAG" --notes "Build run $RUN_ID" \
+            out/F4Multiplayer.dll out/F4Multiplayer.pdb out/F4MPServer.exe out/tests.log
