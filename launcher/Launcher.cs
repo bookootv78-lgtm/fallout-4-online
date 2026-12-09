@@ -62,9 +62,15 @@ namespace Fallout4Online
 			new Extra("High FPS Physics Fix", "44798", "HighFPSPhysicsFix.dll", "the main file", new string[0], "high fps physics", "highfpsphysics", "-44798-", " 44798 "),
 			new Extra("Unofficial Fallout 4 Patch", "4598", "Unofficial Fallout 4 Patch.esp", "the main file", new[] { "Unofficial Fallout 4 Patch.esp" }, "unofficial fallout 4 patch", "ufo4p", "-4598-", " 4598 "),
 			new Extra("Previsibines Repair Pack", "46403", "PRP.esp", "the file for " + "1.11.240", new[] { "PPF.esm", "PRP.esp" }, "previsibines", "prp", "-46403-", " 46403 "),
+			new Extra("Community Fixes Merged", "74945", "Community Fixes Merged.esp", "the main file", new[] { "Community Fixes Merged.esp" }, "community fixes merged", "-74945-", " 74945 "),
+			new Extra("Weapon Debris Crash Fix", "48078", "WeaponDebrisCrashFix.dll", "the main file", new string[0], "weapondebriscrashfix", "weapon debris", "-48078-", " 48078 "),
+			new Extra("Empty Vendor List Fix", "83252", "EmptyBarterMenuEngineBugFix.dll", "the main file", new string[0], "empty vendor list", "-83252-", " 83252 "),
+			// Menus don't pause the game (the Pip-Boy, containers, the pause menu): the world goes on for you as it does for
+			// your friends. The mod's own stop handling (GameStop) reads the UI's menu mode, which this keeps at zero.
+			new Extra("FallSouls Unpaused Game Menus", "29119", "FallSouls.dll", "the main file", new string[0], "fallsouls", "unpaused game menus", "-29119-", " 29119 "),
 		};
 		// Load order of the extras' plugins (after the game's, the DLCs' and the Creation Club's, which the game loads itself).
-		static readonly string[] PLUGIN_ORDER = { "Unofficial Fallout 4 Patch.esp", "PPF.esm", "PRP.esp" };
+		static readonly string[] PLUGIN_ORDER = { "Unofficial Fallout 4 Patch.esp", "Community Fixes Merged.esp", "PPF.esm", "PRP.esp" };
 
 		readonly Label steam = new Label();
 		readonly Label setup = new Label();
