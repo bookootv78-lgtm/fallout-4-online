@@ -321,5 +321,5 @@ TEST("web port: only GET /status and a POST /crash with a length in bounds are t
 	CHECK(crash.kind == Kind::kCrash);
 	CHECK(crash.contentLength == 12u);
 	CHECK(crash.bodyStart == 53u);
-	CHECK(WebPort::CleanReport("ok\r\n\ttab\x01\xFF<") == "ok\r\n\ttab??<");
+	CHECK(WebPort::CleanReport("ok\r\n\ttab\x01x\xFF") == "ok\r\n\ttab?x?");
 }

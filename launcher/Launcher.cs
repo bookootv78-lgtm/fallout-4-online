@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Fallout 4 Online")]
 [assembly: System.Reflection.AssemblyProduct("Fallout 4 Online")]
-[assembly: System.Reflection.AssemblyVersion("0.4.6.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.7.0")]
 
 namespace Fallout4Online
 {
@@ -37,14 +37,14 @@ namespace Fallout4Online
 		}
 	}
 
-	class MainForm : Form
+	partial class MainForm : Form
 	{
 		readonly string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
 		string Mo2 { get { return Path.Combine(root, "MO2"); } }
 		string GameDir { get { return Path.Combine(root, "Game"); } }
 		string ModIni { get { return Path.Combine(Mo2, @"overwrite\F4SE\Plugins\F4Multiplayer.ini"); } }
 		const string PROFILE = "Fallout 4 Online";
-		const string VERSION = "0.4.6";
+		const string VERSION = "0.4.7";
 		static readonly string[] MODS = { "Fallout 4 Online", "Address Library for F4SE Plugins", "Addictol" };  // top wins in MO2
 
 		// 0.4.6: mods every player of the server has. Their authors hand them out on Nexus Mods only, so setup opens their
@@ -161,9 +161,15 @@ namespace Fallout4Online
 			timer.Start();
 			Refresh2();
 			UpdateMain();
+			// 0.4.7: an update first (Updater.cs), and the crash reports of earlier crashes go to the server meanwhile.
+			CleanOldLauncher();
 			Shown += delegate {
-				if (autoConnect && Ready()) AutoConnect();
-				else if (a_autoSetup || autoConnect) { StartSetup(); UpdateMain(); }
+				SendCrashReports();
+				CheckForUpdate(delegate {
+					if (autoConnect && Ready()) AutoConnect();
+					else if (a_autoSetup || autoConnect) { StartSetup(); UpdateMain(); }
+					else { Refresh2(); UpdateMain(); }
+				});
 			};
 		}
 
