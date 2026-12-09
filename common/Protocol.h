@@ -1309,6 +1309,7 @@ namespace Protocol
 		kCantHold = 3,    // a put of an item the game that keeps it doesn't have (a mod it lacks), or the container is full
 		kShort = 4,       // a numbered take the keeper's container held less of than taken (index: that change)
 		kNotViewing = 5,  // a move at a container the sender isn't viewing (an old copy's contents are their own)
+		kTurn = 6,        // Fallout 4 Online: a take from a body while another player near it still has a turn first (LootTurns.h)
 	};
 
 	// kStorageRefused: the sender's move (container, item, count as reported) didn't go through, all of it, or for kShort
@@ -4655,7 +4656,7 @@ namespace Protocol
 		// A built holder's: one move of the sender's that was never numbered (never a view's end, nor an emptying).
 		const bool built = msg.builder != 0 && IsValid(ContainerChange{ msg.container, msg.item, msg.count, msg.builder }) && msg.item != CONTAINER_EMPTIED &&
 		                   msg.index == STORAGE_NOT_NUMBERED;
-		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kNotViewing) ||
+		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kTurn) ||
 			msg.count < -MAX_ITEM_COUNT || msg.count > MAX_ITEM_COUNT || ((msg.item == 0) != (msg.count == 0))) {
 			return std::nullopt;
 		}

@@ -8,6 +8,7 @@
 #include "game/GameStop.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
+#include "game/MapShare.h"
 #include "game/Online.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
@@ -48,6 +49,9 @@ namespace Downed
 		bool                             respawning = false;     // helped up by ourselves: health and the move once up
 		std::optional<Clock::time_point> downAt;                 // when this down began (for RESPAWN_ALONE_AFTER)
 		std::uint32_t                    respawns = 0;
+		// Fallout 4 Online: where we last stood outside (worldspace, x, y), for a respawn near where we fell.
+		std::uint32_t                    outsideWorld = 0;
+		float                            outsideX = 0.0f, outsideY = 0.0f;
 		bool              hadFriends = false;       // whether the last frame had friends to help (Frame)
 		bool              friendsGoneTold = false;  // the player was told this down that nobody can help any more
 		std::optional<Clock::time_point> lastSaveAt;  // OnBeforeSave, for the stand-up log
@@ -1029,6 +1033,11 @@ namespace Downed
 			return;
 		}
 		respawnOn = a_inSession && Config::Get().respawn;
+		if (const auto cell = player->GetParentCell(); cell && !cell->IsInterior() && cell->worldSpace && self.Now() == DownRules::Self::Phase::kUp) {
+			outsideWorld = cell->worldSpace->GetFormID();
+			outsideX = player->data.location.x;
+			outsideY = player->data.location.y;
+		}
 		// The rules in force: revive turned off while we are down waits until we are up (DownRules::Self::SetRules).
 		if (!WorldSync::InWorld()) {
 			return;  // a loading screen: nothing of the down changes, and the stand-ins are not there to help
@@ -1046,7 +1055,7 @@ namespace Downed
 			if (due && self.Revive(now)) {
 				respawning = true;
 				++respawns;
-				REX::INFO("Downed: respawning (alone {}, asked {}; {} so far): standing us up, then to Diamond City", respawnAlone, respawnAsked, respawns);
+				REX::INFO("Downed: respawning (alone {}, asked {}; {} so far): standing us up, then to the nearest place we discovered", respawnAlone, respawnAsked, respawns);
 			}
 		}
 		if (self.Now() != DownRules::Self::Phase::kDown) {
@@ -1103,7 +1112,11 @@ namespace Downed
 			if (const auto values = RE::ActorValue::GetSingleton(); values && values->health) {
 				static_cast<RE::ActorValueOwner&>(*player).RestoreActorValue(*values->health, 100000.0f);
 			}
-			if (const auto marker = AltStart::StartMarker()) {
+			// Fallout 4 Online: at the place we discovered nearest to where we last stood outside; Diamond City if none.
+			if (const auto near = MapShare::NearestDiscovered(outsideWorld, outsideX, outsideY)) {
+				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", near).c_str());
+				REX::INFO("Downed: respawned: health restored, moved to the nearest place we discovered ({:08X})", near);
+			} else if (const auto marker = AltStart::StartMarker()) {
 				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", marker).c_str());
 				REX::INFO("Downed: respawned: health restored, moved to Diamond City ({:08X})", marker);
 			} else {

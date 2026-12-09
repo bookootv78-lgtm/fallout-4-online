@@ -4223,6 +4223,15 @@ namespace WorldSync
 		BuiltUndo({ a_refusal.container, a_refusal.item, a_refusal.count, a_refusal.builder }, "was refused");
 	}
 
+	void OnTurnRefused(const Protocol::StorageRefusal& a_refusal)
+	{
+		MainThread::Assert("WorldSync::OnTurnRefused");
+		const Protocol::ContainerChange take{ a_refusal.container, a_refusal.item, a_refusal.count };
+		if (loot.TurnRefused(take, engine)) {
+			REX::INFO("WorldSync: our take from {:08X} ({} of {:08X}) wasn't our turn: put back", take.container, -take.count, take.item);
+		}
+	}
+
 	void Unsent(std::span<const std::uint8_t> a_packet)
 	{
 		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {

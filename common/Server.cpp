@@ -17,6 +17,8 @@
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
 #include "CompanionBook.h"
+#include "LootTurns.h"
+#include "PvpRules.h"
 #include "OnlineServer.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
@@ -384,6 +386,7 @@ namespace
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
 		bool                       local = false;  // the host's own game (Options::hostIdentity)
 		bool                       admin = false;  // Fallout 4 Online: logged in as an admin (!login), or their identity is in the admins file
+		Clock::time_point          turnToldAt{};   // Fallout 4 Online: when they were last told to take turns looting (LootTurns)
 		std::vector<std::string>   plugins;        // their game's plugins, from their hello: whether it can hold an item put in storage it keeps
 		// Their plugins against the session's table (sessionTableVersion), made once for storage they keep (handleContainer).
 		std::optional<FormIds::Mapper> storageMapper;
@@ -851,6 +854,8 @@ void Server::Run()
 	const auto questKey = [](const Protocol::QuestStage& a_stage) { return (static_cast<std::uint64_t>(a_stage.quest) << 16) | a_stage.stage; };
 	std::optional<Protocol::WorldTime>                    worldTime;    // from the first player
 	OnlineServer::ServerClock                             serverClock{ options.timeScale };  // Fallout 4 Online: Options::serverClock
+	LootTurns::Book                                       lootTurns;  // Fallout 4 Online: Options::lootTurns
+	PvpRules::Book                                        pvp;        // Fallout 4 Online: Options::pvp
 	std::map<std::uint32_t, std::uint8_t>                 markers;      // discovered map markers (flags)
 	// NPCs the host's game has had alive in this session (it claimed them or reported their health) or seen
 	// die while another game ran them: its world can't be dead "from its save" about those (see handleDeath).
@@ -2044,6 +2049,7 @@ void Server::Run()
 			}
 			log(std::format("server: player {} left", a_player.id));
 			logEvent("leave", a_player.name, welcomedCount() - 1);
+			pvp.Left(a_player.id);
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			sendTrades(tradeBook.Left(a_player.id));  // Fallout 4 Online
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
@@ -2411,7 +2417,7 @@ void Server::Run()
 				hostId = other.id;
 			}
 		}
-		send(a_player.key, Protocol::Encode(Protocol::Welcome{ a_player.id, sessionId, options.friendlyFire, options.sharedStory, options.rules.Clamped(), hostId }), true);
+		send(a_player.key, Protocol::Encode(Protocol::Welcome{ a_player.id, sessionId, options.friendlyFire || options.pvp, options.sharedStory, options.rules.Clamped(), hostId }), true);
 		// The level and legendary chance the session's NPCs are rolled at, before any of them (none with the rule "own").
 		{
 			const auto rules = options.rules.Clamped();
@@ -2596,7 +2602,7 @@ void Server::Run()
 		}
 		a_player.admin = a_player.helloId != 0 && admins.contains(a_player.helloId);
 		if (a_player.admin) {
-			serverSay(a_player.key, "[Server] You are an admin here (!help lists your commands).");
+			serverSay(a_player.key, "You are an admin here (!help lists your commands).");
 		}
 		logEvent(returning ? "rejoin" : "join", a_player.name, welcomedCount());
 		// The host's game: the host controls' state, for its menu.
@@ -3319,6 +3325,28 @@ void Server::Run()
 					refuse(Protocol::StorageReason::kClosed);
 					return;
 				}
+			}
+		}
+		// Fallout 4 Online (Options::lootTurns): a take from a body, while another player near it hasn't had their turn yet,
+		// is refused, and their game puts it back (LootSync's TurnRefused).
+		if (options.lootTurns && !built && !keeper && !a_late && change->count < 0 && change->item != Protocol::CONTAINER_EMPTIED &&
+			Protocol::IsShareableRef(change->container) && deadActors.contains(change->container)) {
+			std::vector<std::uint32_t> near;
+			for (const auto& [key, other] : players) {
+				if (other.welcomed && !other.kicked && other.id != a_player.id && nearPlayerLately(a_player, other, LootTurns::REACH)) {
+					near.push_back(other.id);
+				}
+			}
+			std::uint32_t waitFor = 0;
+			if (!lootTurns.Pick(change->container, a_player.id, near, now, &waitFor)) {
+				refuse(Protocol::StorageReason::kTurn);
+				const auto other = playerById(waitFor);
+				if (now - a_player.turnToldAt >= std::chrono::seconds(3)) {
+					a_player.turnToldAt = now;
+					serverSay(a_player.key, std::format("Take turns: {} picks next (or wait {} seconds).", other ? OnlineServer::CleanName(other->name) : std::string{ "a friend" },
+						LootTurns::WAIT.count()));
+				}
+				return;
 			}
 		}
 		// Their game hasn't settled its moves since their world last loaded (Protocol::StorageSettle): nothing it does at
@@ -5055,7 +5083,7 @@ void Server::Run()
 			return;
 		}
 		const auto hit = Protocol::DecodePlayerHit(a_data);
-		if (!hit || hit->playerId == a_player.id || (hit->byPlayer && !options.friendlyFire)) {
+		if (!hit || hit->playerId == a_player.id || (hit->byPlayer && !options.friendlyFire && !options.pvp)) {
 			return;
 		}
 		// A dead NPC hurts nobody. One the session knows is dead can still be alive for a moment in the
@@ -5110,7 +5138,15 @@ void Server::Run()
 		}
 		// No single hit beyond what the strongest weapon does, and no more per second from one
 		// reporter than a fight can produce; the rest is dropped.
-		const float damage = (std::min)(hit->damage, MAX_HIT_DAMAGE);
+		float damage = (std::min)(hit->damage, MAX_HIT_DAMAGE);
+		// Fallout 4 Online (Options::pvp): a player's hit on a player lands only by the PvP rules, chip damage until fought back.
+		if (hit->byPlayer && options.pvp && !options.friendlyFire) {
+			const float share = pvp.Hit(a_player.id, victim->id, Clock::now());
+			if (share <= 0.0f) {
+				return;
+			}
+			damage *= share;
+		}
 		if (a_player.rate.hitDamage + damage > MAX_HIT_DAMAGE_PER_SECOND) {
 			++hitBudgetDropped;
 			if (const auto now = Clock::now(); now - hitBudgetLogged >= DROPPED_DEATH_LOG_INTERVAL) {
@@ -5162,6 +5198,20 @@ void Server::Run()
 		// The session's NPC level and legendary chance follow the players' levels and difficulties: looked at again only
 		// when this status brings a new one (a status comes several times a second from each player).
 		const bool levelled = !a_player.status || a_player.status->level != status->level || a_player.status->legendaryMult != status->legendaryMult;
+		// Fallout 4 Online (Options::pvp): a player knocked down by another: wanted, or a wanted player brought down.
+		if (options.pvp && status->downed && !(a_player.status && a_player.status->downed)) {
+			if (const auto down = pvp.Downed(a_player.id, Clock::now())) {
+				const auto attacker = playerById(down->attacker);
+				const auto who = attacker ? OnlineServer::CleanName(attacker->name) : std::string{ "Someone" };
+				if (down->madeWanted) {
+					log(std::format("server: player {} downed player {}, who never fought back: wanted", down->attacker, a_player.id));
+					serverSay(0, std::format("{} is WANTED for attacking {}, who wasn't fighting back. Players with PvP on can hit them at full damage.", who,
+						OnlineServer::CleanName(a_player.name)));
+				} else if (down->endedWanted) {
+					serverSay(0, std::format("{} brought down the wanted player {}.", who, OnlineServer::CleanName(a_player.name)));
+				}
+			}
+		}
 		a_player.status = *status;
 		broadcast(Protocol::Encode(*status, Protocol::MessageType::kPlayerStatus), true, a_player.key);
 		if (levelled) {
@@ -5263,7 +5313,7 @@ void Server::Run()
 	// adminsFile) remove and silence players and speak as the server. Kick and ban go through the console's own commands
 	// (Server::Console), so they are done, logged and saved as the console does them.
 	chatCommands.Add("players", "!players (who is on)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
-		std::string line = std::format("[Server] {} of {} online:", welcomedCount(), options.maxPlayers);
+		std::string line = std::format("{} of {} online:", welcomedCount(), options.maxPlayers);
 		for (const auto& [key, player] : players) {
 			if (player.welcomed && !player.kicked) {
 				line += std::format(" {} {},", player.id, OnlineServer::CleanName(player.name));
@@ -5278,40 +5328,68 @@ void Server::Run()
 		const auto player = playerById(a_caller.id);
 		if (!player || options.adminPassword.empty() || a_args != options.adminPassword) {
 			log(std::format("server: player {} tried to log in as an admin: wrong password", a_caller.id));
-			return { { a_caller.id, "[Server] Wrong admin password." } };
+			return { { a_caller.id, "Wrong admin password." } };
 		}
 		player->admin = true;
 		if (player->helloId != 0 && admins.insert(player->helloId).second) {
 			saveAdmins();
 		}
 		log(std::format("server: player {} logged in as an admin", a_caller.id));
-		return { { a_caller.id, "[Server] You are an admin now, on this PC from now on. !help lists your commands." } };
+		return { { a_caller.id, "You are an admin now, on this PC from now on. !help lists your commands." } };
 	});
 	const auto adminOnPlayer = [&](std::string_view a_what, const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
 		const auto id = OnlineServer::Number(a_args);
 		const auto target = id ? playerById(*id) : nullptr;
 		if (!target || !target->welcomed || target->kicked) {
-			return { { a_caller.id, "[Server] No such player (!players lists their numbers)." } };
+			return { { a_caller.id, "No such player (!players lists their numbers)." } };
 		}
 		if (target->admin && a_what != "unmute") {
-			return { { a_caller.id, "[Server] That player is an admin." } };
+			return { { a_caller.id, "That player is an admin." } };
 		}
 		const auto name = OnlineServer::CleanName(target->name);
 		if (a_what == "mute" || a_what == "unmute") {
 			target->muted = a_what == "mute";
 			log(std::format("server: player {} {} by an admin (player {})", target->id, target->muted ? "muted" : "unmuted", a_caller.id));
-			return { { a_caller.id, std::format("[Server] {} {}.", name, target->muted ? "is muted" : "can chat again") } };
+			return { { a_caller.id, std::format("{} {}.", name, target->muted ? "is muted" : "can chat again") } };
 		}
 		log(std::format("server: admin player {} asks to {} player {}", a_caller.id, a_what, target->id));
 		Console(std::format("{} {}", a_what, target->id));
-		return { { a_caller.id, std::format("[Server] {} {}.", name, a_what == "ban" ? "is banned" : "is kicked") } };
+		return { { a_caller.id, std::format("{} {}.", name, a_what == "ban" ? "is banned" : "is kicked") } };
 	};
 	for (const std::string_view what : { "kick", "ban", "mute", "unmute" }) {
 		chatCommands.Add(what, std::format("!{} <n>", what), [&, what](const ChatCommands::Caller& a_caller, std::string_view a_args) { return adminOnPlayer(what, a_caller, a_args); }, true);
 	}
+	if (options.pvp) {
+		chatCommands.Add("pvp", "!pvp on|off (fight other players)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+			const auto now = Clock::now();
+			if (a_args != "on" && a_args != "off") {
+				return { { a_caller.id, std::format("PvP is {} for you. !pvp on to fight players who have it on too, !pvp off to stop.", pvp.On(a_caller.id) ? "on" : "off") } };
+			}
+			switch (pvp.Set(a_caller.id, a_args == "on", now)) {
+			case PvpRules::Toggle::kInFight:
+				return { { a_caller.id, "You're in a fight: PvP can go off a minute after the last hit." } };
+			case PvpRules::Toggle::kWanted:
+				return { { a_caller.id, "You're wanted: PvP stays on until someone brings you down or it wears off." } };
+			default:
+				break;
+			}
+			log(std::format("server: player {} turned PvP {}", a_caller.id, a_args));
+			return { { 0, std::format("{} turned PvP {}.", OnlineServer::CleanName(a_caller.name), a_args) } };
+		});
+		chatCommands.Add("wanted", "!wanted (who is wanted)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
+			const auto  now = Clock::now();
+			std::string line;
+			for (const auto& [key, player] : players) {
+				if (player.welcomed && pvp.Wanted(player.id, now)) {
+					line += (line.empty() ? "" : ", ") + OnlineServer::CleanName(player.name);
+				}
+			}
+			return { { a_caller.id, line.empty() ? std::string{ "Nobody is wanted." } : "Wanted: " + line } };
+		});
+	}
 	chatCommands.Add("say", "!say <text>", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
 		if (a_args.empty()) {
-			return { { a_caller.id, "[Server] !say <text>" } };
+			return { { a_caller.id, "!say <text>" } };
 		}
 		return { { 0, std::string{ a_args } } };
 	}, true);
@@ -6853,6 +6931,8 @@ void Server::Run()
 		if (tick % 64 == 0) {
 			objectMovers.Prune(now);  // moves over (about once a second)
 			saveCompanions();         // Fallout 4 Online: who keeps which companion, when it changed
+			lootTurns.Prune(now);
+			pvp.Prune(now);
 			tickPublic(now);          // Fallout 4 Online: the server's clock
 		}
 

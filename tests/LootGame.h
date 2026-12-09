@@ -83,6 +83,8 @@ namespace LootTest
 		std::int64_t                          lacked = 0;
 		// Refusals of our moves at containers players built (kStorageRefused naming a builder) heard.
 		int builtRefusals = 0;
+		// Fallout 4 Online: our takes from a body refused as not our turn (StorageReason::kTurn).
+		int turnRefusals = 0;
 		// Moves the session's numbering can't carry (FormTranslate drops them at Session::SendOut): the items here.
 		std::set<std::uint32_t>               untranslatable;
 		// Containers players built that this game has (WorkshopSync's): a runtime reference -> its piece's key (builder 0:
@@ -228,6 +230,9 @@ namespace LootTest
 						if (Protocol::IsBuiltHolderRef(msg->container) && msg->builder != 0) {
 							++builtRefusals;
 							loot.BuiltRefused({ msg->container, msg->item, msg->count, msg->builder }, *this);  // WorldSync::OnBuiltRefused
+						} else if (msg->reason == Protocol::StorageReason::kTurn) {
+							++turnRefusals;
+							loot.TurnRefused({ msg->container, msg->item, msg->count }, *this);  // WorldSync::OnTurnRefused
 						} else {
 							storage.OnRefused(*msg);
 						}
