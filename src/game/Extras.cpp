@@ -1,8 +1,10 @@
 #include "game/Extras.h"
 
 #include "Config.h"
+#include "Text.h"
 #include "game/Hud.h"
 #include "game/Online.h"
+#include "game/OpenMenus.h"
 #include "game/Party.h"
 #include "net/Session.h"
 
@@ -11,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <sstream>
 
 namespace Extras
 {
@@ -22,15 +25,21 @@ namespace Extras
 		const auto started = Clock::now();
 		std::uint32_t sessionKills = 0;
 
-		// ---- files beside the mod's log (Documents\My Games\Fallout4\F4SE) ----
-		std::filesystem::path F4seFolder()
+		// Fallout 4 Online's own version (the launcher's, launcher/Launcher.cs VERSION), for the status file.
+		constexpr auto ONLINE_VERSION = "0.4.5";
+
+		// ---- files beside the mod's log (Documents\My Games\Fallout4\F4SE), the folder asked of Windows once ----
+		const std::filesystem::path& F4seFolder()
 		{
-			PWSTR docs = nullptr;
-			if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) {
-				return {};
-			}
-			auto folder = std::filesystem::path{ docs } / "My Games" / "Fallout4" / "F4SE";
-			CoTaskMemFree(docs);
+			static const std::filesystem::path folder = [] {
+				PWSTR docs = nullptr;
+				if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) {
+					return std::filesystem::path{};
+				}
+				auto path = std::filesystem::path{ docs } / "My Games" / "Fallout4" / "F4SE";
+				CoTaskMemFree(docs);
+				return path;
+			}();
 			return folder;
 		}
 
@@ -63,7 +72,7 @@ namespace Extras
 
 		void SaveWeekly()
 		{
-			const auto folder = F4seFolder();
+			const auto& folder = F4seFolder();
 			if (folder.empty()) {
 				return;
 			}
@@ -77,7 +86,7 @@ namespace Extras
 				return;
 			}
 			weekly.loaded = true;
-			if (const auto folder = F4seFolder(); !folder.empty()) {
+			if (const auto& folder = F4seFolder(); !folder.empty()) {
 				std::ifstream in(folder / "FalloutOnline-weekly.txt");
 				std::string   line;
 				while (std::getline(in, line)) {
@@ -151,7 +160,7 @@ namespace Extras
 				}
 			}
 			if (!best) {
-				Hud::Notify("No bounty around here right now: try again somewhere with enemies nearby");
+				Hud::Notify(Text::Get("extras.no_bounty"));
 				return;
 			}
 			bountyTarget = best->GetHandle();
@@ -222,8 +231,9 @@ namespace Extras
 		void ShowChallenge()
 		{
 			LoadWeekly();
-			Hud::Notify(std::format("Weekly challenge: kill {} enemies in co-op ({} / {}){}", WeeklyTarget(), (std::min)(weekly.kills, WeeklyTarget()), WeeklyTarget(),
-				weekly.claimed ? ", done: reward taken" : std::format(", reward {} caps", WeeklyReward())));
+			const auto target = WeeklyTarget();
+			Hud::Notify(Text::Format(weekly.claimed ? "extras.challenge_taken" : "extras.challenge",
+				{ { "target", target }, { "done", (std::min)(weekly.kills, target) }, { "caps", WeeklyReward() } }));
 		}
 
 		// ---- host rule presets: kept in the ini, used from the next time you host ----
@@ -254,11 +264,11 @@ namespace Extras
 					Config::Write("fXpShare", v.xp);
 					Config::Write("sRulePreset", name);
 					REX::INFO("Extras: rule preset {}", name);
-					Hud::Notify(std::format("Rules set to {}: used from the next time you host", name));
+					Hud::Notify(Text::Format("extras.preset_set", { { "preset", name } }));
 					return;
 				}
 			}
-			Hud::Notify("Presets: /preset casual, /preset normal, /preset hard");
+			Hud::Notify(Text::Get("extras.presets"));
 		}
 
 		// ---- photo mode: HUD and menus hidden, free camera ----
@@ -300,7 +310,7 @@ namespace Extras
 			if (!status.hosting) {
 				return;
 			}
-			const auto folder = F4seFolder();
+			const auto& folder = F4seFolder();
 			if (folder.empty()) {
 				return;
 			}
@@ -310,7 +320,7 @@ namespace Extras
 			}
 			const auto unix = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 			std::ofstream out(folder / "FalloutOnline-status.json", std::ios::trunc);
-			out << "{\n  \"game\": \"Fallout 4 Online\",\n  \"version\": \"0.4.0\",\n  \"hosting\": true,\n  \"link\": " << static_cast<int>(status.link)
+			out << "{\n  \"game\": \"Fallout 4 Online\",\n  \"version\": \"" << ONLINE_VERSION << "\",\n  \"hosting\": true,\n  \"link\": " << static_cast<int>(status.link)
 				<< ",\n  \"otherPlayers\": [" << players << "],\n  \"updated\": " << unix << "\n}\n";
 		}
 	}
@@ -327,7 +337,6 @@ namespace Extras
 			std::ranges::transform(word, word.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 			std::ranges::transform(arg, arg.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 		}
-		std::random_device seed;
 		if (word == "stats") {
 			PostStats();
 		} else if (word == "quests") {
@@ -337,7 +346,8 @@ namespace Extras
 		} else if (word == "need" || word == "greed" || word == "roll") {
 			const auto kind = word == "roll" ? (arg == "greed" ? "greed" : "need") : word.c_str();
 			const auto top = std::string_view{ kind } == "need" ? 100 : 50;  // need beats greed
-			Post(std::format("[Loot roll] {}: {} (1-{})", kind, std::uniform_int_distribution<int>{ 1, top }(seed), top));
+			static std::mt19937 dice{ std::random_device{}() };  // seeded once, not a new device for every command
+			Post(std::format("[Loot roll] {}: {} (1-{})", kind, std::uniform_int_distribution<int>{ 1, top }(dice), top));
 		} else if (word == "pass") {
 			Post("[Loot roll] pass");
 		} else if (word == "challenge") {
@@ -347,7 +357,7 @@ namespace Extras
 		} else if (word == "photo") {
 			TogglePhoto();
 		} else {
-			Hud::Notify("Commands: /stats /quests /bounty /need /greed /pass /challenge /preset casual|normal|hard /photo");
+			Hud::Notify(Text::Get("extras.commands"));
 		}
 		return true;
 	}
@@ -363,7 +373,7 @@ namespace Extras
 		if (!weekly.claimed && weekly.kills >= WeeklyTarget()) {
 			weekly.claimed = true;
 			GiveCaps(WeeklyReward());
-			Hud::Notify(std::format("Weekly challenge done: {} caps", WeeklyReward()));
+			Hud::Notify(Text::Format("extras.challenge_done", { { "caps", WeeklyReward() } }));
 		}
 		SaveWeekly();
 	}
@@ -376,14 +386,15 @@ namespace Extras
 		const auto key = Config::Get().keyPhoto;
 		if (key != 0) {
 			const bool down = (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;
-			const auto ui = RE::UI::GetSingleton();
-			const bool foreground = [] {
+			// Only on the press itself: whether the game has the focus, and which menus are up (OpenMenus: asking the UI
+			// can freeze the game, see OpenMenus.h).
+			if (down && !photoKeyDown) {
 				DWORD pid = 0;
 				GetWindowThreadProcessId(GetForegroundWindow(), &pid);
-				return pid == GetCurrentProcessId();
-			}();
-			if (down && !photoKeyDown && foreground && (photo || (ui && !ui->GetMenuOpen(RE::BSFixedString{ "PipboyMenu" }) && !ui->GetMenuOpen(RE::BSFixedString{ "Console" })))) {
-				TogglePhoto();
+				const bool foreground = pid == GetCurrentProcessId();
+				if (foreground && (photo || !OpenMenus::AnyOpen({ OpenMenus::Menu::kPipboy, OpenMenus::Menu::kConsole }))) {
+					TogglePhoto();
+				}
 			}
 			photoKeyDown = down;
 		}

@@ -17,9 +17,14 @@ TEST("session rules: an ini with none of the keys hosts with the defaults, which
 {
 	const Config::Settings settings;
 	const auto             rules = HostRules::FromSettings(settings);
-	CHECK(rules == Protocol::SessionRules{});
+	// Fallout 4 Online's own defaults (src/Config.h): a 30 s bleed-out and enemies 25% tougher per extra player, where the
+	// protocol's (upstream's) are 45 s and off. Everything else is the protocol's default.
+	auto expected = Protocol::SessionRules{};
+	expected.bleedOutSeconds = 30;
+	expected.groupDifficulty = 25;
+	CHECK(rules == expected);
 	CHECK(rules.revive);
-	CHECK(rules.bleedOutSeconds == 45);
+	CHECK(rules.bleedOutSeconds == 30);
 	CHECK(rules.helpTenths == 20);
 	CHECK(rules.reviveHealth == 30);
 	CHECK(rules.maxRevives == 0);
@@ -76,6 +81,10 @@ TEST("session rules: the host's bSaveOnDown makes an autosave on going down part
 {
 	Text::Use("en", {});
 	Config::Settings settings;
+	// Upstream's defaults here (Fallout 4 Online's are a 30 s bleed-out and 25% group difficulty, which the summary names),
+	// so the summary is bSaveOnDown's alone.
+	settings.bleedOutSeconds = 45;
+	settings.groupDifficulty = 0;
 	CHECK(!DownRules::Rules::From(HostRules::FromSettings(settings)).saveOnDown);
 	settings.saveOnDown = true;
 	const auto rules = HostRules::FromSettings(settings);
@@ -124,9 +133,9 @@ TEST("session rules: the host's keys each set their rule, within the limits")
 	CHECK(rules.groupDifficulty == 50);
 	CHECK(HostRules::Describe(rules).find("catchUpXp=25%") != std::string::npos);
 	CHECK(HostRules::Describe(rules).find("groupDifficulty=50%") != std::string::npos);
-	// The defaults: catch-up on, modestly; group difficulty off.
+	// The defaults: catch-up on, modestly; group difficulty 25% (Fallout 4 Online; upstream's is off).
 	CHECK(HostRules::FromSettings(Config::Settings{}).catchUpXp == 10);
-	CHECK(HostRules::FromSettings(Config::Settings{}).groupDifficulty == 0);
+	CHECK(HostRules::FromSettings(Config::Settings{}).groupDifficulty == 25);
 	CHECK(rules.bleedOutSeconds == 120);
 	CHECK(rules.helpTenths == 35);
 	CHECK(rules.reviveHealth == 50);
@@ -304,7 +313,7 @@ TEST("session rules: bPerPlayerLoot is the host's rule: the host's ini sets it, 
 	// Only it moves: every other rule is still the default.
 	auto others = rules;
 	others.perPlayerLoot = false;
-	CHECK(others == Protocol::SessionRules{});
+	CHECK(others == HostRules::FromSettings(Config::Settings{}));
 
 	// What every game in the session plays by is the welcome's (WorldSync::OnWelcome takes it from there), built from the
 	// host's ini alone: a joiner's own ini has no part in it (tests/LootScopeTests.cpp plays both ways through a server).

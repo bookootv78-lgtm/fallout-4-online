@@ -8,17 +8,19 @@ Upstream: https://github.com/Jolley71717/F4Multiplayer (commit 754ae482697b25498
 else is the upstream source as of that commit. All of the original LICENSE (GPL-3.0), EXCEPTIONS and credit files
 are kept unchanged. All changes are released under the same GPL-3.0 (with the upstream EXCEPTIONS).
 
-Every changed file compared with upstream 0.29.9 (as of Fallout 4 Online v0.4.3):
+Every changed file compared with upstream 0.29.9 (as of the code health pass after Fallout 4 Online v0.4.5):
 
 - New: `launcher/` (Launcher.cs, build.cmd, Fallout4Online.ico, HOW TO PLAY.txt, server.txt), `tools/home-server/`, `common/TradeBook.h`,
-  `common/JoinCode.h`, `src/game/Online.*`, `src/game/AltStart.*`, `src/game/Extras.*`, `tests/TradeBookTests.cpp`,
-  `tests/JoinCodeTests.cpp`, this NOTICE.md.
+  `src/Readable.*`, `src/game/Online.*`, `src/game/AltStart.*`, `src/game/Extras.*`, `tests/TradeBookTests.cpp`,
+  `.github/workflows/dll-to-release.yml`, this NOTICE.md. (`common/JoinCode.h` and its tests, added in v0.3.0, were
+  removed again: join codes went in v0.3.1.)
 - Changed: README.md, xmake.lua, `common/Protocol.h`, `common/Server.cpp`, `common/FormTranslate.h`,
   `dist/F4Multiplayer.ini`, `dist/lang/en.txt`, `dist/lang/en-gb.txt`, `src/main.cpp`, `src/Config.h`,
   `src/ConfigRead.h`, `src/TextEnglish.h`, `src/net/Session.cpp`, `src/steam/Steam.*`, `src/steam/SteamApi.*`,
   `src/game/UiPages.*`, `src/game/UiSettingsRows.h`, `src/game/Party.cpp`, `src/game/Hotkeys.*`,
-  `src/game/Downed.cpp`, `src/game/MapShare.cpp`, `src/game/WorldSync.cpp`, `tests/ProtocolSamples.h`,
-  `tests/TextTests.cpp`, `tests/HostControlsTests.cpp`.
+  `src/game/Downed.*`, `src/game/MapShare.cpp`, `src/game/WorldSync.cpp`, `src/game/RadiantSync.cpp`,
+  `src/game/OpenMenus.h`, `tests/ProtocolSamples.h`, `tests/TextTests.cpp`, `tests/HostControlsTests.cpp`,
+  `tests/SessionRulesTests.cpp`, `tests/UiSettingsRowsTests.cpp`.
 
 You can see the exact changes with `git diff 754ae482 HEAD`. Each version is also tagged (`v0.3.1-online` to
 `v0.4.3-online`).

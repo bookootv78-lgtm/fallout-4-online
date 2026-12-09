@@ -1,4 +1,3 @@
-#include "game/Extras.h"
 #include "game/WorldSync.h"
 #include "game/OurActs.h"
 
@@ -6,6 +5,7 @@
 #include "MainThread.h"
 #include "Readable.h"
 #include "game/CopyDown.h"
+#include "game/Extras.h"
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
 #include "game/CopyWatch.h"

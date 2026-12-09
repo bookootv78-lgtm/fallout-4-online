@@ -76,16 +76,11 @@ namespace Steam
 		std::string       name;
 		int               players = 0;
 		int               maxPlayers = 0;
-		bool              password = false;
 		std::string       version;
 	};
 	bool                                RequestLobbies();
 	[[nodiscard]] bool                  LobbiesPending();
 	[[nodiscard]] std::vector<LobbyInfo> Lobbies();
-	// Our own lobby's listing again (the password or the name changed while we host).
-	void RefreshListing();
-	// Our own lobby while we host it (0: none), and a lobby as a join code and back (JoinCode.h).
-	[[nodiscard]] SteamApi::SteamId OwnLobby();
 
 	// Dev: one line per Steam friend (state, game, lobby, "connect" presence).
 	[[nodiscard]] std::string DescribeFriends();

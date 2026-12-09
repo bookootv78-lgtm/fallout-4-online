@@ -1,11 +1,13 @@
 #include "game/AltStart.h"
 
 #include "Config.h"
+#include "Text.h"
 #include "game/FadeWatch.h"
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
 #include "game/Party.h"
+#include "game/SaveGuard.h"
 
 #include <ShlObj.h>
 #include <filesystem>
@@ -40,14 +42,14 @@ namespace AltStart
 		struct Item
 		{
 			Kind          kind;
-			const char*   name;   // the game's English name (looked up among Fallout4.esm's forms)
+			const char*   english;  // the game's English name (looked up among Fallout4.esm's forms)
 			std::uint32_t hint;   // its form ID when known (other languages), 0 = by name only
 			std::uint32_t count;
 			bool          equip = false;
 		};
 		struct Pack
 		{
-			const char*       name;
+			const char*       title;
 			const char*       about;
 			std::vector<Item> items;
 		};
@@ -132,10 +134,9 @@ namespace AltStart
 			RE::Console::ExecuteCommand(a_command.c_str());
 		}
 
-		bool MenuOpen(const char* a_name)
+		bool MenuOpen(OpenMenus::Menu a_menu)
 		{
-			const auto ui = RE::UI::GetSingleton();
-			return ui && ui->GetMenuOpen(RE::BSFixedString{ a_name });
+			return OpenMenus::Open(a_menu);
 		}
 
 		bool Joiner()
@@ -153,7 +154,7 @@ namespace AltStart
 		bool InWorld()
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			return player && player->GetParentCell() && player->Get3D() && !MenuOpen("LoadingMenu") && !MenuOpen("MainMenu");
+			return player && player->GetParentCell() && player->Get3D() && !MenuOpen(OpenMenus::Menu::kLoading) && !OpenMenus::MainMenuOpen();
 		}
 
 		bool SameName(std::string_view a_left, std::string_view a_right)
@@ -166,13 +167,13 @@ namespace AltStart
 		{
 			const auto hinted = a_item.hint ? RE::TESForm::GetFormByID(a_item.hint) : nullptr;
 			const bool hintOk = hinted && hinted->GetFormType() == T::FORM_ID;
-			if (hintOk && SameName(RE::TESFullName::GetFullName(*hinted), a_item.name)) {
+			if (hintOk && SameName(RE::TESFullName::GetFullName(*hinted), a_item.english)) {
 				return a_item.hint;
 			}
 			std::uint32_t best = 0;
 			if (const auto data = RE::TESDataHandler::GetSingleton()) {
 				for (const auto form : data->GetFormArray<T>()) {
-					if (form && (form->GetFormID() >> 24) == 0 && SameName(RE::TESFullName::GetFullName(*form), a_item.name) && (best == 0 || form->GetFormID() < best)) {
+					if (form && (form->GetFormID() >> 24) == 0 && SameName(RE::TESFullName::GetFullName(*form), a_item.english) && (best == 0 || form->GetFormID() < best)) {
 						best = form->GetFormID();
 					}
 				}
@@ -200,7 +201,7 @@ namespace AltStart
 		{
 			const auto id = FindItem(a_item);
 			if (!id) {
-				REX::WARN("AltStart: no {} in this game: left out", a_item.name);
+				REX::WARN("AltStart: no {} in this game: left out", a_item.english);
 				return;
 			}
 			Run(std::format("player.additem {:08X} {} 1", id, a_item.count));
@@ -258,7 +259,7 @@ namespace AltStart
 			REX::INFO("AltStart: a new character: skipping the opening");
 			Run("setstage MQ101 1000");          // the opening's own last stage: chargen off, the quest stopped
 			StopIntroQuests();
-			Run("player.removeallitems");
+			Run("player.RemoveAllItems");
 			Run(std::format("player.additem {:08X} 1 1", VAULT_SUIT));
 			Run(std::format("player.equipitem {:08X} 1", VAULT_SUIT));
 			Run(std::format("player.additem {:08X} 1 1", PIPBOY));
@@ -298,13 +299,23 @@ namespace AltStart
 			REX::INFO("AltStart: {} image-space modifiers stopped", stopped);
 		}
 
-		// Diamond City's own marker (its location's map marker reference): the start of everyone.
+		// Diamond City's own marker (its location's map marker reference): the start of everyone. Its form ID is looked up
+		// once (every location of the game is walked for it) and kept: the moves and every respawn ask for it again.
+		std::uint32_t diamondCityMarkerId = 0;
+
 		RE::NiPointer<RE::TESObjectREFR> DiamondCityMarker()
 		{
+			if (diamondCityMarkerId != 0) {
+				if (const auto ref = SaveGuard::LookUp(diamondCityMarkerId)) {
+					return RE::NiPointer<RE::TESObjectREFR>{ ref };
+				}
+				diamondCityMarkerId = 0;
+			}
 			if (const auto data = RE::TESDataHandler::GetSingleton()) {
 				for (const auto location : data->GetFormArray<RE::BGSLocation>()) {
 					if (location && SameName(RE::TESFullName::GetFullName(*location), "Diamond City")) {
 						if (auto marker = location->worldLocMarker.get()) {
+							diamondCityMarkerId = marker->GetFormID();
 							return marker;
 						}
 					}
@@ -396,15 +407,15 @@ namespace AltStart
 			}
 			if (Papyrus::CallMethod(best.get(), "ObjectReference", "AddToMap", true, false)) {
 				REX::INFO("AltStart: nearest settlement {} ({:.0f} units) marked on the map", bestName, bestDistance);
-				Hud::Notify(std::format("Nearest settlement: {} (marked on your map)", bestName));
+				Hud::Notify(Text::Format("start.settlement_marked", { { "place", bestName } }));
 			}
 		}
 
 		void ShowPackBox()
 		{
 			const auto manager = RE::MessageMenuManager::GetSingleton();
-			if (!manager) {
-				return;
+			if (!manager || !Hud::IsSettled()) {
+				return;  // the pack phase asks again in a moment
 			}
 			{
 				std::scoped_lock l{ pressLock };
@@ -413,14 +424,14 @@ namespace AltStart
 			std::string body = "Pick your starter pack (one per character). Every pack also has a leather chest piece, 3 stimpaks and 2 purified water.\n\n";
 			if (boxPage == 0) {
 				for (std::size_t i = 0; i < 3; ++i) {
-					body += std::format("{}: {}\n", PACKS[i].name, PACKS[i].about);
+					body += std::format("{}: {}\n", PACKS[i].title, PACKS[i].about);
 				}
-				manager->Create("Fallout 4 Online", body.c_str(), new BoxCallback(), RE::WARNING_TYPES::kDefault, PACKS[0].name, PACKS[1].name, PACKS[2].name, "More packs...");
+				manager->Create("Fallout 4 Online", body.c_str(), new BoxCallback(), RE::WARNING_TYPES::kDefault, PACKS[0].title, PACKS[1].title, PACKS[2].title, "More packs...");
 			} else {
 				for (std::size_t i = 3; i < PACKS.size(); ++i) {
-					body += std::format("{}: {}\n", PACKS[i].name, PACKS[i].about);
+					body += std::format("{}: {}\n", PACKS[i].title, PACKS[i].about);
 				}
-				manager->Create("Fallout 4 Online", body.c_str(), new BoxCallback(), RE::WARNING_TYPES::kDefault, PACKS[3].name, PACKS[4].name, "Back", nullptr);
+				manager->Create("Fallout 4 Online", body.c_str(), new BoxCallback(), RE::WARNING_TYPES::kDefault, PACKS[3].title, PACKS[4].title, "Back", nullptr);
 			}
 		}
 
@@ -428,14 +439,14 @@ namespace AltStart
 		{
 			packTaken = true;
 			packChosen = a_pack;
-			REX::INFO("AltStart: starter pack {}", PACKS[a_pack].name);
+			REX::INFO("AltStart: starter pack {}", PACKS[a_pack].title);
 			for (const auto& item : COMMON) {
 				Give(item);
 			}
 			for (const auto& item : PACKS[a_pack].items) {
 				Give(item);
 			}
-			Hud::Notify(std::format("Starter pack: {}", PACKS[a_pack].name));
+			Hud::Notify(Text::Format("start.pack_given", { { "pack", std::string{ PACKS[a_pack].title } } }));
 		}
 
 		void StartGrace()
@@ -445,7 +456,7 @@ namespace AltStart
 			finishedAt = Clock::now();
 			finishChecked = false;
 			Set(Phase::kGrace);
-			Hud::Notify("You can't be hurt for 30 seconds");
+			Hud::Notify(Text::Format("start.grace", { { "n", std::chrono::duration_cast<std::chrono::seconds>(GRACE).count() } }));
 		}
 
 		void FinishCharacter()
@@ -499,7 +510,7 @@ namespace AltStart
 			pipboyLook = a_now;
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			if (!Config::Get().altStart || !InWorld() || !player || player->IsDead(false) || WorldspaceOf(player) == PREWAR_WORLDSPACE ||
-				MenuOpen("LooksMenu") || MenuOpen("SPECIALMenu") || MenuOpen("PipboyMenu")) {
+				OpenMenus::AnyOpen({ OpenMenus::Menu::kLooks, OpenMenus::Menu::kSpecial, OpenMenus::Menu::kPipboy })) {
 				return;
 			}
 			const auto state = Pipboy();
@@ -545,7 +556,7 @@ namespace AltStart
 				menuDone = true;
 				return;
 			}
-			if (!MenuOpen("MainMenu") || MenuOpen("LoadingMenu")) {
+			if (!OpenMenus::MainMenuOpen() || MenuOpen(OpenMenus::Menu::kLoading)) {
 				mainMenuSince = {};
 				return;
 			}
@@ -692,7 +703,7 @@ namespace AltStart
 			}
 			break;
 		case Phase::kLooks:
-			if (MenuOpen("LooksMenu")) {
+			if (MenuOpen(OpenMenus::Menu::kLooks)) {
 				menuSeen = true;
 			} else if (menuSeen || now - since > MENU_WAIT) {
 				if (!menuSeen) {
@@ -703,7 +714,7 @@ namespace AltStart
 			}
 			break;
 		case Phase::kSpecial:
-			if (MenuOpen("SPECIALMenu")) {
+			if (MenuOpen(OpenMenus::Menu::kSpecial)) {
 				menuSeen = true;
 			} else if (menuSeen || now - since > MENU_WAIT) {
 				if (!menuSeen) {
@@ -726,7 +737,7 @@ namespace AltStart
 					press = std::exchange(pressed, std::nullopt);
 				}
 				if (!press) {
-					if (!MenuOpen("MessageBoxMenu") && now - since > 3s) {
+					if (!MenuOpen(OpenMenus::Menu::kMessageBox) && now - since > 3s) {
 						ShowPackBox();  // the box went away without an answer (another menu): again
 						since = now;
 					}
@@ -746,10 +757,9 @@ namespace AltStart
 			}
 			break;
 		case Phase::kGrace:
-			KeepPipboy(now);
 			if (now >= graceUntil) {
 				Ghost(false);
-				Hud::Notify("Grace period over");
+				Hud::Notify(Text::Get("start.grace_over"));
 				REX::INFO("AltStart: grace period over");
 				Set(Phase::kDone);
 			}
