@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Fallout 4 Online")]
 [assembly: System.Reflection.AssemblyProduct("Fallout 4 Online")]
-[assembly: System.Reflection.AssemblyVersion("0.4.5.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.6.0")]
 
 namespace Fallout4Online
 {
@@ -44,8 +44,32 @@ namespace Fallout4Online
 		string GameDir { get { return Path.Combine(root, "Game"); } }
 		string ModIni { get { return Path.Combine(Mo2, @"overwrite\F4SE\Plugins\F4Multiplayer.ini"); } }
 		const string PROFILE = "Fallout 4 Online";
-		const string VERSION = "0.4.5";
-		static readonly string[] MODS = { "Fallout 4 Online", "Address Library for F4SE Plugins" };  // top wins in MO2
+		const string VERSION = "0.4.6";
+		static readonly string[] MODS = { "Fallout 4 Online", "Address Library for F4SE Plugins", "Addictol" };  // top wins in MO2
+
+		// 0.4.6: mods every player of the server has. Their authors hand them out on Nexus Mods only, so setup opens their
+		// pages and takes the downloads from the Downloads folder like F4SE's. A content mod (.esp/.esm) has to be in every
+		// game of a session, or what it changes differs between the games. Addictol (GPL) ships in the installer.
+		class Extra
+		{
+			public readonly string Folder, Id, Marker, Hint; public readonly string[] Plugins, Keys;
+			public Extra(string a_folder, string a_id, string a_marker, string a_hint, string[] a_plugins, params string[] a_keys)
+			{ Folder = a_folder; Id = a_id; Marker = a_marker; Hint = a_hint; Plugins = a_plugins; Keys = a_keys; }
+			public string Page { get { return "https://www.nexusmods.com/fallout4/mods/" + Id + "?tab=files"; } }
+		}
+		static readonly Extra[] EXTRAS = {
+			new Extra("High FPS Physics Fix", "44798", "HighFPSPhysicsFix.dll", "the main file", new string[0], "high fps physics", "highfpsphysics", "-44798-", " 44798 "),
+			new Extra("Unofficial Fallout 4 Patch", "4598", "Unofficial Fallout 4 Patch.esp", "the main file", new[] { "Unofficial Fallout 4 Patch.esp" }, "unofficial fallout 4 patch", "ufo4p", "-4598-", " 4598 "),
+			new Extra("Previsibines Repair Pack", "46403", "PRP.esp", "the file for " + "1.11.240", new[] { "PPF.esm", "PRP.esp" }, "previsibines", "prp", "-46403-", " 46403 "),
+			new Extra("Community Fixes Merged", "74945", "Community Fixes Merged.esp", "the main file", new[] { "Community Fixes Merged.esp" }, "community fixes merged", "-74945-", " 74945 "),
+			new Extra("Weapon Debris Crash Fix", "48078", "WeaponDebrisCrashFix.dll", "the main file", new string[0], "weapondebriscrashfix", "weapon debris", "-48078-", " 48078 "),
+			new Extra("Empty Vendor List Fix", "83252", "EmptyBarterMenuEngineBugFix.dll", "the main file", new string[0], "empty vendor list", "-83252-", " 83252 "),
+			// Menus don't pause the game (the Pip-Boy, containers, the pause menu): the world goes on for you as it does for
+			// your friends. The mod's own stop handling (GameStop) reads the UI's menu mode, which this keeps at zero.
+			new Extra("FallSouls Unpaused Game Menus", "29119", "FallSouls.dll", "the main file", new string[0], "fallsouls", "unpaused game menus", "-29119-", " 29119 "),
+		};
+		// Load order of the extras' plugins (after the game's, the DLCs' and the Creation Club's, which the game loads itself).
+		static readonly string[] PLUGIN_ORDER = { "Unofficial Fallout 4 Patch.esp", "Community Fixes Merged.esp", "PPF.esm", "PRP.esp" };
 
 		readonly Label steam = new Label();
 		readonly Label setup = new Label();
@@ -196,7 +220,7 @@ namespace Fallout4Online
 		bool Ready()
 		{
 			return File.Exists(Path.Combine(GameDir, "Fallout4.exe")) && File.Exists(Path.Combine(GameDir, "f4se_loader.exe")) && File.Exists(Path.Combine(GameDir, F4SE_DLL))
-				&& File.Exists(Path.Combine(AddressDir, ADDRESS_BIN));
+				&& File.Exists(Path.Combine(AddressDir, ADDRESS_BIN)) && unpacking == null && MissingExtra() == null;
 		}
 
 		// The one button: Connect when everything is there, otherwise it runs (or shows) the setup.
@@ -204,7 +228,7 @@ namespace Fallout4Online
 		{
 			bool ready = Ready();
 			if (ready) { mainButton.Text = "CONNECT TO SERVER"; mainButton.Enabled = true; }
-			else if (copying) { mainButton.Text = "SETTING UP..."; mainButton.Enabled = false; }
+			else if (copying || unpacking != null) { mainButton.Text = "SETTING UP..."; mainButton.Enabled = false; }
 			else if (setupRunning) { mainButton.Text = "WAITING FOR DOWNLOADS..."; mainButton.Enabled = false; }
 			else { mainButton.Text = "FINISH SETUP"; mainButton.Enabled = true; }
 			setupButton.Visible = !ready && setupButton.Text == PICK_TEXT;
@@ -257,6 +281,7 @@ namespace Fallout4Online
 			if (!File.Exists(Path.Combine(GameDir, "Fallout4.exe"))) missing.Add("Fallout 4 (Game folder)");
 			if (!File.Exists(Path.Combine(GameDir, "f4se_loader.exe")) || !File.Exists(Path.Combine(GameDir, F4SE_DLL))) missing.Add("F4SE");
 			if (!File.Exists(Path.Combine(AddressDir, ADDRESS_BIN))) missing.Add("Address Library");
+			foreach (var extra in EXTRAS) if (!HasExtra(extra)) missing.Add(extra.Folder);
 			if (copying) return;  // the copy shows its own progress
 			if (missing.Count > 0 && setupRunning) { SetupStep(); return; }
 			setup.Text = missing.Count == 0 ? "Ready. Your character loads straight into the world on the server." : "Setup isn't finished (" + string.Join(", ", missing.ToArray()) + "). Click Finish setup.";
@@ -362,8 +387,18 @@ namespace Fallout4Online
 			var profile = Path.Combine(Mo2, @"profiles\" + PROFILE);
 			Directory.CreateDirectory(profile);
 			var list = new StringBuilder("# This file was automatically generated by Mod Organizer.\r\n");
-			foreach (var mod in MODS) list.Append("+" + mod + "\r\n");
+			foreach (var extra in EXTRAS) if (Directory.Exists(Path.Combine(Mo2, @"mods\" + extra.Folder))) list.Append("+" + extra.Folder + "\r\n");
+			foreach (var mod in MODS) if (mod != "Addictol" || Directory.Exists(Path.Combine(Mo2, @"mods\Addictol"))) list.Append("+" + mod + "\r\n");
 			File.WriteAllText(Path.Combine(profile, "modlist.txt"), list.ToString());
+			// The extras' plugins, switched on in a fixed order (the same in every game, which the session doesn't need but
+			// keeps form ids alike); the game, DLC and Creation Club masters load on their own.
+			var plugins = new StringBuilder("# This file was automatically generated by Mod Organizer.\r\n");
+			foreach (var plugin in PLUGIN_ORDER) {
+				foreach (var extra in EXTRAS) {
+					if (Array.IndexOf(extra.Plugins, plugin) >= 0 && File.Exists(Path.Combine(Mo2, @"mods\" + extra.Folder + "\\" + plugin))) plugins.Append("*" + plugin + "\r\n");
+				}
+			}
+			File.WriteAllText(Path.Combine(profile, "plugins.txt"), plugins.ToString());
 			var appId = Path.Combine(GameDir, "steam_appid.txt");
 			if (!File.Exists(appId)) File.WriteAllText(appId, "377160");
 		}
@@ -487,7 +522,7 @@ namespace Fallout4Online
 			f4se = File.Exists(Path.Combine(GameDir, "f4se_loader.exe")) && File.Exists(Path.Combine(GameDir, F4SE_DLL));
 			address = File.Exists(Path.Combine(AddressDir, ADDRESS_BIN));
 			if (!f4se) {
-				setup.Text = "Step 2 of 3: download F4SE (for game version " + GAME_VERSION + ") from the page that opened: Files, Manual download. Waiting for it in Downloads...";
+				setup.Text = "Step 2 of " + StepCount + ": download F4SE (for game version " + GAME_VERSION + ") from the page that opened: Files, Manual download. Waiting for it in Downloads...";
 				setup.ForeColor = GOLD;
 				if (!openedF4se) { openedF4se = true; Open(F4SE_PAGE); }
 				setupButton.Text = PICK_TEXT;
@@ -495,9 +530,26 @@ namespace Fallout4Online
 				return;
 			}
 			if (!address) {
-				setup.Text = "Step 3 of 3: download Address Library (the file for " + GAME_VERSION + " or \"All in one\") from the page that opened. Waiting for it in Downloads...";
+				setup.Text = "Step 3 of " + StepCount + ": download Address Library (the file for " + GAME_VERSION + " or \"All in one\") from the page that opened. Waiting for it in Downloads...";
 				setup.ForeColor = GOLD;
 				if (!openedAddress) { openedAddress = true; Open(ADDRESS_PAGE); }
+				setupButton.Text = PICK_TEXT;
+				setupButton.Visible = true;
+				return;
+			}
+			if (unpacking != null) {
+				setup.Text = "Installing " + unpacking + " from your Downloads (a big one can take a few minutes)...";
+				setup.ForeColor = GOLD;
+				setupButton.Visible = false;
+				return;
+			}
+			if (LookForExtras()) { SetupStep(); return; }
+			var next = MissingExtra();
+			if (next != null) {
+				int step = 4 + Array.IndexOf(EXTRAS, next);
+				setup.Text = "Step " + step + " of " + StepCount + ": download " + next.Folder + " (" + next.Hint + ") from the page that opened: Manual download, then Slow download. Waiting for it in Downloads...";
+				setup.ForeColor = GOLD;
+				if (!openedExtra.Contains(next.Id)) { openedExtra.Add(next.Id); Open(next.Page); }
 				setupButton.Text = PICK_TEXT;
 				setupButton.Visible = true;
 				return;
@@ -506,9 +558,139 @@ namespace Fallout4Online
 			Refresh2();
 		}
 
+		static int StepCount { get { return 3 + EXTRAS.Length; } }
+		readonly HashSet<string> openedExtra = new HashSet<string>();
+		volatile string unpacking;  // the extra being unpacked on a worker thread (a 2 GB archive takes minutes)
+
+		bool HasExtra(Extra a_extra)
+		{
+			var dir = Path.Combine(Mo2, @"mods\" + a_extra.Folder);
+			if (!Directory.Exists(dir)) return false;
+			foreach (var plugin in a_extra.Plugins) if (!File.Exists(Path.Combine(dir, plugin))) return false;
+			return Directory.GetFiles(dir, a_extra.Marker, SearchOption.AllDirectories).Length > 0;
+		}
+
+		Extra MissingExtra()
+		{
+			foreach (var extra in EXTRAS) if (!HasExtra(extra)) return extra;
+			return null;
+		}
+
+		// New archives in Downloads whose names look like a missing extra's (Nexus names a download after the mod and its id).
+		// Unpacks the first one it finds on a worker thread and says so (true); false: nothing new to take.
+		bool LookForExtras()
+		{
+			var folder = DownloadsFolder();
+			if (!Directory.Exists(folder) || !File.Exists(SevenZip)) return false;
+			foreach (var file in Directory.GetFiles(folder)) {
+				var ext = Path.GetExtension(file).ToLowerInvariant();
+				if (ext != ".7z" && ext != ".zip") continue;
+				var name = Path.GetFileName(file).ToLowerInvariant();
+				foreach (var extra in EXTRAS) {
+					if (HasExtra(extra)) continue;
+					bool match = false;
+					foreach (var key in extra.Keys) if (name.Contains(key)) match = true;
+					if (!match) continue;
+					DateTime seen, written = File.GetLastWriteTimeUtc(file);
+					if (looked.TryGetValue(file, out seen) && seen == written) continue;
+					// Chrome and Edge write to a .crdownload/.partial first: an archive with its final name is complete.
+					looked[file] = written;
+					var archive = file; var which = extra;
+					unpacking = extra.Folder;
+					var worker = new Thread(() => {
+						try { TakeExtra(archive, which); } finally { unpacking = null; }
+					}) { IsBackground = true };
+					worker.Start();
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// Unpacks the archive and copies into MO2\mods\<extra> each folder that holds one of its plugins (or, for an F4SE
+		// plugin, the folder above its F4SE folder): that keeps a mod's .ba2 files beside its .esp and leaves out a FOMOD's
+		// optional patches.
+		bool TakeExtra(string a_archive, Extra a_extra)
+		{
+			var temp = Path.Combine(Path.GetTempPath(), "Fallout4Online-setup-" + Guid.NewGuid().ToString("N"));
+			try {
+				Directory.CreateDirectory(temp);
+				var start = new ProcessStartInfo(SevenZip, "x -y -o\"" + temp + "\" \"" + a_archive + "\"") {
+					CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
+				using (var p = Process.Start(start)) { if (!p.WaitForExit(600000)) { try { p.Kill(); } catch { } } }
+				var roots = new List<string>();
+				var wanted = new List<string>(a_extra.Plugins);
+				if (wanted.Count == 0) wanted.Add(a_extra.Marker);
+				foreach (var want in wanted) {
+					var found = Directory.GetFiles(temp, want, SearchOption.AllDirectories);
+					if (found.Length == 0) return false;
+					var dir = Path.GetDirectoryName(found[0]);
+					// An F4SE plugin sits in <root>\F4SE\Plugins: the mod's root is two folders up.
+					var plugins = new DirectoryInfo(dir);
+					if (plugins.Name.Equals("Plugins", StringComparison.OrdinalIgnoreCase) && plugins.Parent != null && plugins.Parent.Name.Equals("F4SE", StringComparison.OrdinalIgnoreCase))
+						dir = plugins.Parent.Parent.FullName;
+					if (!roots.Contains(dir)) roots.Add(dir);
+				}
+				// Copied beside the mod's folder first and renamed when complete, so a copy cut short never looks installed.
+				var target = Path.Combine(Mo2, @"mods\" + a_extra.Folder);
+				var partial = target + ".installing";
+				if (Directory.Exists(partial)) Directory.Delete(partial, true);
+				foreach (var dir in roots) CopyTree(dir, partial);
+				if (Directory.Exists(target)) Directory.Delete(target, true);
+				Directory.Move(partial, target);
+				return HasExtra(a_extra);
+			} catch {
+				return false;
+			} finally {
+				try { Directory.Delete(temp, true); } catch { }
+			}
+		}
+
+		// Moves (or copies, across drives) a folder's files into another; the source is a temporary unpack.
+		static void CopyTree(string a_from, string a_to)
+		{
+			Directory.CreateDirectory(a_to);
+			foreach (var file in Directory.GetFiles(a_from)) {
+				var name = Path.GetFileName(file);
+				if (name.Equals("fomod", StringComparison.OrdinalIgnoreCase)) continue;
+				var to = Path.Combine(a_to, name);
+				if (File.Exists(to)) File.Delete(to);
+				try { File.Move(file, to); } catch (IOException) { File.Copy(file, to, true); }  // a move is instant on the same drive
+			}
+			foreach (var dir in Directory.GetDirectories(a_from)) {
+				var name = Path.GetFileName(dir);
+				if (name.Equals("fomod", StringComparison.OrdinalIgnoreCase)) continue;
+				CopyTree(dir, Path.Combine(a_to, name));
+			}
+		}
+
+		// Web pages open in Google Chrome when it is installed (whatever the Windows default is), otherwise in the default.
 		static void Open(string a_url)
 		{
+			if (a_url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) {
+				var chrome = ChromePath();
+				if (chrome != null) { try { Process.Start(chrome, "\"" + a_url + "\""); return; } catch { } }
+			}
 			try { Process.Start(a_url); } catch { }
+		}
+
+		static string ChromePath()
+		{
+			foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine }) {
+				try {
+					using (var k = hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe")) {
+						var v = k == null ? null : k.GetValue("") as string;
+						if (!string.IsNullOrEmpty(v) && File.Exists(v.Trim('"'))) return v.Trim('"');
+					}
+				} catch { }
+			}
+			foreach (var env in new[] { "ProgramFiles", "ProgramFiles(x86)", "LocalAppData" }) {
+				var dir = Environment.GetEnvironmentVariable(env);
+				if (string.IsNullOrEmpty(dir)) continue;
+				var exe = Path.Combine(dir, @"Google\Chrome\Application\chrome.exe");
+				if (File.Exists(exe)) return exe;
+			}
+			return null;
 		}
 
 		static string DownloadsFolder()
@@ -572,9 +754,13 @@ namespace Fallout4Online
 		// PICK_TEXT: the player picks the archive.
 		void PickDownload()
 		{
-			using (var pick = new OpenFileDialog { Title = "Pick the F4SE or Address Library download (.7z or .zip)", Filter = "Archives (*.7z;*.zip)|*.7z;*.zip" }) {
+			using (var pick = new OpenFileDialog { Title = "Pick the download (.7z or .zip)", Filter = "Archives (*.7z;*.zip)|*.7z;*.zip" }) {
 				if (pick.ShowDialog(this) != DialogResult.OK) return;
-				if (!TakeFrom(pick.FileName, true, true))
+				if (unpacking != null) return;
+				bool took = TakeFrom(pick.FileName, true, true);
+				var extra = MissingExtra();
+				if (!took && extra != null) took = TakeExtra(pick.FileName, extra);
+				if (!took)
 					MessageBox.Show(this, "That file has neither F4SE for " + GAME_VERSION + " (" + F4SE_DLL + ") nor the Address Library's " + ADDRESS_BIN + ".", Text);
 				SetupStep();
 			}
@@ -656,7 +842,7 @@ namespace Fallout4Online
 			copying = true;
 			setupButton.Enabled = false;
 			setup.ForeColor = GOLD;
-			setup.Text = "Step 1 of 3: copying your Steam Fallout 4 (your Steam copy is not changed)...";
+			setup.Text = "Step 1 of " + StepCount + ": copying your Steam Fallout 4 (your Steam copy is not changed)...";
 			var worker = new Thread(() => {
 				string error = null;
 				try {
@@ -671,7 +857,7 @@ namespace Fallout4Online
 						if (!File.Exists(target) || new FileInfo(target).Length != length) File.Copy(file, target, true);
 						done += length;
 						long d = done;
-						BeginInvoke((Action)(() => setup.Text = "Step 1 of 3: copying your Steam Fallout 4... " + (d >> 30) + " of " + (need >> 30) + " GB (your Steam copy is not changed)"));
+						BeginInvoke((Action)(() => setup.Text = "Step 1 of " + StepCount + ": copying your Steam Fallout 4... " + (d >> 30) + " of " + (need >> 30) + " GB (your Steam copy is not changed)"));
 					}
 					File.WriteAllText(Path.Combine(GameDir, "steam_appid.txt"), "377160");
 				} catch (Exception e) {

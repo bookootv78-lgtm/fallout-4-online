@@ -1,4 +1,4 @@
-FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.5)
+FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.6)
 =======================================
 Co-op Fallout 4 for you and your friends. Every game is open: no passwords and no join codes.
 Anyone can join anyone. Everyone needs their own copy of Fallout 4 on Steam (version 1.11.240),
@@ -90,12 +90,32 @@ FRIEND SETUP (once)
      You need your own Fallout 4 on Steam, updated to 1.11.240. Bethesda's files never come with this mod.
    - It opens the F4SE page on Nexus Mods: Files, "Manual download" (a free Nexus account is enough).
    - It opens the Address Library page on Nexus Mods: download the file for 1.11.240 (or "All in one").
-   It picks both downloads up from your Downloads folder by itself. Downloaded them somewhere else? Click
+   - Then it opens seven more Nexus pages, one after the other. Everyone on the server has these mods, so the
+     world is the same in every game:
+       High FPS Physics Fix (main file): normal game speed at any frame rate, faster loading
+       Unofficial Fallout 4 Patch (main file): fixes thousands of quest and world bugs
+       Previsibines Repair Pack (the "Full" file for 1.11.240): better frame rate in Boston
+       Community Fixes Merged (main file): hundreds of small bug fixes
+       Weapon Debris Crash Fix (main file): stops the "Weapon Debris" graphics crash
+       Empty Vendor List Fix (main file): traders' shops no longer show up empty
+       FallSouls - Unpaused Game Menus (main file): the Pip-Boy and other menus don't pause your game
+     For each one: "Manual download", then "Slow download".
+   It picks all the downloads up from your Downloads folder by itself. Downloaded them somewhere else? Click
    "I downloaded it somewhere else..." and pick the file. (Their authors only allow Nexus to hand them out.)
 3. When setup is done the game starts and connects by itself. After that the shortcut always goes straight in.
 Your normal Fallout 4, its saves and its settings are never used or changed: this copy keeps its own
 saves and settings inside the MO2 folder. Uninstall from Windows Settings, Apps (it removes this
 copy, its saves too).
+
+MODS THAT COME WITH IT (v0.4.6)
+-------------------------------
+- Addictol: crash and engine fixes (it replaces Buffout 4, which doesn't work on 1.11.240). It is included.
+- High FPS Physics Fix, Unofficial Fallout 4 Patch, Previsibines Repair Pack, Community Fixes Merged, Weapon Debris
+  Crash Fix, Empty Vendor List Fix and FallSouls: setup gets them from Nexus (above).
+- With FallSouls the world keeps going while your Pip-Boy, a container or the pause menu is open, like it does for
+  everyone else on the server: find cover before you open the Pip-Boy in a fight.
+Don't add other mods that change the world (.esp/.esm files) unless everyone on the server has them too:
+what comes from a mod only you have is left out of everyone else's game.
 
 SOURCE CODE
 -----------
