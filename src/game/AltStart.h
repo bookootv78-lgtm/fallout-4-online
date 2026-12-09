@@ -22,6 +22,11 @@ namespace AltStart
 	// Diamond City's map marker reference (where everyone starts and where a respawn puts you), or 0 if not found.
 	[[nodiscard]] std::uint32_t StartMarker();
 
+	// Whether our player stands at the start (Diamond City), and the grace period (unhittable for 30 s) begun again:
+	// for a respawn (Downed).
+	[[nodiscard]] bool AtStart();
+	void               Protect();
+
 	// The start is still setting up (the menus waiting or open): the server list waits.
 	[[nodiscard]] bool Busy();
 

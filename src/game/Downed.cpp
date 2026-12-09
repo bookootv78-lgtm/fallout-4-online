@@ -52,6 +52,8 @@ namespace Downed
 		// Fallout 4 Online: where we last stood outside (worldspace, x, y), for a respawn near where we fell.
 		std::uint32_t                    outsideWorld = 0;
 		float                            outsideX = 0.0f, outsideY = 0.0f;
+		std::optional<Clock::time_point> respawnMoveCheck;       // when the respawn's move is looked at again
+		int                              respawnMoves = 0;       // moves made for this respawn
 		bool              hadFriends = false;       // whether the last frame had friends to help (Frame)
 		bool              friendsGoneTold = false;  // the player was told this down that nobody can help any more
 		std::optional<Clock::time_point> lastSaveAt;  // OnBeforeSave, for the stand-up log
@@ -1112,6 +1114,7 @@ namespace Downed
 			if (const auto values = RE::ActorValue::GetSingleton(); values && values->health) {
 				static_cast<RE::ActorValueOwner&>(*player).RestoreActorValue(*values->health, 100000.0f);
 			}
+			AltStart::Protect();  // unhittable for the grace period: nothing kills a player the moment they are back up
 			// Fallout 4 Online: at the place we discovered nearest to where we last stood outside; Diamond City if none.
 			if (const auto near = MapShare::NearestDiscovered(outsideWorld, outsideX, outsideY)) {
 				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", near).c_str());
@@ -1119,10 +1122,26 @@ namespace Downed
 			} else if (const auto marker = AltStart::StartMarker()) {
 				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", marker).c_str());
 				REX::INFO("Downed: respawned: health restored, moved to Diamond City ({:08X})", marker);
+				respawnMoveCheck = now + std::chrono::seconds(3);
+				respawnMoves = 1;
 			} else {
 				REX::WARN("Downed: respawned where we fell: Diamond City's marker was not found");
 			}
 			Hud::Notify(Text::Get("respawn.done"));
+		}
+		// The move did not take (made under a message box, the first one left mic where they fell): made again, 3 times at most.
+		if (respawnMoveCheck && now >= *respawnMoveCheck && !Hud::LoadingScreenUp()) {
+			respawnMoveCheck.reset();
+			if (const auto marker = AltStart::StartMarker(); marker && !AltStart::AtStart() && self.Now() == DownRules::Self::Phase::kUp) {
+				if (respawnMoves < 3) {
+					++respawnMoves;
+					RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", marker).c_str());
+					REX::WARN("Downed: still not in Diamond City 3 s after the respawn's move: moving again (move {})", respawnMoves);
+					respawnMoveCheck = now + std::chrono::seconds(3);
+				} else {
+					REX::WARN("Downed: not in Diamond City after {} moves: left here", respawnMoves);
+				}
+			}
 		}
 		// A script's "not essential" left on our character outweighs the flag Apply sets: taken away once it has stood.
 		if (notEssentialLeft.Frame(essential && !Dying(player), essentialOverride, now)) {
