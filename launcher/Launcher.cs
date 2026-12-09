@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Fallout 4 Online")]
 [assembly: System.Reflection.AssemblyProduct("Fallout 4 Online")]
-[assembly: System.Reflection.AssemblyVersion("0.4.2.1")]
+[assembly: System.Reflection.AssemblyVersion("0.4.3.0")]
 
 namespace Fallout4Online
 {
@@ -46,6 +46,7 @@ namespace Fallout4Online
 
 		readonly Label steam = new Label();
 		readonly Label setup = new Label();
+		readonly Label serverLabel = new Label();
 		readonly Button setupButton = new Button();
 		readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
 
@@ -71,12 +72,25 @@ namespace Fallout4Online
 
 			// Only two buttons. The player name is the Steam name (change it in game: F1, Settings); the game starts or
 			// carries on by itself (no main menu, no intro), straight into the world.
-			var hostButton = Big("HOST", new Rectangle(20, 100, 520, 110));
-			hostButton.Font = new Font("Segoe UI", 20f, FontStyle.Bold);
+			// 0.4.3: a third button joins the community's dedicated server (F4MPServer) by its address, kept in server.txt
+			// beside this launcher, so nobody's own game has to host.
+			var serverButton = Big("PLAY ON SERVER", new Rectangle(20, 96, 520, 78));
+			serverButton.Font = new Font("Segoe UI", 18f, FontStyle.Bold);
+			serverButton.Click += delegate { JoinServer(); };
+			Controls.Add(serverButton);
+			serverLabel.Bounds = new Rectangle(20, 176, 400, 20);
+			serverLabel.ForeColor = Color.Silver;
+			serverLabel.Font = new Font("Segoe UI", 8.5f);
+			Controls.Add(serverLabel);
+			var change = new LinkLabel { Text = "Change server...", Bounds = new Rectangle(420, 176, 120, 20), LinkColor = GOLD, TextAlign = ContentAlignment.TopRight, Font = new Font("Segoe UI", 8.5f) };
+			change.LinkClicked += delegate { AskServer(); };
+			Controls.Add(change);
+			var hostButton = Big("HOST", new Rectangle(20, 204, 255, 64));
+			hostButton.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
 			hostButton.Click += delegate { Launch(Mode.Host); };
 			Controls.Add(hostButton);
-			var join = Big("JOIN", new Rectangle(20, 230, 520, 110));
-			join.Font = new Font("Segoe UI", 20f, FontStyle.Bold);
+			var join = Big("BROWSE GAMES", new Rectangle(285, 204, 255, 64));
+			join.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
 			join.Click += delegate { Launch(Mode.Browse); };
 			Controls.Add(join);
 
@@ -118,6 +132,8 @@ namespace Fallout4Online
 
 		void Refresh2()
 		{
+			var address = ServerAddress();
+			serverLabel.Text = address.Length == 0 ? "No server set yet: click Change server..." : "Server: " + address;
 			bool running = Process.GetProcessesByName("steam").Length > 0;
 			steam.Text = running ? "Steam is running" : "Steam is not running - start Steam and sign in first";
 			steam.ForeColor = running ? Color.LightGreen : Color.Salmon;
@@ -133,7 +149,7 @@ namespace Fallout4Online
 			setupButton.Visible = missing.Count > 0;
 			if (missing.Count == 0 && setupRunning) {
 				setupRunning = false;
-				MessageBox.Show(this, "Setup is done: Fallout 4 Online is ready.\r\n\r\nStart Steam, then click JOIN and pick a game from the list (or HOST to start your own).", Text);
+				MessageBox.Show(this, "Setup is done: Fallout 4 Online is ready.\r\n\r\nStart Steam, then click PLAY ON SERVER (or BROWSE GAMES to join a friend's game, or HOST to start your own).", Text);
 			}
 		}
 
@@ -159,7 +175,58 @@ namespace Fallout4Online
 
 		// ---- launch ----
 
-		enum Mode { Host, Browse }
+		enum Mode { Host, Browse, Server }
+
+		// ---- the dedicated server ----
+
+		string ServerFile { get { return Path.Combine(root, "server.txt"); } }
+
+		// The address in server.txt: its first line that isn't empty or a # comment, "host" or "host:port" (port 7779 if none).
+		string ServerAddress()
+		{
+			try {
+				if (!File.Exists(ServerFile)) return "";
+				foreach (var line in File.ReadAllLines(ServerFile)) {
+					var t = Clean(line);
+					if (t.Length > 0 && !t.StartsWith("#")) return t;
+				}
+			} catch { }
+			return "";
+		}
+
+		static bool ValidAddress(string a_address)
+		{
+			return Regex.IsMatch(a_address, @"^[A-Za-z0-9][A-Za-z0-9.\-]*(:\d{1,5})?$");
+		}
+
+		void JoinServer()
+		{
+			if (ServerAddress().Length == 0 && !AskServer()) return;
+			Launch(Mode.Server);
+		}
+
+		bool AskServer()
+		{
+			using (var form = new Form { Text = "Server address", FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(420, 130), BackColor = BACK, ForeColor = Color.White, Font = Font }) {
+				var label = new Label { Text = "The server's address, for example myserver.duckdns.org or 203.0.113.7:7779", Bounds = new Rectangle(12, 10, 396, 40) };
+				var box = new TextBox { Text = ServerAddress(), Bounds = new Rectangle(12, 52, 396, 26) };
+				var ok = new Button { Text = "Save", DialogResult = DialogResult.OK, Bounds = new Rectangle(238, 90, 82, 30), BackColor = GOLD, ForeColor = BACK, FlatStyle = FlatStyle.Flat };
+				var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(326, 90, 82, 30), FlatStyle = FlatStyle.Flat };
+				form.Controls.AddRange(new Control[] { label, box, ok, cancel });
+				form.AcceptButton = ok;
+				form.CancelButton = cancel;
+				while (form.ShowDialog(this) == DialogResult.OK) {
+					var address = Clean(box.Text);
+					if (!ValidAddress(address)) { MessageBox.Show(this, "That doesn't look like an address. Use a name like myserver.duckdns.org or an IP like 203.0.113.7, optionally with :port.", Text); continue; }
+					try {
+						File.WriteAllText(ServerFile, "# Fallout 4 Online dedicated server: \"host\" or \"host:port\" (UDP, port 7779 if none)\r\n" + address + "\r\n");
+					} catch (Exception e) { MessageBox.Show(this, "Could not save server.txt: " + e.Message, Text); return false; }
+					Refresh2();
+					return true;
+				}
+			}
+			return false;
+		}
 
 		void Launch(Mode a_mode)
 		{
@@ -238,10 +305,10 @@ namespace Fallout4Online
 					var target = Path.Combine(saves, name + ".fos");
 					if (Path.GetFullPath(pick.FileName).Equals(Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase)) return;
 					File.Copy(pick.FileName, target, true);
-					File.SetLastWriteTime(target, DateTime.Now);  // the newest save: it loads on the next HOST or JOIN
+					File.SetLastWriteTime(target, DateTime.Now);  // the newest save: it loads on the next PLAY ON SERVER, HOST or BROWSE GAMES
 					var cosave = Path.ChangeExtension(pick.FileName, ".f4se");
 					if (File.Exists(cosave)) File.Copy(cosave, Path.Combine(saves, name + ".f4se"), true);
-					MessageBox.Show(this, "Copied. Your original save was not changed.\r\nIt loads the next time you click HOST or JOIN.\r\n\r\n" +
+					MessageBox.Show(this, "Copied. Your original save was not changed.\r\nIt loads the next time you start the game from this launcher.\r\n\r\n" +
 						"If that character used other mods, the game may warn about missing content: items from those mods will be gone in this copy.", Text);
 				} catch (Exception e) {
 					MessageBox.Show(this, "Could not copy the save: " + e.Message, Text);
@@ -261,7 +328,9 @@ namespace Fallout4Online
 			values["bOnlineOnly"] = "true";
 			values["bHost"] = a_mode == Mode.Host ? "true" : "false";
 			values["sJoinCode"] = "";
-			values["sServerAddress"] = "";
+			// PLAY ON SERVER: the game connects to this address over direct UDP as soon as it starts (Session.cpp), whatever
+			// sTransport says; HOST and BROWSE GAMES clear it so they go through Steam as before.
+			values["sServerAddress"] = a_mode == Mode.Server ? ServerAddress() : "";
 			values["sPassword"] = "";
 			values["bOpenBrowser"] = a_mode == Mode.Browse ? "true" : "false";
 			if (a_mode == Mode.Host) {

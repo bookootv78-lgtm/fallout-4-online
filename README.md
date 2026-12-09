@@ -1,6 +1,6 @@
 # Fallout 4 Online
 
-**Version 0.4.2** · a co-op, PvE fork of [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer) by Jolley71717
+**Version 0.4.3** · a co-op, PvE fork of [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer) by Jolley71717
 
 Fallout 4 Online adds easy setup and some co-op extras on top of F4Multiplayer. All the hard parts come from
 F4Multiplayer: syncing players, NPCs, combat, loot, quests and settlements. This fork adds a one-click launcher, a
@@ -17,9 +17,10 @@ protocol version.
 
 | Area | What it does | Code |
 |---|---|---|
-| Launcher | `Fallout 4 Online.exe` has **HOST**, **JOIN** and **Import a character...**, and can copy your Steam Fallout 4 into `Game\`. It starts the game through a portable MO2 (`MO2\`), so your normal Fallout 4 and its saves are never touched. | `launcher/` |
+| Launcher | `Fallout 4 Online.exe` has **PLAY ON SERVER**, **HOST**, **BROWSE GAMES** and **Import a character...**, and can copy your Steam Fallout 4 into `Game\`. It starts the game through a portable MO2 (`MO2\`), so your normal Fallout 4 and its saves are never touched. | `launcher/` |
 | Online-only start | No main menu: your newest save loads, or a new character starts. Once you're in the world you either host or the game list opens. | `src/game/Online.*`, `bAutoStart`, `bOnlineOnly`, `bOpenBrowser` |
 | Fast start | New characters skip the pre-war opening and Vault 111. You start in Diamond City and can't be hurt for 30 s. You make your character, then pick one of five starter packs, once per character. | `src/game/AltStart.*`, `bAltStart` |
+| Dedicated server | **PLAY ON SERVER** joins an always-on `F4MPServer` (upstream's standalone server, no game needed) at the address in `server.txt` beside the launcher, over direct UDP 7779. `tools/home-server/` sets it up on a Windows PC that stays on: start at boot, firewall, UPnP port forward, DuckDNS. Shared settlement building and attacks need a host game, so they stay each player's own there. | `launcher/`, `server/`, `tools/home-server/` |
 | Open games | Every hosted game is a public Steam lobby: no passwords and no join codes. Steam's relay handles joining, so nobody needs port forwarding. The host can still kick, ban and mute. | `src/steam/`, `common/Server.cpp` |
 | Text chat | **Y** opens chat. The server allows 5 lines per 10 s, 160 characters per line, and the host can mute a player. | `common/Protocol.h`, `common/Server.cpp` |
 | Trading | **F1 > Trade** with a player within about 15 m. Aid, ammo, junk and caps can be traded. The server swaps the items in two phases, so nothing is duplicated or lost. | `common/TradeBook.h` |
@@ -32,6 +33,7 @@ These additions only work between Fallout 4 Online players. A plain F4Multiplaye
 
 | Version | Changes |
 |---|---|
+| 0.4.3 | Dedicated server: **PLAY ON SERVER** in the launcher, and a setup kit for running `F4MPServer` on a home PC (`tools/home-server/`). |
 | 0.4.2 | Every new character starts in Diamond City, not at a random spot. |
 | 0.4.1 | Fast start fix: clears the skipped opening's leftover fade, screen effects and control locks. |
 | 0.4.0 | Downed and stimpak revives, group difficulty on by default, map sharing that's shown but doesn't unlock fast travel, chat commands, photo mode, weekly challenge, character import, host status file. |
@@ -162,4 +164,3 @@ See [docs/ROADMAP.md](docs/ROADMAP.md). Not yet: building together at a friend's
 GPL-3.0-or-later with the Modding and Linking exceptions; see [LICENSE](LICENSE) and [EXCEPTIONS](EXCEPTIONS).
 
 Fallout 4 is a trademark of Bethesda Softworks LLC. F4Multiplayer is a free fan-made mod, not affiliated with or endorsed by Bethesda Softworks or ZeniMax Media.
-

@@ -8,9 +8,9 @@ Upstream: https://github.com/Jolley71717/F4Multiplayer (commit 754ae482697b25498
 else is the upstream source as of that commit. All of the original LICENSE (GPL-3.0), EXCEPTIONS and credit files
 are kept unchanged. All changes are released under the same GPL-3.0 (with the upstream EXCEPTIONS).
 
-Every changed file compared with upstream 0.29.9 (as of Fallout 4 Online v0.4.2):
+Every changed file compared with upstream 0.29.9 (as of Fallout 4 Online v0.4.3):
 
-- New: `launcher/` (Launcher.cs, build.cmd, Fallout4Online.ico, HOW TO PLAY.txt), `common/TradeBook.h`,
+- New: `launcher/` (Launcher.cs, build.cmd, Fallout4Online.ico, HOW TO PLAY.txt, server.txt), `tools/home-server/`, `common/TradeBook.h`,
   `common/JoinCode.h`, `src/game/Online.*`, `src/game/AltStart.*`, `src/game/Extras.*`, `tests/TradeBookTests.cpp`,
   `tests/JoinCodeTests.cpp`, this NOTICE.md.
 - Changed: README.md, xmake.lua, `common/Protocol.h`, `common/Server.cpp`, `common/FormTranslate.h`,
@@ -21,7 +21,7 @@ Every changed file compared with upstream 0.29.9 (as of Fallout 4 Online v0.4.2)
   `tests/TextTests.cpp`, `tests/HostControlsTests.cpp`.
 
 You can see the exact changes with `git diff 754ae482 HEAD`. Each version is also tagged (`v0.3.1-online` to
-`v0.4.2-online`).
+`v0.4.3-online`).
 
 ## Changes in Fallout 4 Online v0.2.0
 
@@ -70,3 +70,8 @@ launcher/Launcher.cs and launcher/HOW TO PLAY.txt.
 
 Changed: src/game/AltStart.cpp (every new character starts in Diamond City), launcher/Launcher.cs and
 launcher/HOW TO PLAY.txt.
+
+## Changes in Fallout 4 Online v0.4.3
+
+New: launcher/server.txt, tools/home-server/ (README.txt, install-server.ps1, server-console.cmd, test-server.ps1).
+Changed: launcher/Launcher.cs (PLAY ON SERVER, Change server...), launcher/HOW TO PLAY.txt, README.md.
