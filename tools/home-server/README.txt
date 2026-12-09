@@ -22,8 +22,22 @@ test-server.ps1. All of them go in one folder on the server PC.
    Players in the SAME house as the server may need the server PC's local address (e.g. 192.168.1.50) instead,
    because many routers can't loop back to their own public address.
 
+PUBLIC SERVER (Fallout 4 Online 0.4.7): the install sets these up by itself.
+- Rules: each player plays the story on their own, enemies are tougher for groups, at most 6 players.
+- The server keeps the time of day itself (the same for everyone, moving on even with nobody on).
+- Every day at 5 AM (this PC's time) the server warns everyone, restarts, and the dead come back. The world, bans and
+  companions are copied to backups\ first (the last 7 kept). -RestartAt "" turns the restart off.
+- Companions and Dogmeat stay with whoever recruits them first, even while they're away, until they send them away
+  (or the companion died and a daily reset came). Kept in companions.txt.
+- welcome.txt: said in chat to everyone who joins. Edit it in Notepad; the next restart uses it.
+- Admins: admin-password.txt holds the admin password (made at random by the install, printed at its end). In the
+  game's chat type !login <password> once; from then on that PC is an admin. Admins: !players, !kick <n>, !ban <n>,
+  !mute <n>, !unmute <n>, !say <text>. Everyone: !help, !players.
+- Discord: in Discord, Server Settings > Integrations > Webhooks > New Webhook > Copy Webhook URL. Paste it as the only
+  line of discord-webhook.txt in the server's folder. Joins and leaves show in that channel within a minute.
+
 Host controls: run C:\F4MPServer\server-console.cmd as administrator. Type help, players, kick <n>, ban <n>, bans,
-unban <n>. Close the window and the background server starts again.
+unban <n>, say <text>. Close the window and the background server starts again.
 Logs: C:\F4MPServer\server.log. World: C:\F4MPServer\session.dat (back it up now and then). Bans: bans.txt.
 Updating: when a new Fallout 4 Online version comes out, run install-server.ps1 again with the new F4MPServer.exe.
 Every player must use the same version (major.minor) as the server.
