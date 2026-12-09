@@ -1,15 +1,19 @@
 # Fallout 4 Online: dedicated server on a Windows PC that stays on (Windows 10 or 11).
 # Run from this folder in an ADMIN PowerShell:   powershell -ExecutionPolicy Bypass -File .\install-server.ps1
 # Optional:  -DuckDnsDomain myname -DuckDnsToken <token from duckdns.org>   (a fixed address for a home connection)
-#            -MaxPlayers 8   -Port 7779   -ExtraArgs "--friendly-fire --group-difficulty 25"
+#            -MaxPlayers 6   -Port 7779   -ExtraArgs "--friendly-fire"   -RestartAt 05:00   -Rules "..." (the public-server rules)
 # What it does: copies F4MPServer.exe to C:\F4MPServer, opens UDP <Port> in Windows Firewall, asks the router to
 # forward the port (UPnP; if the router says no, forward it by hand), starts the server now and at every boot (even
 # before anyone signs in), restarts it if it stops, and keeps a DuckDNS name pointed at this home's address.
 # Run it again any time to update the server or change the settings; the world (session.dat) and bans are kept.
 param(
 	[int]$Port = 7779,
-	[int]$MaxPlayers = 8,
+	[int]$MaxPlayers = 6,
 	[string]$ExtraArgs = "",
+	# The public server's rules (Fallout 4 Online): each player plays the story on their own, enemies are tougher for groups,
+	# the server keeps the time of day, and the daily restart brings the dead back.
+	[string]$Rules = "--own-story --group-difficulty 25 --server-clock --reset-dead",
+	[string]$RestartAt = "05:00",
 	[string]$DuckDnsDomain = "",
 	[string]$DuckDnsToken = "",
 	[string]$Dir = "C:\F4MPServer"
@@ -25,18 +29,46 @@ Write-Host "1/5 Installing to $Dir"
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 Stop-ScheduledTask -TaskName "Fallout 4 Online server" -ErrorAction SilentlyContinue
 Get-Process F4MPServer -ErrorAction SilentlyContinue | Stop-Process -Force
+# The helpers run-server.cmd started (the Discord bridge) go too; it starts them again.
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*discord-bridge.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 2
 Copy-Item "$here\F4MPServer.exe" "$Dir\F4MPServer.exe" -Force
 if (Test-Path "$here\server-console.cmd") { Copy-Item "$here\server-console.cmd" "$Dir\server-console.cmd" -Force }
 
+# Fallout 4 Online: the files beside the server. welcome.txt is said in chat to each player who joins; admin-password.txt
+# holds the password for "!login" in chat (made here at random the first time); discord-webhook.txt (made by the owner, from
+# Discord: Server Settings > Integrations > Webhooks > Copy Webhook URL) turns the Discord bridge on.
+if (Test-Path "$here\discord-bridge.ps1") { Copy-Item "$here\discord-bridge.ps1" "$Dir\discord-bridge.ps1" -Force }
+if (-not (Test-Path "$Dir\welcome.txt")) {
+	@(
+		"Welcome to Fallout 4 Online! Be kind: no griefing, no cheating, no spam.",
+		"Keys: Y chat, F1 menu, F6 players, F8 ping. Type !help in chat for server commands.",
+		"Loot from bodies is shared: take turns. Companions and Dogmeat stay with whoever recruits them first.",
+		"The server restarts every day at 5 AM: dead enemies come back."
+	) | Set-Content -Path "$Dir\welcome.txt" -Encoding UTF8
+}
+if (-not (Test-Path "$Dir\admin-password.txt")) {
+	$chars = "abcdefghjkmnpqrstuvwxyz23456789".ToCharArray()
+	(-join (1..10 | ForEach-Object { $chars | Get-Random })) | Set-Content -Path "$Dir\admin-password.txt" -Encoding ASCII
+}
+New-Item -ItemType Directory -Force -Path "$Dir\backups" | Out-Null
+
 # The server's command line, kept in one file so the task and the console window start it the same way.
-$serverArgs = "--port $Port --max-players $MaxPlayers --session-file `"$Dir\session.dat`" --ban-file `"$Dir\bans.txt`" --leaderboard-file `"$Dir\leaderboard.txt`" --status-file `"$Dir\status.json`" --web-port $Port --reports-dir `"$Dir\crash-reports`" $ExtraArgs".Trim()
+$publicArgs = "--welcome-file `"$Dir\welcome.txt`" --companions-file `"$Dir\companions.txt`" --events-file `"$Dir\events.txt`" " +
+	"--admin-password-file `"$Dir\admin-password.txt`" --admins-file `"$Dir\admins.txt`" --backup-dir `"$Dir\backups`" --backups 7"
+if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
+# Fallout 4 Online extras: the leaderboard, the status file and the web port (TCP, same number: status page, crash reports).
+$extrasArgs = "--leaderboard-file `"$Dir\leaderboard.txt`" --status-file `"$Dir\status.json`" --web-port $Port --reports-dir `"$Dir\crash-reports`""
+$serverArgs = "--port $Port --max-players $MaxPlayers --session-file `"$Dir\session.dat`" --ban-file `"$Dir\bans.txt`" $Rules $publicArgs $extrasArgs $ExtraArgs".Trim()
 Set-Content -Path "$Dir\server-args.txt" -Value $serverArgs -Encoding ASCII
 # Restarts the server if it stops; its output goes to server.log (the last run's to server-old.log).
 @"
 @echo off
 cd /d "$Dir"
 set /p ARGS=<server-args.txt
+rem Keeps the router's port open (UPnP), and posts joins and leaves to Discord when discord-webhook.txt is there.
+if exist "$Dir\kit\upnp-keep.ps1" start "" /min powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$Dir\kit\upnp-keep.ps1"
+if exist "$Dir\discord-bridge.ps1" start "" /min powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$Dir\discord-bridge.ps1" -Dir "$Dir"
 :again
 if exist server.log move /y server.log server-old.log >nul
 F4MPServer.exe %ARGS% > server.log 2>&1 < nul
@@ -100,3 +132,5 @@ if ($Port -ne 7779) { $address = "${address}:$Port" }
 Write-Host "Done. Players put this in the launcher's server.txt (or Change server...):  $address"
 Write-Host "Note: players on this same home network may need this PC's local address instead: $ip"
 Write-Host "Kick/ban/players: run $Dir\server-console.cmd as administrator."
+Write-Host "Admin password for !login in the game's chat (keep it to yourself): $((Get-Content "$Dir\admin-password.txt" -TotalCount 1))"
+Write-Host "Daily restart at $RestartAt (this PC's time). Backups of the world: $Dir\backups"
