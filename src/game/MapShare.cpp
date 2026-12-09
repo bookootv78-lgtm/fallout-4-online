@@ -170,6 +170,39 @@ namespace MapShare
 		ApplyNow(a_found);
 	}
 
+	// Fallout 4 Online: where a respawn puts us (Downed). Our own discoveries only (a friend's show on the map but can't be
+	// travelled to), in the worldspace we were last outside in, nearest to where we last stood there.
+	std::uint32_t NearestDiscovered(std::uint32_t a_worldspace, float a_x, float a_y)
+	{
+		if (a_worldspace == 0) {
+			return 0;
+		}
+		if (!scanned) {
+			Scan();
+		}
+		std::uint32_t best = 0;
+		float         bestDistance = 0.0f;
+		for (const auto id : markerIds) {
+			const auto data = MarkerData(id);
+			if (!data || (data->flags & CAN_TRAVEL) == 0) {
+				continue;
+			}
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
+			const auto cell = ref ? ref->GetParentCell() : nullptr;
+			if (!cell || cell->IsInterior() || !cell->worldSpace || cell->worldSpace->GetFormID() != a_worldspace) {
+				continue;
+			}
+			const float dx = ref->data.location.x - a_x;
+			const float dy = ref->data.location.y - a_y;
+			const float distance = dx * dx + dy * dy;
+			if (best == 0 || distance < bestDistance) {
+				best = id;
+				bestDistance = distance;
+			}
+		}
+		return best;
+	}
+
 	Clock::time_point LastDiscovery()
 	{
 		return lastDiscovery;

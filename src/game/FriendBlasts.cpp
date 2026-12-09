@@ -2,6 +2,7 @@
 
 #include "game/FriendBlast.h"
 #include "game/GameClock.h"
+#include "game/NoTravel.h"
 #include "game/NpcSync.h"
 #include "game/TextureFlush.h"
 #include "game/WorldSync.h"
@@ -258,7 +259,9 @@ namespace FriendBlasts
 		// friendly fire off; counted as the friend's hit, with it on.
 		void Shelter(RE::Explosion* a_explosion, std::uint32_t a_friend)
 		{
-			const bool friendlyFire = WorldSync::FriendlyFire();
+			// Fallout 4 Online: on a dedicated server PvP is the server's to judge (opt-in, by hit), which a blast dealt in our
+			// own game can't be: friends' blasts pass us by there, as with friendly fire off.
+			const bool friendlyFire = WorldSync::FriendlyFire() && !NoTravel::Active();
 			for (const auto target : a_explosion->targetList) {
 				if (!target || target->flags.all(RE::Explosion::ExplosionTarget::Flags::kProcessed)) {
 					continue;

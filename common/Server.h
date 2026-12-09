@@ -173,6 +173,13 @@ public:
 		// hello identity). Admins use /kick, /ban, /mute, /unmute, /say and /players in chat. Empty password = no admins.
 		std::string adminPassword;
 		std::string adminsFile;
+		// Players near a body take turns looting it, one stack each (common/LootTurns.h). Needs games that know the refusal's
+		// kTurn reason (Fallout 4 Online 0.4.8 and later).
+		bool lootTurns = false;
+		// Fair PvP (common/PvpRules.h): players hurt each other only when both turned it on (!pvp on), with chip damage until
+		// the other fights back, and a knock-down of someone who never did makes the attacker wanted. Games are told friendly
+		// fire is on (so they report hits on players); the server judges each one.
+		bool pvp = false;
 	};
 
 	// The refusal of a hello with Options::hostIdentity that isn't the host's own game (no host token, or not from this

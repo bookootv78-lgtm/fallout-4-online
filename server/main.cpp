@@ -308,6 +308,10 @@ int main(int argc, char* argv[])
 			options.serverClock = true;
 		} else if (arg == "--time-scale" && hasValue && ParseNumber(argv[i + 1], options.timeScale)) {
 			++i;
+		} else if (arg == "--pvp") {
+			options.pvp = true;
+		} else if (arg == "--loot-turns") {
+			options.lootTurns = true;
 		} else if (arg == "--reset-dead") {
 			options.resetDeadOnStart = true;
 		} else if (arg == "--companions-file" && hasValue) {
@@ -343,7 +347,7 @@ int main(int argc, char* argv[])
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
 						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n"
 						 "                  [--leaderboard-file PATH] [--status-file PATH] [--boss-time WHEN] [--raid-time WHEN] [--no-events] [--no-spawn-shield] [--web-port N] [--reports-dir PATH]\n"
-						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--companions-file PATH] [--events-file PATH]\n"
+						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--events-file PATH]\n"
 						 "                  [--admin-password-file PATH] [--admins-file PATH] [--restart-at HH:MM] [--backup-dir DIR] [--backups N]\n";
 			return 2;
 		}
