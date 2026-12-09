@@ -1,10 +1,11 @@
-#include "game/Extras.h"
 #include "game/WorldSync.h"
 #include "game/OurActs.h"
 
 #include "Config.h"
 #include "MainThread.h"
+#include "Readable.h"
 #include "game/CopyDown.h"
+#include "game/Extras.h"
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
 #include "game/CopyWatch.h"
@@ -468,8 +469,11 @@ namespace WorldSync
 
 		// The form ID at a_address + 0x14 (TESForm::formID), the read guarded: a word that isn't a form's address costs a 0,
 		// not the game (as RadiantSync reads the game's forced aliases).
-		std::uint32_t FormIdAtGuarded(std::uint64_t a_address)
+		__declspec(noinline) std::uint32_t FormIdAtGuarded(std::uint64_t a_address)
 		{
+			if (!Readable::At(static_cast<std::uintptr_t>(a_address) + 0x14, sizeof(std::uint32_t))) {
+				return 0;  // no form's address: a form ID or a handle (Readable.h)
+			}
 			__try {
 				return *reinterpret_cast<const std::uint32_t*>(a_address + 0x14);
 			} __except (1) {

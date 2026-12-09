@@ -131,8 +131,9 @@ namespace Config
 				detail::ParseInt(value, a_settings.port);
 			} else if (key == "iMaxPlayers") {
 				detail::ParseInt(value, a_settings.maxPlayers);
-			} else if (key == "sPassword" || key == "bPublicLobby") {
-				// Fallout 4 Online (v0.3.1): every game is open and public: a password or a friends-only listing is ignored.
+			} else if (key == "sPassword" || key == "bPublicLobby" || key == "sJoinCode") {
+				// Fallout 4 Online (v0.3.1): every game is open and public: a password, a friends-only listing or a join code
+				// (gone since v0.3.1) in an older ini is ignored.
 			} else if (key == "sAllowedAddresses") {
 				a_settings.allowedAddresses = value;
 			} else if (key == "bFriendlyFire") {
@@ -330,8 +331,6 @@ namespace Config
 				detail::ParseInt(value, a_settings.keyEmoteClap, 16);
 			} else if (key == "iKeyChat") {
 				detail::ParseInt(value, a_settings.keyChat, 16);
-			} else if (key == "bPublicLobby") {
-				a_settings.publicLobby = detail::ParseBool(value);
 			} else if (key == "sLobbyName") {
 				a_settings.lobbyName = value.substr(0, 60);
 			} else if (key == "sDiscordInvite") {
@@ -342,12 +341,12 @@ namespace Config
 				detail::ParseInt(value, a_settings.keyPhoto, 16);
 			} else if (key == "sRulePreset") {
 				// Fallout 4 Online: the last /preset (its values are written to their own keys)
+			} else if (key == "bRespawn") {
+				a_settings.respawn = detail::ParseBool(value);
 			} else if (key == "bAutoStart") {
 				a_settings.autoStart = detail::ParseBool(value);
 			} else if (key == "bOnlineOnly") {
 				a_settings.onlineOnly = detail::ParseBool(value);
-			} else if (key == "sJoinCode") {
-				a_settings.joinCode = value.substr(0, 32);
 			} else if (key == "bOpenBrowser") {
 				a_settings.openBrowser = detail::ParseBool(value);
 			} else if (key == "iHangSeconds") {

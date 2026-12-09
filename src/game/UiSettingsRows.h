@@ -260,11 +260,13 @@ namespace UiSettingsRows
 	inline constexpr std::array<std::string_view, 4> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses" };
 
 	// Settings left to the ini, each for its reason:
-	inline constexpr std::array<std::string_view, 23> INI_ONLY{
+	inline constexpr std::array<std::string_view, 26> INI_ONLY{
 		// Fallout 4 Online: the server browser's listing and the community link, typed rather than chosen
-		"bPublicLobby", "sLobbyName", "sDiscordInvite",
+		"sLobbyName", "sDiscordInvite",
 		// Fallout 4 Online: what the launcher sets for the next launch
-		"bOnlineOnly", "sJoinCode", "bOpenBrowser",
+		"bOnlineOnly", "bOpenBrowser",
+		// Fallout 4 Online: the fast start, respawn, the photo key and the last /preset (the launcher's and the ini's)
+		"bAltStart", "bAutoStart", "bRespawn", "iKeyPhoto", "sRulePreset",
 		// how the connection is made, for players who know their network (the menu's Join by address joins without them)
 		"sTransport", "iPort", "sServerAddress",
 		// a list of plugin file names and form ids in hex: typed, not chosen
@@ -277,7 +279,9 @@ namespace UiSettingsRows
 		"bDevChannel", "iDevChannelPort",
 	};
 	// Keys Config::Read still knows only to say they are no longer read.
-	inline constexpr std::array<std::string_view, 2> RETIRED{ "bVoiceLines", "bExperimentalVoiceLines" };
+	inline constexpr std::array<std::string_view, 4> RETIRED{ "bVoiceLines", "bExperimentalVoiceLines",
+		// Fallout 4 Online: every game is public (v0.3.1), and join codes went with it; an older ini's are ignored
+		"bPublicLobby", "sJoinCode" };
 
 	// How many rows a page has.
 	[[nodiscard]] constexpr std::size_t Count(Page a_page)

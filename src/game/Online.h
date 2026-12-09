@@ -27,6 +27,8 @@ namespace Online
 	// mods, no legendary effect, no quest items, bobbleheads or magazines). Caps are apart (Caps()).
 	[[nodiscard]] std::vector<Tradable> Tradables();
 	[[nodiscard]] std::uint32_t         Caps();
+	// How many of a base item our player carries (0 for none, or no such form).
+	[[nodiscard]] std::uint32_t         Count(std::uint32_t a_base);
 	[[nodiscard]] std::string           ItemName(std::uint32_t a_base);
 
 	struct TradeView

@@ -157,9 +157,8 @@ namespace Config
 		// Fallout 4 Online: text chat (Y: T is the game's Wait key, and Enter is the menu's own key).
 		std::uint32_t keyChat = 0x59;
 
-		// Fallout 4 Online: the server browser. Hosting with publicLobby on lists the session in every player's server
-		// browser (F1 > Server browser) under lobbyName (the player's name if empty); off, it is friends-only, as before.
-		bool        publicLobby = false;
+		// Fallout 4 Online: the server browser. Every hosted session is listed in every player's server browser
+		// (F1 > Server browser) under lobbyName (the player's name if empty).
 		std::string lobbyName;
 		// Fallout 4 Online: a Discord invite link the About page shows ("" = none).
 		std::string discordInvite;
@@ -167,13 +166,15 @@ namespace Config
 		// starter pack (AltStart). bAutoStart (online only): no main menu, the newest save or a new game.
 		bool        altStart = true;
 		bool        autoStart = false;
-		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F9 by default.
-		std::uint32_t keyPhoto = 0x78;
-		// Fallout 4 Online's launcher: online only. Once the player is in the world the mod hosts (bHost) or joins
-		// sJoinCode (a host's Steam lobby as a join code) or opens the server browser (bOpenBrowser) on its own, and says
-		// how to open the menu.
+		// Fallout 4 Online: in an online session a death never loads a save (which rewinds only your own world while the
+		// session's goes on). A lethal hit downs you; with nobody to help, you get up again in Diamond City (Downed).
+		bool        respawn = true;
+		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F11 by default (it was F9, the game's own quickload,
+		// which could load a save instead).
+		std::uint32_t keyPhoto = 0x7A;
+		// Fallout 4 Online's launcher: online only. Once the player is in the world the mod hosts (bHost) or opens the
+		// server browser (bOpenBrowser) on its own, and says how to open the menu.
 		bool        onlineOnly = false;
-		std::string joinCode;
 		bool        openBrowser = false;
 
 		// Proximity voice chat through Steam: hold keyVoice to talk (or always, with an open mic).

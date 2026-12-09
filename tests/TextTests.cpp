@@ -901,10 +901,6 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "menu.unit_times", { { "n", "1.5" } }, "x1.5" },
 		// Fallout 4 Online additions
 		{ "online.hint", { { "menu", "X" }, { "chat", "X" } }, "Fallout 4 Online: press X for the multiplayer menu - X to chat." },
-		{ "online.join_code", { { "code", "X" } }, "Hosting. Your join code: X (friends type it in their Fallout 4 Online launcher)." },
-		{ "online.join_code_line", { { "code", "X" } }, "Join code: X" },
-		{ "online.joining_code", {}, "Joining your friend's game through Steam..." },
-		{ "online.bad_code", {}, "That join code is not valid. Check it in the launcher, or press F1 to join another way." },
 		{ "menu.kb_chat", {}, "Chat" },
 		{ "about.fork", {}, "Fallout 4 Online, a co-op fork of F4Multiplayer by Jolley71717 (GPL-3.0)." },
 		{ "about.discord", { { "invite", "X" } }, "Community Discord: X" },
@@ -912,10 +908,9 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "browser.row_hint", {}, "Public Fallout 4 Online sessions on Steam." },
 		{ "browser.refresh", {}, "Refresh" },
 		{ "browser.looking", {}, "Asking Steam for public sessions..." },
-		{ "browser.none", {}, "No open games found. Refresh, or host one with the launcher's HOST GAME." },
+		{ "browser.none", {}, "No open games found. Refresh, or host one yourself (Host on the main page)." },
 		{ "browser.found", { { "n", "X" } }, "X public session(s). Choose one to join." },
 		{ "browser.unnamed", {}, "Unnamed session" },
-		{ "browser.password_tag", {}, "[password]" },
 		{ "browser.join_hint", {}, "Join this session through Steam." },
 		{ "browser.version_hint", { { "version", "X" } }, "This host runs version X: joining may be refused." },
 		{ "browser.ip_hint", {}, "Join by IP address instead." },
@@ -974,6 +969,21 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "trade.confirm", {}, "Confirm" },
 		{ "trade.confirm_hint", {}, "When you both confirm, the server swaps the offers. Any change to an offer clears both confirmations." },
 		{ "trade.cancel", {}, "Cancel trade" },
+		{ "start.settlement_marked", { { "place", "X" } }, "Nearest settlement: X (marked on your map)" },
+		{ "start.pack_given", { { "pack", "X" } }, "Starter pack: X" },
+		{ "start.grace", { { "n", "X" } }, "You can't be hurt for X seconds" },
+		{ "start.grace_over", {}, "Grace period over" },
+		{ "respawn.alone", { { "n", "X" } }, "You're down. You'll get back up in Diamond City in X seconds" },
+		{ "respawn.if_alone", {}, "If nobody helps you up, you'll get back up in Diamond City" },
+		{ "online.need_stimpak", {}, "You need a stimpak to help a friend up" },
+		{ "respawn.done", {}, "You got back up in Diamond City" },
+		{ "extras.no_bounty", {}, "No bounty around here right now: try again somewhere with enemies nearby" },
+		{ "extras.challenge", { { "target", "X" }, { "done", "X" }, { "caps", "X" } }, "Weekly challenge: kill X enemies in co-op (X / X), reward X caps" },
+		{ "extras.challenge_taken", { { "target", "X" }, { "done", "X" } }, "Weekly challenge: kill X enemies in co-op (X / X), done: reward taken" },
+		{ "extras.challenge_done", { { "caps", "X" } }, "Weekly challenge done: X caps" },
+		{ "extras.preset_set", { { "preset", "X" } }, "Rules set to X: used from the next time you host" },
+		{ "extras.presets", {}, "Presets: /preset casual, /preset normal, /preset hard" },
+		{ "extras.commands", {}, "Commands: /stats /quests /bounty /need /greed /pass /challenge /preset casual|normal|hard /photo" },
 	};
 
 	English english;
@@ -1076,7 +1086,8 @@ TEST("text: every language file holds only the mod's keys, with the placeholders
 		for (const auto& [key, ignored] : placeholders) {
 			// Fallout 4 Online's texts are English only for now: other languages show them in English (en-gb has them).
 			const bool online = key.starts_with("chat.") || key.starts_with("trade.") || key.starts_with("browser.") || key.starts_with("online.") ||
-			                    key.starts_with("about.") || key == "menu.kb_chat";
+			                    key.starts_with("about.") || key.starts_with("start.") || key.starts_with("respawn.") || key.starts_with("extras.") ||
+			                    key == "menu.kb_chat";
 			if (!table.contains(key) && (!online || file.stem() == "en-gb")) {
 				Test::Fail(__FILE__, __LINE__, std::format("{}: lacks the key '{}'", name, key));
 			}
