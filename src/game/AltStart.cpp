@@ -454,6 +454,62 @@ namespace AltStart
 			StartGrace();
 		}
 
+		// The Pip-Boy, carried and worn: what our player's inventory says of it.
+		struct PipboyState
+		{
+			bool carried = false;
+			bool worn = false;
+		};
+		PipboyState Pipboy()
+		{
+			PipboyState state;
+			const auto  player = RE::PlayerCharacter::GetSingleton();
+			const auto  list = player ? player->inventoryList : nullptr;
+			if (!list) {
+				return state;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& item : list->data) {
+				if (!item.object || item.object->GetFormID() != PIPBOY) {
+					continue;
+				}
+				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+					state.carried = state.carried || stack->count > 0;
+					state.worn = state.worn || stack->IsEquipped();
+				}
+			}
+			return state;
+		}
+
+		// A character of our fast start has its Pip-Boy on, always. The start's removeallitems ran after the Pip-Boy it
+		// gave was added and took it away again (mic's first server game, 2026-12-08: arms up on B, no Pip-Boy, nothing to
+		// see), and a character saved like that is put right as it loads. Looked at every 3 s in the world.
+		Clock::time_point pipboyLook{};
+		std::uint32_t     pipboyFixes = 0;
+		void KeepPipboy(Clock::time_point a_now)
+		{
+			if (a_now - pipboyLook < 3s) {
+				return;
+			}
+			pipboyLook = a_now;
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!Config::Get().altStart || !InWorld() || !player || player->IsDead(false) || WorldspaceOf(player) == PREWAR_WORLDSPACE ||
+				MenuOpen("LooksMenu") || MenuOpen("SPECIALMenu") || MenuOpen("PipboyMenu")) {
+				return;
+			}
+			const auto state = Pipboy();
+			if (state.carried && state.worn) {
+				return;
+			}
+			++pipboyFixes;
+			REX::INFO("AltStart: our character's Pip-Boy is {} ({} fix(es) so far): {}", state.carried ? "carried but not worn" : "missing", pipboyFixes,
+				state.carried ? "putting it on" : "giving it and putting it on");
+			if (!state.carried) {
+				Run(std::format("player.additem {:08X} 1 1", PIPBOY));
+			}
+			Run(std::format("player.equipitem {:08X} 1", PIPBOY));
+		}
+
 		std::filesystem::path NewestSave()
 		{
 			PWSTR docs = nullptr;
@@ -669,6 +725,7 @@ namespace AltStart
 			}
 			break;
 		case Phase::kGrace:
+			KeepPipboy(now);
 			if (now >= graceUntil) {
 				Ghost(false);
 				Hud::Notify("Grace period over");
@@ -677,6 +734,7 @@ namespace AltStart
 			}
 			[[fallthrough]];
 		case Phase::kDone:
+			KeepPipboy(now);
 			if (hostToReach) {
 				if (Party::TeleportedTo(hostToReach)) {
 					REX::INFO("AltStart: next to the host");
@@ -689,6 +747,11 @@ namespace AltStart
 					hostTry = now;
 					Party::TeleportTo(hostToReach);
 				}
+			}
+			break;
+		case Phase::kOff:
+			if (packTaken) {
+				KeepPipboy(now);  // a loaded character of our fast start
 			}
 			break;
 		default:
