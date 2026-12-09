@@ -1,0 +1,65 @@
+# Fallout 4 Online: the server status page's data. Every few minutes this asks the group's dedicated server for its status
+# (F4MPServer --web-port: GET /status on TCP; its address is the repository variable SERVER_ADDRESS, "host" or
+# "host:port", set in the repository's Settings > Secrets and variables > Actions > Variables; launcher/server.txt if unset) and puts the answer, or "offline", on the
+# server-status branch as status.json. The website's page reads it from raw.githubusercontent.com (a fixed https address
+# that any page may read), so the page works however the server's own address changes or whether it is up.
+#
+# The branch holds one commit, replaced each time. A push made with this workflow's own token starts no other workflow.
+name: Server status
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"  # GitHub runs it every 5 to 15 minutes in practice
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: server-status
+  cancel-in-progress: false
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: launcher/server.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Ask the server
+        env:
+          SERVER_ADDRESS: ${{ vars.SERVER_ADDRESS }}
+        run: |
+          address=$(printf '%s\n' "$SERVER_ADDRESS" | grep -m1 -E '^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?$' || true)
+          [ -n "$address" ] || address=$(grep -v '^\s*#' launcher/server.txt | grep -m1 -E '^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?\s*$' | tr -d '[:space:]' || true)
+          host=${address%%:*}
+          port=7779
+          if [ "$host" != "$address" ]; then port=${address##*:}; fi
+          now=$(date +%s)
+          mkdir -p out
+          if [ -n "$host" ] && curl -sf --max-time 15 --max-filesize 200000 "http://$host:$port/status" -o out/answer.json && jq -e '.online == true' out/answer.json > /dev/null; then
+            # As the server wrote it, with when it was fetched (its own "updated" is the server's clock).
+            jq --argjson at "$now" '. + { fetched: $at }' out/answer.json > out/status.json
+          else
+            # Offline, or no web port yet: keep the last leaderboard and events, if there were any, and say offline.
+            if curl -sf --max-time 15 "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/server-status/status.json" -o out/last.json && jq -e . out/last.json > /dev/null; then
+              jq --argjson at "$now" '. + { online: false, playerCount: 0, players: [], fetched: $at }' out/last.json > out/status.json
+            else
+              jq -n --argjson at "$now" '{ game: "Fallout 4 Online", online: false, playerCount: 0, players: [], fetched: $at }' > out/status.json
+            fi
+          fi
+          cat out/status.json
+
+      - name: Publish on the server-status branch
+        run: |
+          cd out
+          rm -f answer.json last.json
+          git init -q -b server-status
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add status.json
+          git commit -q -m "Server status"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" server-status
