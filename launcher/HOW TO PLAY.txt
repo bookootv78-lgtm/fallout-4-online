@@ -68,6 +68,23 @@ CHAT COMMANDS (press Y, type, Enter)
 /preset casual | normal | hard   (host) rule presets: downed time, enemy toughness, revive health, XP share
 /photo      photo mode on/off
 
+SERVER COMMANDS (type them in chat; only you see the answer)
+-------------------------------------------------------------
+!help       the list
+!top        the leaderboard: !top kills, !top caps, !top bounties, !top events
+            (caps and bounties count from your /stats and /bounty)
+!me         your own scores and places
+!events     the server's events: a world boss hour every evening at 8 PM and a raid on Saturdays at 9 PM
+            (the server's time). Chat warns 30, 10 and 1 minutes before and names where to meet. The most
+            kills during the event wins.
+!shield     spawn protection left: other players can't hurt you for 10 minutes the first time you join the
+            server and 2 minutes each time after. Attacking another player ends it.
+
+UPDATES AND CRASHES (v0.4.7)
+----------------------------
+The launcher checks for a new version each time you start it and updates itself. After a crash, it sends the
+crash log to the server's owner by itself (your Windows user name and PC name are taken out first).
+
 IMPORT A CHARACTER
 ------------------
 In the launcher click "Import a character..." and pick a save of your normal Fallout 4. It is COPIED into this
