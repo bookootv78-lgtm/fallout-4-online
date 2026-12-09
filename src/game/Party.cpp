@@ -1139,7 +1139,7 @@ namespace Party
 		pings.Expire(now);
 		FollowPings();
 		// Not in the opening: no friend could get there to help.
-		Downed::Frame(localId != 0 && !RemotePlayers::List().empty() && !Story::InOpening());
+		Downed::Frame(localId != 0 && !RemotePlayers::List().empty() && !Story::InOpening(), localId != 0 && !Story::InOpening());
 		if (localId == 0) {
 			GroupHits::Restore();  // out of a session (nothing when already the game's own)
 			return;
