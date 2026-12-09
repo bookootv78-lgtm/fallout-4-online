@@ -26,6 +26,8 @@
 // --status-file PATH (a JSON file for the website, written every 10 s: who is online, the leaderboard's top, the next
 // events), --boss-time WHEN and --raid-time WHEN (the daily world boss hour and the weekly raid, server time: "20:00",
 // "daily 20:00", "sat 21:00", or "off"), --no-events (neither), --no-spawn-shield (no spawn protection: on by default here).
+// --web-port N (TCP, off unless given; common/WebPort.h): GET /status answers the status file, POST /crash keeps a crash report
+// the launcher sends in --reports-dir PATH (default: "crash-reports" beside where the server runs).
 // --ban-file: where the bans are kept, so they outlive the server; without it they last until it stops.
 // While it runs, the console takes the host controls (Server::Console): help, players, kick <n>, ban <n>, bans,
 // unban <n | ~alias | all>, password <text> (password - removes it), lock, unlock, allowed, allow <address | range | all> and
@@ -35,6 +37,7 @@
 #include "Protocol.h"
 #include "Server.h"
 #include "SessionLevel.h"
+#include "WebPort.h"
 
 #ifdef _WIN32
 #	include <Windows.h>
@@ -87,6 +90,8 @@ namespace
 int main(int argc, char* argv[])
 {
 	Server::Options options;
+	std::uint16_t   webPort = 0;
+	std::string     reportsDir = "crash-reports";
 	options.sharedStory = true;  // as the game's own hosting (sStory = shared); --own-story for each player's own
 	options.port = Protocol::DEFAULT_PORT;
 	options.events = OnlineExtras::DefaultEvents();  // Fallout 4 Online: a world boss hour every evening, a raid on Saturdays
@@ -163,6 +168,10 @@ int main(int argc, char* argv[])
 			options.leaderboardFile = argv[++i];
 		} else if (arg == "--status-file" && hasValue) {
 			options.statusFile = argv[++i];
+		} else if (arg == "--web-port" && hasValue && ParseNumber(argv[i + 1], webPort)) {
+			++i;
+		} else if (arg == "--reports-dir" && hasValue) {
+			reportsDir = argv[++i];
 		} else if (arg == "--no-spawn-shield") {
 			options.spawnShield = false;
 		} else if (arg == "--no-events") {
@@ -197,7 +206,7 @@ int main(int argc, char* argv[])
 						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--slow-vats] [--group-vats SPEED]\n"
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
 						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n"
-						 "                  [--leaderboard-file PATH] [--status-file PATH] [--boss-time WHEN] [--raid-time WHEN] [--no-events] [--no-spawn-shield]\n";
+						 "                  [--leaderboard-file PATH] [--status-file PATH] [--boss-time WHEN] [--raid-time WHEN] [--no-events] [--no-spawn-shield] [--web-port N] [--reports-dir PATH]\n";
 			return 2;
 		}
 	}
@@ -208,6 +217,12 @@ int main(int argc, char* argv[])
 
 	if (!server.Start(options)) {
 		return 1;
+	}
+
+	// Fallout 4 Online: the status file and crash reports over TCP, when asked for. The game server runs without it.
+	WebPort::Server web{ [](std::string_view a_line) { std::cout << a_line << std::endl; }, options.statusFile, reportsDir };
+	if (webPort != 0) {
+		web.Start(webPort);
 	}
 
 #ifdef _WIN32
@@ -230,6 +245,7 @@ int main(int argc, char* argv[])
 		std::this_thread::sleep_for(std::chrono::milliseconds(200));
 	}
 
+	web.Stop();
 	server.Stop();
 	stopped = true;
 	return 0;

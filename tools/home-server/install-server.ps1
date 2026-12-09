@@ -30,7 +30,7 @@ Copy-Item "$here\F4MPServer.exe" "$Dir\F4MPServer.exe" -Force
 if (Test-Path "$here\server-console.cmd") { Copy-Item "$here\server-console.cmd" "$Dir\server-console.cmd" -Force }
 
 # The server's command line, kept in one file so the task and the console window start it the same way.
-$serverArgs = "--port $Port --max-players $MaxPlayers --session-file `"$Dir\session.dat`" --ban-file `"$Dir\bans.txt`" --leaderboard-file `"$Dir\leaderboard.txt`" --status-file `"$Dir\status.json`" $ExtraArgs".Trim()
+$serverArgs = "--port $Port --max-players $MaxPlayers --session-file `"$Dir\session.dat`" --ban-file `"$Dir\bans.txt`" --leaderboard-file `"$Dir\leaderboard.txt`" --status-file `"$Dir\status.json`" --web-port $Port --reports-dir `"$Dir\crash-reports`" $ExtraArgs".Trim()
 Set-Content -Path "$Dir\server-args.txt" -Value $serverArgs -Encoding ASCII
 # Restarts the server if it stops; its output goes to server.log (the last run's to server-old.log).
 @"
@@ -47,6 +47,9 @@ goto again
 Write-Host "2/5 Opening UDP $Port in Windows Firewall"
 Get-NetFirewallRule -DisplayName "Fallout 4 Online server" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName "Fallout 4 Online server" -Direction Inbound -Protocol UDP -LocalPort $Port -Action Allow -Profile Any | Out-Null
+# The web port (same number, TCP): the website's status page and the launcher's crash reports (F4MPServer --web-port).
+Get-NetFirewallRule -DisplayName "Fallout 4 Online web port" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName "Fallout 4 Online web port" -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Any -Program "$Dir\F4MPServer.exe" | Out-Null
 
 Write-Host "3/5 Asking the router to forward UDP $Port (UPnP)"
 $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -ne $null -and $_.NetAdapter.Status -eq "Up" } | Select-Object -First 1).IPv4Address.IPAddress

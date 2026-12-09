@@ -5,6 +5,7 @@
 
 #include "ChatCommands.h"
 #include "OnlineExtras.h"
+#include "WebPort.h"
 
 #include <chrono>
 #include <cstdint>
@@ -299,4 +300,26 @@ TEST("online extras: in a running server, spawn protection drops a hit on a join
 	CHECK(read.Size() == 2);
 	REQUIRE(read.Find(0xB0B));
 	CHECK(read.Find(0xB0B)->joins == 1);
+}
+
+TEST("web port: only GET /status and a POST /crash with a length in bounds are taken; a report keeps printable text only")
+{
+	using Kind = WebPort::Request::Kind;
+	CHECK(WebPort::Parse("GET /status HTTP/1.1\r\nHost: x").kind == Kind::kIncomplete);
+	CHECK(WebPort::Parse("GET /status HTTP/1.1\r\nHost: x\r\n\r\n").kind == Kind::kStatus);
+	CHECK(WebPort::Parse("GET /status.json?t=5 HTTP/1.1\r\n\r\n").kind == Kind::kStatus);
+	CHECK(WebPort::Parse("OPTIONS /crash HTTP/1.1\r\n\r\n").kind == Kind::kOptions);
+	CHECK(WebPort::Parse("GET /../../etc/passwd HTTP/1.1\r\n\r\n").error == 404);
+	CHECK(WebPort::Parse("POST /status HTTP/1.1\r\n\r\n").error == 405);
+	CHECK(WebPort::Parse("GET /crash HTTP/1.1\r\n\r\n").error == 405);
+	CHECK(WebPort::Parse("POST /crash HTTP/1.1\r\n\r\n").error == 411);
+	CHECK(WebPort::Parse("POST /crash HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n").error == 413);
+	CHECK(WebPort::Parse("POST /crash HTTP/1.1\r\ncontent-length: 1x\r\n\r\n").error == 400);
+	CHECK(WebPort::Parse("garbage\r\n\r\n").error == 400);
+	CHECK(WebPort::Parse(std::string(WebPort::MAX_HEADER + 1, 'a')).error == 431);
+	const auto crash = WebPort::Parse("POST /crash HTTP/1.1\r\nHost: x\r\nContent-Length: 12\r\n\r\nhello");
+	CHECK(crash.kind == Kind::kCrash);
+	CHECK(crash.contentLength == 12u);
+	CHECK(crash.bodyStart == 53u);
+	CHECK(WebPort::CleanReport("ok\r\n\ttab\x01\xFF<") == "ok\r\n\ttab??<");
 }
