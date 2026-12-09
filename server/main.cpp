@@ -22,11 +22,16 @@
 // that much more kill XP per level behind, common/CatchUpXp.h; 10 unless given), --group-difficulty PERCENT
 // (iGroupDifficulty: enemies that much tougher per player beyond the first, common/GroupDifficulty.h; 0 unless given),
 // --per-player-loot (bPerPlayerLoot: every player loots chests, corpses and loose items on their own).
+// Fallout 4 Online (common/OnlineExtras.h): --leaderboard-file PATH (kills, caps, bounties and event wins kept between runs),
+// --status-file PATH (a JSON file for the website, written every 10 s: who is online, the leaderboard's top, the next
+// events), --boss-time WHEN and --raid-time WHEN (the daily world boss hour and the weekly raid, server time: "20:00",
+// "daily 20:00", "sat 21:00", or "off"), --no-events (neither), --no-spawn-shield (no spawn protection: on by default here).
 // --ban-file: where the bans are kept, so they outlive the server; without it they last until it stops.
 // While it runs, the console takes the host controls (Server::Console): help, players, kick <n>, ban <n>, bans,
 // unban <n | ~alias | all>, password <text> (password - removes it), lock, unlock, allowed, allow <address | range | all> and
 // disallow <n | address | range>. The answers go to the output, which names no player and masks addresses.
 
+#include "OnlineExtras.h"
 #include "Protocol.h"
 #include "Server.h"
 #include "SessionLevel.h"
@@ -84,6 +89,9 @@ int main(int argc, char* argv[])
 	Server::Options options;
 	options.sharedStory = true;  // as the game's own hosting (sStory = shared); --own-story for each player's own
 	options.port = Protocol::DEFAULT_PORT;
+	options.events = OnlineExtras::DefaultEvents();  // Fallout 4 Online: a world boss hour every evening, a raid on Saturdays
+	options.onlineVersion = "0.4.7";
+	options.spawnShield = true;  // and spawn protection (--no-spawn-shield: off)
 
 	for (int i = 1; i < argc; ++i) {
 		const std::string_view arg = argv[i];
@@ -151,6 +159,26 @@ int main(int argc, char* argv[])
 		} else if (unsigned percent = 0; arg == "--group-difficulty" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_GROUP_DIFFICULTY) {
 			options.rules.groupDifficulty = static_cast<std::uint8_t>(percent);
 			++i;
+		} else if (arg == "--leaderboard-file" && hasValue) {
+			options.leaderboardFile = argv[++i];
+		} else if (arg == "--status-file" && hasValue) {
+			options.statusFile = argv[++i];
+		} else if (arg == "--no-spawn-shield") {
+			options.spawnShield = false;
+		} else if (arg == "--no-events") {
+			options.events.clear();
+		} else if ((arg == "--boss-time" || arg == "--raid-time") && hasValue) {
+			const std::string_view name = arg == "--boss-time" ? "World boss" : "Weekly raid";
+			const auto it = std::ranges::find_if(options.events, [&](const OnlineExtras::EventDef& a_def) { return a_def.name == name; });
+			if (std::string_view{ argv[i + 1] } == "off") {
+				if (it != options.events.end()) {
+					options.events.erase(it);
+				}
+			} else if (it == options.events.end() || !OnlineExtras::ParseWhen(argv[i + 1], *it)) {
+				std::cerr << "F4MPServer: " << arg << " takes a time like 20:00, daily 20:00, sat 21:00 or off\n";
+				return 2;
+			}
+			++i;
 		} else if (arg == "--ban-file" && hasValue) {
 			options.banFile = argv[++i];
 		} else if (arg == "--session-file" && hasValue) {
@@ -168,7 +196,8 @@ int main(int argc, char* argv[])
 						 "                  [--no-revive] [--bleed-out SECONDS] [--revive-seconds SECONDS] [--revive-health PERCENT] [--max-revives N]\n"
 						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--slow-vats] [--group-vats SPEED]\n"
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
-						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n";
+						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n"
+						 "                  [--leaderboard-file PATH] [--status-file PATH] [--boss-time WHEN] [--raid-time WHEN] [--no-events] [--no-spawn-shield]\n";
 			return 2;
 		}
 	}

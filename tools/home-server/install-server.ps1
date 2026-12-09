@@ -30,7 +30,7 @@ Copy-Item "$here\F4MPServer.exe" "$Dir\F4MPServer.exe" -Force
 if (Test-Path "$here\server-console.cmd") { Copy-Item "$here\server-console.cmd" "$Dir\server-console.cmd" -Force }
 
 # The server's command line, kept in one file so the task and the console window start it the same way.
-$serverArgs = "--port $Port --max-players $MaxPlayers --session-file `"$Dir\session.dat`" --ban-file `"$Dir\bans.txt`" $ExtraArgs".Trim()
+$serverArgs = "--port $Port --max-players $MaxPlayers --session-file `"$Dir\session.dat`" --ban-file `"$Dir\bans.txt`" --leaderboard-file `"$Dir\leaderboard.txt`" --status-file `"$Dir\status.json`" $ExtraArgs".Trim()
 Set-Content -Path "$Dir\server-args.txt" -Value $serverArgs -Encoding ASCII
 # Restarts the server if it stops; its output goes to server.log (the last run's to server-old.log).
 @"

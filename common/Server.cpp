@@ -1,6 +1,7 @@
 #include "Server.h"
 
 #include "ChatCommands.h"
+#include "OnlineExtras.h"
 #include "TradeBook.h"
 
 #include "AddressAllowList.h"
@@ -41,6 +42,9 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <ctime>
+#include <fstream>
+#include <sstream>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -378,6 +382,7 @@ namespace
 		// Fallout 4 Online: text chat. The times of the player's last lines (CHAT_BURST within CHAT_WINDOW), and the host's mute.
 		std::vector<Clock::time_point> chatTimes;
 		bool                           muted = false;
+		Clock::time_point              shieldToldAt{};  // a hit on a shielded player was refused and they were told (OnlineExtras::Shield)
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
@@ -1920,6 +1925,81 @@ void Server::Run()
 
 	// The player is gone: the others are told, the NPCs they ran are free for someone else, and the hits sent to their
 	// game are answered for it.
+	// ---- Fallout 4 Online: leaderboard, scheduled events and spawn protection (common/OnlineExtras.h) ----
+	OnlineExtras::Leaderboard leaderboard;
+	OnlineExtras::Events      serverEvents{ options.events };
+	OnlineExtras::Shield      shield;
+	const auto                wallNow = [] {
+        const auto now = std::chrono::system_clock::now();
+        const auto unix = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+        const std::time_t t = static_cast<std::time_t>(unix);
+        std::tm           local{};
+#ifdef _WIN32
+        localtime_s(&local, &t);
+#else
+        localtime_r(&t, &local);
+#endif
+        return OnlineExtras::Wall{ unix, local.tm_wday, local.tm_hour, local.tm_min, local.tm_sec };
+	};
+	// A file written whole or not at all (a .tmp beside it, then renamed over it).
+	const auto writeWhole = [&](const std::string& a_path, const std::string& a_text) {
+		std::error_code ec;
+		const std::filesystem::path path{ a_path };
+		const auto                  temp = std::filesystem::path{ a_path + ".tmp" };
+		{
+			std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+			if (!out || !(out << a_text) || !out.flush()) {
+				return false;
+			}
+		}
+		std::filesystem::rename(temp, path, ec);
+		return !ec;
+	};
+	if (!options.leaderboardFile.empty()) {
+		std::ifstream in(options.leaderboardFile, std::ios::binary);
+		if (in) {
+			std::ostringstream text;
+			text << in.rdbuf();
+			leaderboard.Load(text.str());
+			log(std::format("server: leaderboard read, {} players", leaderboard.Size()));
+		}
+	}
+	// A server line (ChatLine from player 0) to one player.
+	const auto serverLine = [&](std::uint32_t a_id, const std::string& a_text) {
+		if (const auto key = keyOfPlayer(a_id); key != 0) {
+			send(key, Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kChatRelay), true);
+		}
+	};
+	// A kill the session believes (a death's KillerOf): on the leaderboard, and for the event running now.
+	const auto extrasKill = [&](std::uint32_t a_killer) {
+		if (a_killer == 0) {
+			return;
+		}
+		const auto key = keyOfPlayer(a_killer);
+		const auto it = key != 0 ? players.find(key) : players.end();
+		if (it == players.end() || !it->second.welcomed) {
+			return;
+		}
+		leaderboard.Kill(it->second.helloId, it->second.name);
+		serverEvents.Kill(it->second.helloId, it->second.name);
+	};
+	// A player welcomed: their shield goes up (longer the first time they ever join), and they are told.
+	const auto extrasJoined = [&](const Player& a_player) {
+		const bool first = !leaderboard.Known(a_player.helloId);
+		leaderboard.Joined(a_player.helloId, a_player.name);
+		if (options.spawnShield) {
+			shield.Start(a_player.id, Clock::now(), first);
+			const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(first ? OnlineExtras::Shield::FIRST_JOIN : OnlineExtras::Shield::REJOIN).count();
+			serverLine(a_player.id, std::format("[Shield] Spawn protection: other players can't hurt you for {} minutes (it ends if you attack someone).", minutes));
+		}
+		if (const auto live = serverEvents.Live()) {
+			serverLine(a_player.id, std::format("[Event] {} is on now! Type !events for details.", serverEvents.Defs()[live->first].name));
+		}
+		if (options.spawnShield || !options.events.empty()) {  // a public server's (a friend's hosted game says nothing more)
+			serverLine(a_player.id, "[Server] Type !help for server commands: !top, !me, !events, !shield.");
+		}
+	};
+
 	const auto leave = [&](const Player& a_player) {
 		if (a_player.welcomed) {
 			log(std::format("[tla] s leave player={}", a_player.id));  // the TLA+ check of a run (tlaDrop below)
@@ -1929,6 +2009,7 @@ void Server::Run()
 			log(std::format("server: player {} left", a_player.id));
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			sendTrades(tradeBook.Left(a_player.id));  // Fallout 4 Online
+			shield.End(a_player.id);
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
 			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
 				log(std::format("server: player {} left within {} s of being sent {} reward(s): sent again when they come back", a_player.id,
@@ -2311,6 +2392,7 @@ void Server::Run()
 			}
 		}
 		giveWorldState(a_player, hello->world.sessionId == sessionId ? hello->world.containerFrom : 0);
+		extrasJoined(a_player);  // Fallout 4 Online: spawn protection, the leaderboard's join count
 
 		for (auto& [key, other] : players) {
 			if (!other.welcomed || key == a_player.key) {
@@ -2692,6 +2774,7 @@ void Server::Run()
 		a_death.killerId = friendsKill(a_player, a_death, now);
 		a_death.playerId = a_player.id;
 		broadcast(Protocol::Encode(a_death, Protocol::MessageType::kActorDied), true, a_player.key);
+		extrasKill(Protocol::KillerOf(a_death));  // Fallout 4 Online
 		sendOwners({ { a_death.refId, 0 } }, 0);
 		endLoansOfGoneSpawns();
 	};
@@ -2916,6 +2999,7 @@ void Server::Run()
 		death->killerId = friendsKill(a_player, *death, diedNow);
 		death->playerId = a_player.id;
 		broadcast(Protocol::Encode(*death, Protocol::MessageType::kActorDied), true, a_player.key);
+		extrasKill(Protocol::KillerOf(*death));  // Fallout 4 Online: the leaderboard and the event running now
 		// Its next life (a cell reset) is another roll, the same in every game: each is told the count, the reporter too.
 		if (const auto life = rollLives.find(death->refId); life != rollLives.end() || rollLives.size() < Protocol::MAX_SESSION_ROLLS) {
 			auto& lives = rollLives[death->refId];
@@ -4993,6 +5077,23 @@ void Server::Run()
 			}
 			return;
 		}
+		// Fallout 4 Online: spawn protection. A hit on a shielded player is dropped (the attacker told, at most every 10 s);
+		// a shielded player who attacks gives their shield up.
+		if (hit->byPlayer) {
+			switch (shield.Judge(a_player.id, victim->id, Clock::now())) {
+			case OnlineExtras::Shield::Hit::kVictimShielded:
+				if (const auto now = Clock::now(); now - a_player.shieldToldAt >= std::chrono::seconds(10)) {
+					a_player.shieldToldAt = now;
+					serverLine(a_player.id, std::format("[Shield] {} has spawn protection for {} more seconds.", victim->name, shield.Left(victim->id, now)));
+				}
+				return;
+			case OnlineExtras::Shield::Hit::kAttackerShielded:
+				serverLine(a_player.id, "[Shield] You attacked another player, so your spawn protection is off.");
+				break;
+			case OnlineExtras::Shield::Hit::kAllowed:
+				break;
+			}
+		}
 		a_player.rate.hitDamage += damage;
 		for (const auto& [key, other] : players) {
 			if (other.welcomed && other.id == hit->playerId) {
@@ -5117,6 +5218,103 @@ void Server::Run()
 			return;
 		}
 		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, text }, Protocol::MessageType::kChatRelay), true, 0);
+		// The game's /stats and /bounty lines carry caps and bounties for the leaderboard (OnlineExtras::ReadChatScore).
+		const auto score = OnlineExtras::ReadChatScore(text);
+		if (score.capsHeld) {
+			leaderboard.Caps(a_player.helloId, a_player.name, *score.capsHeld);
+		}
+		if (score.bountyPaid) {
+			leaderboard.Bounty(a_player.helloId, a_player.name, *score.bountyPaid);
+			leaderboard.Caps(a_player.helloId, a_player.name, 0);
+		}
+	};
+
+	// ---- Fallout 4 Online: the leaderboard's, events' and shield's chat commands, and their tick ----
+	{
+		const auto topLines = [&](OnlineExtras::Stat a_stat, std::uint32_t a_to) {
+			const auto  top = leaderboard.Top(a_stat, 5);
+			std::string line = std::format("[Top {}]", OnlineExtras::StatName(a_stat));
+			if (top.empty()) {
+				line += " nobody yet.";
+			}
+			for (std::size_t i = 0; i < top.size(); ++i) {
+				line += std::format(" {}. {} ({}){}", i + 1, top[i].name, top[i].Get(a_stat), i + 1 < top.size() ? "," : "");
+			}
+			return ChatCommands::Replies{ { a_to, line } };
+		};
+		chatCommands.Add("top", "!top [kills|caps|bounties|events]", [&, topLines](const ChatCommands::Caller& a_caller, std::string_view a_args) {
+			if (a_args.empty()) {
+				auto out = topLines(OnlineExtras::Stat::kKills, a_caller.id);
+				out.push_back({ a_caller.id, "[Server] Also: !top caps, !top bounties, !top events. Caps and bounties count from your /stats and /bounty." });
+				return out;
+			}
+			const auto stat = OnlineExtras::ParseStat(ChatCommands::Lower(a_args));
+			if (!stat) {
+				return ChatCommands::Replies{ { a_caller.id, "[Server] Try !top kills, !top caps, !top bounties or !top events." } };
+			}
+			return topLines(*stat, a_caller.id);
+		});
+		chatCommands.Add("me", "!me", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+			const auto* mine = leaderboard.Find(a_caller.identity);
+			if (!mine) {
+				return ChatCommands::Replies{ { a_caller.id, "[Server] You're not on the leaderboard yet." } };
+			}
+			const auto rank = [&](OnlineExtras::Stat a_stat) {
+				const auto r = leaderboard.Rank(a_caller.identity, a_stat);
+				return r == 0 ? std::string{} : std::format(" (#{})", r);
+			};
+			return ChatCommands::Replies{ { a_caller.id, std::format("[You] {} kills{}, {} caps{}, {} bounties{}, {} event wins{}.", mine->kills, rank(OnlineExtras::Stat::kKills),
+															 mine->caps, rank(OnlineExtras::Stat::kCaps), mine->bounties, rank(OnlineExtras::Stat::kBounties), mine->eventWins,
+															 rank(OnlineExtras::Stat::kEventWins)) } };
+		});
+		chatCommands.Add("events", "!events", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+			ChatCommands::Replies out;
+			for (auto& line : serverEvents.Describe(wallNow())) {
+				out.push_back({ a_caller.id, std::move(line) });
+			}
+			return out;
+		});
+		chatCommands.Add("shield", "!shield", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+			const auto left = shield.Left(a_caller.id, Clock::now());
+			return ChatCommands::Replies{ { a_caller.id, left == 0 ? std::string{ "[Shield] Your spawn protection is off." } :
+																	 std::format("[Shield] Spawn protection: {} min {} s left.", left / 60, left % 60) } };
+		});
+	}
+	Clock::time_point extrasSecond{};
+	Clock::time_point statusWritten{};
+	Clock::time_point leaderboardSaved{};
+	const auto        saveLeaderboard = [&] {
+        if (!options.leaderboardFile.empty() && leaderboard.TakeDirty() && !writeWhole(options.leaderboardFile, leaderboard.Save())) {
+            log("server: could not write the leaderboard file");
+        }
+	};
+	const auto extrasTick = [&](Clock::time_point a_now) {
+		if (a_now - extrasSecond < std::chrono::seconds(1)) {
+			return;
+		}
+		extrasSecond = a_now;
+		const auto wall = wallNow();
+		sendServerLines(serverEvents.Tick(wall, [&](std::uint64_t a_identity, const std::string& a_name) { leaderboard.EventWin(a_identity, a_name); }));
+		for (const auto id : shield.Expired(a_now)) {
+			serverLine(id, "[Shield] Your spawn protection has ended. Stay safe out there.");
+		}
+		if (a_now - leaderboardSaved >= std::chrono::seconds(60)) {
+			leaderboardSaved = a_now;
+			saveLeaderboard();
+		}
+		if (!options.statusFile.empty() && a_now - statusWritten >= std::chrono::seconds(10)) {
+			statusWritten = a_now;
+			std::vector<OnlineExtras::OnlinePlayer> online;
+			for (const auto& [key, player] : players) {
+				if (player.welcomed) {
+					online.push_back({ player.name, player.status ? player.status->level : std::uint16_t{ 0 }, shield.On(player.id, a_now) });
+				}
+			}
+			std::ranges::sort(online, [](const auto& a_l, const auto& a_r) { return a_l.name < a_r.name; });
+			if (!writeWhole(options.statusFile, OnlineExtras::StatusJson(options.onlineVersion, options.maxPlayers, online, leaderboard, serverEvents, wall))) {
+				log("server: could not write the status file");
+			}
+		}
 	};
 	const auto handleTrade = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
@@ -6637,6 +6835,7 @@ void Server::Run()
 		nextTick = now + TICK_INTERVAL;
 		++tick;
 		sendTrades(tradeBook.Tick(now));  // Fallout 4 Online: trades that waited too long
+		extrasTick(now);  // Fallout 4 Online: events, shields running out, the leaderboard and status files
 		{
 			// Companions held for players gone CompanionBook::HOLD are free (a second's lateness is nothing to a 5-minute hold).
 			std::vector<CompanionBook::Change> freed;
@@ -6760,6 +6959,7 @@ void Server::Run()
 			}
 		}
 	}
+	saveLeaderboard();  // Fallout 4 Online
 	// One last try, whatever the wait: the file may be free again by now.
 	if (!saveSession(true)) {
 		log("server: could not save the session when the server stopped; the last save that worked is what it keeps");

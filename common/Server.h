@@ -1,5 +1,6 @@
 #pragma once
 
+#include "OnlineExtras.h"
 #include "Protocol.h"
 #include "Transport.h"
 
@@ -139,6 +140,18 @@ public:
 		// Where the host's bans are kept (common/BanList.h), read at start and written at each change, so a ban outlives
 		// the server. Empty = bans last until the server stops.
 		std::string banFile;
+
+		// Fallout 4 Online (common/OnlineExtras.h). The leaderboard's file (kills, caps, bounties, event wins by player;
+		// empty: kept for this run only), the status file for the website (written every 10 s; empty: none), the scheduled
+		// events (none unless given: the dedicated server gives OnlineExtras::DefaultEvents), and the version the status
+		// file names.
+		std::string                         leaderboardFile;
+		std::string                         statusFile;
+		std::vector<OnlineExtras::EventDef> events;
+		std::string                         onlineVersion;
+		// Spawn protection (OnlineExtras::Shield): a player who joins can't be hurt by other players for a while. Off unless
+		// given (the dedicated server turns it on).
+		bool spawnShield = false;
 	};
 
 	// The refusal of a hello with Options::hostIdentity that isn't the host's own game (no host token, or not from this
