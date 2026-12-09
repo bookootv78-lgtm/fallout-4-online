@@ -542,6 +542,12 @@ namespace AltStart
 		}
 	}
 
+	std::uint32_t StartMarker()
+	{
+		const auto marker = DiamondCityMarker();
+		return marker ? marker->GetFormID() : 0;
+	}
+
 	bool Busy()
 	{
 		return phase != Phase::kOff && phase != Phase::kGrace && phase != Phase::kDone;

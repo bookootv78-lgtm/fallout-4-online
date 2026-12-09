@@ -18,8 +18,10 @@ namespace Downed
 	// through a welcome back into the same one (DownRules::Self::SetRules).
 	void SetRules(const Protocol::SessionRules& a_rules, std::uint64_t a_session);
 
-	// Call every frame. a_withFriends: in a session with at least one other player.
-	void Frame(bool a_withFriends);
+	// Call every frame. a_withFriends: in a session with at least one other player. a_inSession: in a session at all, in
+	// the world and out of the opening. Fallout 4 Online (bRespawn): in a session a lethal hit always downs the player,
+	// and a down nobody helps up ends in a respawn at Diamond City instead of a death (which would load a save).
+	void Frame(bool a_withFriends, bool a_inSession);
 
 	// On the ground: down, or helped and getting up.
 	[[nodiscard]] bool IsDown();

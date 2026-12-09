@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "game/AutoSave.h"
+#include "game/AltStart.h"
 #include "game/AutoSaveRules.h"
 #include "game/DownRules.h"
 #include "game/GameStop.h"
@@ -39,6 +40,14 @@ namespace Downed
 		std::set<std::uint32_t> farHelpLogged;  // friends a help-up from far away was ignored from (ApplyRevive), logged once each
 		Clock::time_point giveUpHeldSince{};
 		bool              giveUpHeld = false;
+		// Fallout 4 Online: respawn instead of a death in a session (Config::respawn; Frame).
+		constexpr auto                   RESPAWN_ALONE_AFTER = std::chrono::seconds(5);  // down with no friend to help
+		bool                             respawnOn = false;      // this frame: a down here ends in a respawn
+		bool                             respawnAlone = false;   // this frame: and nobody could help
+		bool                             respawnAsked = false;   // the give-up key while down: respawn now
+		bool                             respawning = false;     // helped up by ourselves: health and the move once up
+		std::optional<Clock::time_point> downAt;                 // when this down began (for RESPAWN_ALONE_AFTER)
+		std::uint32_t                    respawns = 0;
 		bool              hadFriends = false;       // whether the last frame had friends to help (Frame)
 		bool              friendsGoneTold = false;  // the player was told this down that nobody can help any more
 		std::optional<Clock::time_point> lastSaveAt;  // OnBeforeSave, for the stand-up log
@@ -722,11 +731,21 @@ namespace Downed
 					++cameraTrails;
 					REX::INFO("Downed: the down's first camera read is {:.0f} u from us ({}); the next {} frames' reads follow", away, DrawnFrom(), CAMERA_TRAIL_FRAMES);
 				}
-				Hud::Notify(Text::Format(self.MayCrawl() ? "down.went_down_crawl" : "down.went_down", { { "key", GiveUpKey() } }));
-				// A death loads the newest save, which in a session can be many minutes old: said before it happens.
-				const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(self.GetRules().bleedOut).count();
-				Hud::Notify(Text::Format(AutoSaveRules::DeathWarning({ .wentDown = true }), { { "n", seconds } }));
-				AutoSave::OnWentDown(self.AsksForDownSave(Clock::now()));
+				downAt = Clock::now();
+				if (respawnAlone) {
+					// Fallout 4 Online: nobody here to help: up again in Diamond City in a moment, no save loaded.
+					Hud::Notify(std::format("You're down. You'll get back up in Diamond City in {} seconds", RESPAWN_ALONE_AFTER.count()));
+				} else {
+					Hud::Notify(Text::Format(self.MayCrawl() ? "down.went_down_crawl" : "down.went_down", { { "key", GiveUpKey() } }));
+					if (respawnOn) {
+						Hud::Notify("If nobody helps you up, you'll get back up in Diamond City");
+					} else {
+						// A death loads the newest save, which in a session can be many minutes old: said before it happens.
+						const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(self.GetRules().bleedOut).count();
+						Hud::Notify(Text::Format(AutoSaveRules::DeathWarning({ .wentDown = true }), { { "n", seconds } }));
+					}
+					AutoSave::OnWentDown(self.AsksForDownSave(Clock::now()));
+				}
 			}
 			if (a_step.secondsLeft >= 0) {
 				Hud::Notify(Text::Format("down.seconds_left", { { "n", a_step.secondsLeft } }));
@@ -1005,18 +1024,36 @@ namespace Downed
 		return hooked != 0;
 	}
 
-	void Frame(bool a_withFriends)
+	void Frame(bool a_withFriends, bool a_inSession)
 	{
 		const auto player = Player();
 		if (!player) {
 			return;
 		}
+		respawnOn = a_inSession && Config::Get().respawn;
 		// The rules in force: revive turned off while we are down waits until we are up (DownRules::Self::SetRules).
 		if (!WorldSync::InWorld()) {
 			return;  // a loading screen: nothing of the down changes, and the stand-ins are not there to help
 		}
-		const bool enabled = self.GetRules().revive && a_withFriends;
+		// Friends can help (the host's revive rule); Fallout 4 Online: with respawn on, a lethal hit downs us in any session,
+		// friends or not, so no death ever loads a save mid-session.
+		const bool friendsHelp = self.GetRules().revive && a_withFriends;
+		const bool enabled = friendsHelp || respawnOn;
+		respawnAlone = respawnOn && !friendsHelp;
 		const auto now = Clock::now();
+		// A down that ends in a respawn: alone, after a moment; with friends, once the bleed-out runs out or on the give-up
+		// key. Stood up as a friend's help stands us up; health and the move to Diamond City follow once up.
+		if (respawnOn && self.Now() == DownRules::Self::Phase::kDown && downAt) {
+			const bool due = respawnAsked || (respawnAlone && now - *downAt >= RESPAWN_ALONE_AFTER) || self.BleedOutSecondsLeft(now) <= 1;
+			if (due && self.Revive(now)) {
+				respawning = true;
+				++respawns;
+				REX::INFO("Downed: respawning (alone {}, asked {}; {} so far): standing us up, then to Diamond City", respawnAlone, respawnAsked, respawns);
+			}
+		}
+		if (self.Now() != DownRules::Self::Phase::kDown) {
+			respawnAsked = false;
+		}
 		const bool fighting = player->IsInCombat();
 		// A stand-up while the console is open, or just after it closed, is the player's own command (DownRules::Facts).
 		if (OpenMenus::Open(OpenMenus::Menu::kConsole)) {
@@ -1062,6 +1099,20 @@ namespace Downed
 			}
 		}
 		Apply(player, step);
+		if (respawning && self.Now() == DownRules::Self::Phase::kUp) {
+			respawning = false;
+			downAt.reset();
+			if (const auto values = RE::ActorValue::GetSingleton(); values && values->health) {
+				static_cast<RE::ActorValueOwner&>(*player).RestoreActorValue(*values->health, 100000.0f);
+			}
+			if (const auto marker = AltStart::StartMarker()) {
+				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", marker).c_str());
+				REX::INFO("Downed: respawned: health restored, moved to Diamond City ({:08X})", marker);
+			} else {
+				REX::WARN("Downed: respawned where we fell: Diamond City's marker was not found");
+			}
+			Hud::Notify("You got back up in Diamond City");
+		}
 		// A script's "not essential" left on our character outweighs the flag Apply sets: taken away once it has stood.
 		if (notEssentialLeft.Frame(essential && !Dying(player), essentialOverride, now)) {
 			ClearNotEssential(player);
@@ -1082,11 +1133,13 @@ namespace Downed
 		// The last friend left (or the connection dropped) while down: the down goes on to its clock, said once.
 		if (!self.WaitsForHelp()) {
 			friendsGoneTold = false;
-		} else if (hadFriends && !enabled && !step.wentDown && !friendsGoneTold) {
+		} else if (hadFriends && !friendsHelp && !step.wentDown && !friendsGoneTold) {
 			friendsGoneTold = true;
-			Hud::Notify(Text::Format("down.friends_gone", { { "n", self.BleedOutSecondsLeft(now) } }));
+			if (!respawnOn) {
+				Hud::Notify(Text::Format("down.friends_gone", { { "n", self.BleedOutSecondsLeft(now) } }));
+			}
 		}
-		hadFriends = enabled;
+		hadFriends = friendsHelp;
 
 		// With the teleport key off, Party doesn't see the hold: watch the fallback key here.
 		if (self.WaitsForHelp() && Config::Get().keyTeleport == 0) {
@@ -1094,7 +1147,7 @@ namespace Downed
 			if (held && !giveUpHeld) {
 				giveUpHeldSince = now;
 			} else if (held && now - giveUpHeldSince >= GIVE_UP_HOLD) {
-				self.GiveUp();
+				GiveUp();
 			}
 			giveUpHeld = held;
 		}
@@ -1103,7 +1156,7 @@ namespace Downed
 
 		// Only while up: helping is reset meanwhile, so being down for a moment does not count toward it (the game's own
 		// down of a player a script keeps essential too).
-		HelpFriends(player, enabled && self.Now() == DownRules::Self::Phase::kUp && !facts.dead && !facts.down, fighting, now);
+		HelpFriends(player, friendsHelp && self.Now() == DownRules::Self::Phase::kUp && !facts.dead && !facts.down, fighting, now);
 	}
 
 	void SetRules(const Protocol::SessionRules& a_rules, std::uint64_t a_session)
@@ -1128,6 +1181,10 @@ namespace Downed
 
 	void GiveUp()
 	{
+		if (respawnOn) {
+			respawnAsked = self.Now() == DownRules::Self::Phase::kDown;  // Fallout 4 Online: respawn now instead
+			return;
+		}
 		self.GiveUp();
 	}
 
@@ -1213,6 +1270,9 @@ namespace Downed
 
 	void OnGameLoaded()
 	{
+		respawning = false;
+		respawnAsked = false;
+		downAt.reset();
 		// A save made while down (the flags were cleared for it): without the essential flag the
 		// game would finish the player off. Stand them up instead, as if helped (the next Frame).
 		const auto player = Player();
