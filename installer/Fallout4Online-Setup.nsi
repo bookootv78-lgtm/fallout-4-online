@@ -1,6 +1,7 @@
 ; Fallout 4 Online one-click installer (GPL-3.0, part of the Fallout 4 Online fork of F4Multiplayer).
 ; Built with NSIS (makensis Fallout4Online-Setup.nsi, on Windows or Linux). It installs the mod, a portable
 ; Mod Organizer 2 and the launcher, then starts the launcher's setup, which copies the player's OWN Steam Fallout 4.
+; makensis -DSERVER_ADDRESS=name.duckdns.org:7779 builds the server address in (server.txt beside the launcher).
 ; No Bethesda game file, F4SE or Address Library file is in this installer.
 Unicode true
 SetCompressor /SOLID lzma
@@ -8,7 +9,7 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.4.2"
+  !define VERSION "0.4.3"
 !endif
 !ifndef PAYLOAD
   !define PAYLOAD "payload"
@@ -54,6 +55,17 @@ Section "Fallout 4 Online" SecMain
   AddSize 36000000
   SetOutPath "$INSTDIR"
   File /r "${PAYLOAD}\*.*"
+!ifdef SERVER_ADDRESS
+  ; the group's dedicated server, for the launcher's PLAY ON SERVER button
+  FileOpen $0 "$INSTDIR\server.txt" w
+  FileWrite $0 "# Fallout 4 Online dedicated server: $\"host$\" or $\"host:port$\" (UDP, port 7779 if none)$\r$\n${SERVER_ADDRESS}$\r$\n"
+  FileClose $0
+!else
+  ; no address built in: a template the player fills with Change server... (an existing one is kept)
+  SetOverwrite off
+  File "${PAYLOAD}\..\server.txt"
+  SetOverwrite on
+!endif
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${APP}.exe"
   CreateDirectory "$SMPROGRAMS\${APP}"
@@ -85,6 +97,7 @@ Section "Uninstall"
   Delete "$INSTDIR\NOTICE.md"
   Delete "$INSTDIR\SOURCE.txt"
   Delete "$INSTDIR\launcher-settings.ini"
+  Delete "$INSTDIR\server.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTKEY}"
