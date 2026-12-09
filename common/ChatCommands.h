@@ -89,26 +89,26 @@ namespace ChatCommands
 					continue;
 				}
 				if (entry.adminOnly && !a_caller.admin) {
-					return { { a_caller.id, "[Server] Only the server's admin can do that." } };
+					return { { a_caller.id, "Only the server's admin can do that." } };
 				}
 				return entry.handler(a_caller, args);
 			}
-			return { { a_caller.id, "[Server] Unknown command !" + word + ". Type !help for the list." } };
+			return { { a_caller.id, "Unknown command !" + word + ". Type !help for the list." } };
 		}
 
 		// The commands this caller may use, a few to a line (a chat line holds 160 characters).
 		[[nodiscard]] Replies Help(const Caller& a_caller) const
 		{
 			Replies     out;
-			std::string line = "[Server] Commands:";
+			std::string line = "Commands:";
 			for (const auto& entry : entries) {
 				if (entry.help.empty() || (entry.adminOnly && !a_caller.admin)) {
 					continue;
 				}
-				const auto item = " " + entry.help + ";";
+				const auto item = (line.empty() ? "" : " ") + entry.help + ";";
 				if (line.size() + item.size() > 150) {
 					out.push_back({ a_caller.id, line });
-					line = "[Server]";
+					line.clear();
 				}
 				line += item;
 			}

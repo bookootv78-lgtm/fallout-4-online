@@ -5383,19 +5383,19 @@ void Server::Run()
 		chatCommands.Add("top", "!top [kills|caps|bounties|events]", [&, topLines](const ChatCommands::Caller& a_caller, std::string_view a_args) {
 			if (a_args.empty()) {
 				auto out = topLines(OnlineExtras::Stat::kKills, a_caller.id);
-				out.push_back({ a_caller.id, "[Server] Also: !top caps, !top bounties, !top events. Caps and bounties count from your /stats and /bounty." });
+				out.push_back({ a_caller.id, "Also: !top caps, !top bounties, !top events. Caps and bounties count from your /stats and /bounty." });
 				return out;
 			}
 			const auto stat = OnlineExtras::ParseStat(ChatCommands::Lower(a_args));
 			if (!stat) {
-				return ChatCommands::Replies{ { a_caller.id, "[Server] Try !top kills, !top caps, !top bounties or !top events." } };
+				return ChatCommands::Replies{ { a_caller.id, "Try !top kills, !top caps, !top bounties or !top events." } };
 			}
 			return topLines(*stat, a_caller.id);
 		});
 		chatCommands.Add("me", "!me", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 			const auto* mine = leaderboard.Find(a_caller.identity);
 			if (!mine) {
-				return ChatCommands::Replies{ { a_caller.id, "[Server] You're not on the leaderboard yet." } };
+				return ChatCommands::Replies{ { a_caller.id, "You're not on the leaderboard yet." } };
 			}
 			const auto rank = [&](OnlineExtras::Stat a_stat) {
 				const auto r = leaderboard.Rank(a_caller.identity, a_stat);
