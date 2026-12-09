@@ -263,6 +263,14 @@ TEST("online extras: in a running server, ! commands are answered to the caller 
 	CHECK(Count(Received(f, 1), MT::kChatRelay) == 1);
 	f.fake->Deliver(1, Protocol::Encode(Protocol::ChatLine{ 0, "!top caps" }, MT::kChat));
 	CHECK(AnyHas(ServerLines(Received(f, 1)), "1. Bob (250)"));
+	// The game's own caps report ("!caps N", every few minutes) is answered to nobody and counts.
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(2, Protocol::Encode(Protocol::ChatLine{ 0, "!caps 900" }, MT::kChat));
+	CHECK(Count(Received(f, 2), MT::kChatRelay) == 0);
+	CHECK(Count(Received(f, 1), MT::kChatRelay) == 0);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ChatLine{ 0, "!top caps" }, MT::kChat));
+	CHECK(AnyHas(ServerLines(Received(f, 1)), "1. Bob (900)"));
+	CHECK(!AnyHas(ServerLines(Received(f, 1)), "!caps"));
 }
 
 TEST("online extras: in a running server, spawn protection drops a hit on a joiner, and the leaderboard file is kept")

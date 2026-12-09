@@ -5433,7 +5433,7 @@ void Server::Run()
 		chatCommands.Add("top", "!top [kills|caps|bounties|events]", [&, topLines](const ChatCommands::Caller& a_caller, std::string_view a_args) {
 			if (a_args.empty()) {
 				auto out = topLines(OnlineExtras::Stat::kKills, a_caller.id);
-				out.push_back({ a_caller.id, "Also: !top caps, !top bounties, !top events. Caps and bounties count from your /stats and /bounty." });
+				out.push_back({ a_caller.id, "Also: !top caps, !top bounties, !top events." });
 				return out;
 			}
 			const auto stat = OnlineExtras::ParseStat(ChatCommands::Lower(a_args));
@@ -5461,6 +5461,15 @@ void Server::Run()
 				out.push_back({ a_caller.id, std::move(line) });
 			}
 			return out;
+		});
+		// The game's own report of the caps it holds (src/game/Extras.cpp ReportCaps, every few minutes): no answer, not in !help.
+		chatCommands.Add("caps", "", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) {
+			std::uint32_t caps = 0;
+			const auto [ptr, ec] = std::from_chars(a_args.data(), a_args.data() + a_args.size(), caps);
+			if (ec == std::errc{} && ptr == a_args.data() + a_args.size() && caps <= 10'000'000) {
+				leaderboard.Caps(a_caller.identity, a_caller.name, caps);
+			}
+			return ChatCommands::Replies{};
 		});
 		chatCommands.Add("shield", "!shield", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 			const auto left = shield.Left(a_caller.id, Clock::now());
