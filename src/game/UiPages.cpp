@@ -169,7 +169,7 @@ namespace UiPages
 		// Fallout 4 Online: the chat, trade or server browser page, redrawn when what it shows changes (Frame).
 		struct LivePage
 		{
-			std::function<void()>          show;
+			std::function<void()>          show;  // the page again, on the same page of its list
 			std::function<std::uint64_t()> stamp;
 			std::uint64_t                  last = 0;
 		};
@@ -534,19 +534,6 @@ namespace UiPages
 			}
 		}
 
-		// "Password: k7m2qp9x ..." or "No password ...": the password is the ini's (the server only says one is set).
-		std::string PasswordLine(const Protocol::HostInfo& a_info)
-		{
-			const auto& password = Config::Get().password;
-			if (!a_info.password) {
-				return Text::Get("menu.hc_no_password");
-			}
-			if (inPanel) {
-				return Text::Get("menu.pw_line");  // shown only when asked for (ShowPasswordPage)
-			}
-			return Text::Format("menu.hc_password", { { "password", password.empty() ? std::string{ "?" } : password } });
-		}
-
 		// A made-up password (the box can't take typing): eight letters and digits that can't be mistaken for each other.
 		std::string NewPassword()
 		{
@@ -586,9 +573,9 @@ namespace UiPages
 			return line;
 		}
 
-		// Joins by address on or off from the host controls, after a word on what it means. With no password, one is made up
-		// and the server has it before the port opens, so nobody gets in without one. Going off drops only those who came in
-		// by address.
+		// Joins by address on or off from the host controls, after a word on what it means. Going off drops only those who
+		// came in by address. Fallout 4 Online: no password is made up for it (every game is open; the host still lets each
+		// joiner by address in), which a joiner had no way to know.
 		void ShowDirectConfirm(bool a_on)
 		{
 			const Button back{ Text::Get("menu.back"), [] { ShowHostControls(0); } };
@@ -606,16 +593,7 @@ namespace UiPages
 				}
 				ShowHostControls(0);
 			};
-			Show(Text::Format("menu.direct_confirm", { { "port", Config::Get().port } }), { back, { Text::Get("menu.direct_turn_on"), [open] {
-																								 if (!Config::Get().password.empty()) {
-																									 open();
-																									 return;
-																								 }
-																								 const auto made = NewPassword();
-																								 Config::Mutable().password = made;
-																								 Config::Write("sPassword", made);
-																								 HostDo({ Protocol::HostAction::kSetPassword, 0, 0, made }, open);
-																							 } } });
+			Show(Text::Format("menu.direct_confirm", { { "port", Config::Get().port } }), { back, { Text::Get("menu.direct_turn_on"), open } });
 		}
 
 		// Back to where the password page was opened from.
@@ -700,25 +678,6 @@ namespace UiPages
 					Text::Get("menu.hc_no_password") });
 			}
 			Show({}, std::move(rows));
-		}
-
-		void ShowHostPassword()
-		{
-			if (inPanel) {
-				ShowPasswordPage();
-				return;
-			}
-			const auto info = Session::HostControls();
-			if (!info) {
-				ShowHostControls(0);
-				return;
-			}
-			const auto body = PasswordLine(*info) + "\n" + Text::Get("menu.hc_password_page") + "\n" + Text::Get("menu.settings_saved");
-			std::vector<Button> choices{ { Text::Get("menu.back"), [] { ShowHostControls(0); } }, { Text::Get("menu.hc_new_password"), [] { SetPassword(NewPassword()); } } };
-			if (info->password) {
-				choices.push_back({ Text::Get("menu.hc_remove_password"), [] { SetPassword({}); } });
-			}
-			Show(body, std::move(choices));
 		}
 
 		// The action that kicks or bans a player, then shows a_after.
@@ -1015,13 +974,12 @@ namespace UiPages
 				others += !std::ranges::contains(justRemoved, player.id);
 			}
 			// In the panel, what each row is about shows beside it when chosen.
-			const auto lockLine = Text::Get(info->locked ? "menu.hc_locked" : "menu.hc_open");
 			const auto bansLine = Text::Format("menu.hc_banned", { { "n", info->bans } });
 			const auto status = Session::GetStatus();
 			const auto directLine = status.direct && status.steam ? DirectLine(*info) : std::string{};
 			const auto allowed = AllowList().Ranges().size();
 			const auto allowLine = allowed == 0 ? Text::Get("menu.allow_row_all") : Text::Format("menu.allow_row_n", { { "n", allowed } });
-			(void)lockLine;  // Fallout 4 Online: no lock or password controls, every game is open
+			// Fallout 4 Online: no lock or password controls, every game is open.
 			const auto body = inPanel ? std::string{} :
 			                            bansLine + "\n" + allowLine + (directLine.empty() ? "" : "\n" + directLine);
 			std::vector<Button> entries;
@@ -1051,6 +1009,18 @@ namespace UiPages
 		void ShowJoinByAddress(bool a_reveal);
 		bool chatOnOpen = false;  // the chat key opened the panel: the chat box, not the main page
 		bool browserOnOpen = false;  // online only (bOpenBrowser): the server browser, not the main page
+
+		// The panel's first page: the chat box or the server browser when that is what opened it, else the main page.
+		void ShowOpeningPage()
+		{
+			if (std::exchange(chatOnOpen, false)) {
+				ShowChatInput();
+			} else if (std::exchange(browserOnOpen, false)) {
+				ShowBrowser(0);
+			} else {
+				ShowMain();
+			}
+		}
 
 		void ShowMain()
 		{
@@ -1110,10 +1080,10 @@ namespace UiPages
 		std::string                typedChat;     // the chat line being typed
 		Clock::time_point          tradeOpeningUntil{};  // accepted a trade: "opening" until the server's state comes
 
-		void Live(void (*a_show)(), std::function<std::uint64_t()> a_stamp)
+		void Live(std::function<void()> a_show, std::function<std::uint64_t()> a_stamp)
 		{
 			const auto stamp = a_stamp();
-			livePage = LivePage{ a_show, std::move(a_stamp), stamp };
+			livePage = LivePage{ std::move(a_show), std::move(a_stamp), stamp };
 		}
 
 		std::uint64_t OnlineStamp()
@@ -1239,12 +1209,7 @@ namespace UiPages
 			}
 			const auto body = entries.empty() ? Text::Get("trade.no_items") : Text::Get("trade.items_body");
 			ShowPaged(body, std::move(entries), a_page, ShowTradeItems, { Text::Get("menu.back"), [] { ShowTrade(0); } });
-			Live([] { ShowTradeItems(0); }, OnlineStamp);
-		}
-
-		void ShowTradeRedraw()
-		{
-			ShowTrade(0);
+			Live([a_page] { ShowTradeItems(a_page); }, OnlineStamp);
 		}
 
 		void ShowTrade(std::size_t a_page)
@@ -1253,7 +1218,7 @@ namespace UiPages
 			if (!trade) {
 				if (Clock::now() < tradeOpeningUntil) {
 					Show(Text::Get("trade.opening"), { { Text::Get("menu.back"), ShowMain } });
-					Live(ShowTradeRedraw, OnlineStamp);
+					Live([] { ShowTrade(0); }, OnlineStamp);
 					return;
 				}
 				std::vector<Button> entries;
@@ -1272,7 +1237,7 @@ namespace UiPages
 																													 Online::Cancel();
 																													 ShowMain();
 																												 } } });
-				Live(ShowTradeRedraw, OnlineStamp);
+				Live([] { ShowTrade(0); }, OnlineStamp);
 				return;
 			}
 			const auto ready = [](bool a_confirmed) { return Text::Get(a_confirmed ? "trade.ready" : "trade.not_ready"); };
@@ -1308,12 +1273,7 @@ namespace UiPages
 								   } });
 			}
 			ShowPaged(body, std::move(entries), a_page, ShowTrade, { Text::Get("menu.back"), ShowMain });
-			Live(ShowTradeRedraw, OnlineStamp);
-		}
-
-		void ShowBrowserRedraw()
-		{
-			ShowBrowser(0);
+			Live([a_page] { ShowTrade(a_page); }, OnlineStamp);
 		}
 
 		void ShowBrowser(std::size_t a_page)
@@ -1348,7 +1308,7 @@ namespace UiPages
 			}
 			entries.push_back({ Text::Get("menu.join_by_address"), [] { ShowJoinByAddress(false); }, Text::Get("browser.ip_hint") });
 			ShowPaged(body, std::move(entries), a_page, ShowBrowser, { Text::Get("menu.back"), [] { ShowJoin(0); } });
-			Live(ShowBrowserRedraw, [] { return static_cast<std::uint64_t>(Steam::LobbiesPending()) + 2 * Steam::Lobbies().size(); });
+			Live([a_page] { ShowBrowser(a_page); }, [] { return static_cast<std::uint64_t>(Steam::LobbiesPending()) + 2 * Steam::Lobbies().size(); });
 		}
 
 		// Fallout 4 Online, online only (bOnlineOnly, set by the launcher): once the player is in the world for a moment,
@@ -1358,7 +1318,7 @@ namespace UiPages
 		{
 			static bool              done = false;
 			static Clock::time_point inWorldSince{};
-				const auto&              settings = Config::Get();
+			const auto&              settings = Config::Get();
 			if (done) {
 				return;
 			}
@@ -1850,15 +1810,7 @@ namespace UiPages
 			return;
 		}
 		pendingHost.reset();
-		if (std::exchange(chatOnOpen, false)) {
-			ShowChatInput();
-			return;
-		}
-		if (std::exchange(browserOnOpen, false)) {
-			ShowBrowser(0);
-			return;
-		}
-		ShowMain();
+		ShowOpeningPage();
 	}
 
 	void OpenChat()
@@ -2079,15 +2031,7 @@ namespace UiPages
 		}
 		if (std::exchange(openWaiting, false)) {
 			pendingHost.reset();
-			if (std::exchange(chatOnOpen, false)) {
-				ShowChatInput();
-				return;
-			}
-			if (std::exchange(browserOnOpen, false)) {
-				ShowBrowser(0);
-				return;
-			}
-			ShowMain();
+			ShowOpeningPage();
 			return;  // a press from the page that was up before is stale by now
 		}
 		if (pendingJoin && (Clock::now() >= pendingJoin->deadline || Steam::PresenceUpdates() - pendingJoin->updatesBefore >= pendingJoin->asked)) {

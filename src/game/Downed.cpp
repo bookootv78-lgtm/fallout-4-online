@@ -734,11 +734,11 @@ namespace Downed
 				downAt = Clock::now();
 				if (respawnAlone) {
 					// Fallout 4 Online: nobody here to help: up again in Diamond City in a moment, no save loaded.
-					Hud::Notify(std::format("You're down. You'll get back up in Diamond City in {} seconds", RESPAWN_ALONE_AFTER.count()));
+					Hud::Notify(Text::Format("respawn.alone", { { "n", RESPAWN_ALONE_AFTER.count() } }));
 				} else {
 					Hud::Notify(Text::Format(self.MayCrawl() ? "down.went_down_crawl" : "down.went_down", { { "key", GiveUpKey() } }));
 					if (respawnOn) {
-						Hud::Notify("If nobody helps you up, you'll get back up in Diamond City");
+						Hud::Notify(Text::Get("respawn.if_alone"));
 					} else {
 						// A death loads the newest save, which in a session can be many minutes old: said before it happens.
 						const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(self.GetRules().bleedOut).count();
@@ -832,17 +832,15 @@ namespace Downed
 					}
 				}
 			}
-			// Fallout 4 Online: helping a friend up takes a stimpak.
+			// Fallout 4 Online: helping a friend up takes a stimpak. Counted straight from the inventory (this runs every frame
+			// next to a downed friend; the whole tradable list, named and sorted, was built here each frame before).
 			static Clock::time_point noStimTold{};
 			bool able = a_able;
-			if (able && !near.empty()) {
-				const auto items = Online::Tradables();
-				if (std::ranges::none_of(items, [](const Online::Tradable& a_item) { return a_item.base == STIMPAK && a_item.count > 0; })) {
-					able = false;
-					if (a_now - noStimTold > std::chrono::seconds(10)) {
-						noStimTold = a_now;
-						Hud::Notify("You need a stimpak to help a friend up");
-					}
+			if (able && !near.empty() && Online::Count(STIMPAK) == 0) {
+				able = false;
+				if (a_now - noStimTold > std::chrono::seconds(10)) {
+					noStimTold = a_now;
+					Hud::Notify(Text::Get("online.need_stimpak"));
 				}
 			}
 			const auto step = helper.Frame(able, near, a_now, a_fighting);
@@ -1111,7 +1109,7 @@ namespace Downed
 			} else {
 				REX::WARN("Downed: respawned where we fell: Diamond City's marker was not found");
 			}
-			Hud::Notify("You got back up in Diamond City");
+			Hud::Notify(Text::Get("respawn.done"));
 		}
 		// A script's "not essential" left on our character outweighs the flag Apply sets: taken away once it has stood.
 		if (notEssentialLeft.Frame(essential && !Dying(player), essentialOverride, now)) {

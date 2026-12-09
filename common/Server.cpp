@@ -1908,10 +1908,10 @@ void Server::Run()
 	TradeBook::Book tradeBook;
 	const auto      sendTrades = [&](const std::vector<TradeBook::Out>& a_out) {
 		for (const auto& out : a_out) {
-			for (const auto& [key, other] : players) {
-				if (other.id == out.to && other.welcomed) {
-					send(key, Protocol::Encode(out.msg, Protocol::MessageType::kTradeUpdate), true);
-				}
+			const auto key = keyOfPlayer(out.to);
+			const auto it = key != 0 ? players.find(key) : players.end();
+			if (it != players.end() && it->second.welcomed) {
+				send(key, Protocol::Encode(out.msg, Protocol::MessageType::kTradeUpdate), true);
 			}
 		}
 	};
