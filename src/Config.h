@@ -169,8 +169,9 @@ namespace Config
 		// Fallout 4 Online: in an online session a death never loads a save (which rewinds only your own world while the
 		// session's goes on). A lethal hit downs you; with nobody to help, you get up again in Diamond City (Downed).
 		bool        respawn = true;
-		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F9 by default.
-		std::uint32_t keyPhoto = 0x78;
+		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F11 by default (it was F9, the game's own quickload,
+		// which could load a save instead).
+		std::uint32_t keyPhoto = 0x7A;
 		// Fallout 4 Online's launcher: online only. Once the player is in the world the mod hosts (bHost) or opens the
 		// server browser (bOpenBrowser) on its own, and says how to open the menu.
 		bool        onlineOnly = false;

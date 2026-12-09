@@ -438,6 +438,8 @@ namespace Fallout4Online
 			// 0.4.0's new defaults, over the old ones the game wrote at its first start (a value the player changed stays).
 			if (Regex.IsMatch(old, @"(?m)^\s*iBleedOutSeconds\s*=\s*45\s*$")) values["iBleedOutSeconds"] = "30";
 			if (Regex.IsMatch(old, @"(?m)^\s*iGroupDifficulty\s*=\s*0\s*$")) values["iGroupDifficulty"] = "25";
+			// Photo mode moved off F9 (the game's own quickload) to F11; a key the player changed stays.
+			if (Regex.IsMatch(old, @"(?m)^\s*iKeyPhoto\s*=\s*78\s*$")) values["iKeyPhoto"] = "7A";
 			var lines = File.Exists(ModIni) ? new List<string>(File.ReadAllLines(ModIni)) : new List<string> { "# F4Multiplayer settings (the game adds the rest on its first start)" };
 			foreach (var pair in values) {
 				bool found = false;
