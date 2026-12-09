@@ -215,7 +215,7 @@ namespace Fallout4Online
 		bool Ready()
 		{
 			return File.Exists(Path.Combine(GameDir, "Fallout4.exe")) && File.Exists(Path.Combine(GameDir, "f4se_loader.exe")) && File.Exists(Path.Combine(GameDir, F4SE_DLL))
-				&& File.Exists(Path.Combine(AddressDir, ADDRESS_BIN)) && MissingExtra() == null;
+				&& File.Exists(Path.Combine(AddressDir, ADDRESS_BIN)) && unpacking == null && MissingExtra() == null;
 		}
 
 		// The one button: Connect when everything is there, otherwise it runs (or shows) the setup.
@@ -223,7 +223,7 @@ namespace Fallout4Online
 		{
 			bool ready = Ready();
 			if (ready) { mainButton.Text = "CONNECT TO SERVER"; mainButton.Enabled = true; }
-			else if (copying) { mainButton.Text = "SETTING UP..."; mainButton.Enabled = false; }
+			else if (copying || unpacking != null) { mainButton.Text = "SETTING UP..."; mainButton.Enabled = false; }
 			else if (setupRunning) { mainButton.Text = "WAITING FOR DOWNLOADS..."; mainButton.Enabled = false; }
 			else { mainButton.Text = "FINISH SETUP"; mainButton.Enabled = true; }
 			setupButton.Visible = !ready && setupButton.Text == PICK_TEXT;
@@ -552,7 +552,13 @@ namespace Fallout4Online
 				setupButton.Visible = true;
 				return;
 			}
-			LookForExtras();
+			if (unpacking != null) {
+				setup.Text = "Installing " + unpacking + " from your Downloads (a big one can take a few minutes)...";
+				setup.ForeColor = GOLD;
+				setupButton.Visible = false;
+				return;
+			}
+			if (LookForExtras()) { SetupStep(); return; }
 			var next = MissingExtra();
 			if (next != null) {
 				int step = 4 + Array.IndexOf(EXTRAS, next);
@@ -569,6 +575,7 @@ namespace Fallout4Online
 
 		static int StepCount { get { return 3 + EXTRAS.Length; } }
 		readonly HashSet<string> openedExtra = new HashSet<string>();
+		volatile string unpacking;  // the extra being unpacked on a worker thread (a 2 GB archive takes minutes)
 
 		bool HasExtra(Extra a_extra)
 		{
@@ -585,10 +592,11 @@ namespace Fallout4Online
 		}
 
 		// New archives in Downloads whose names look like a missing extra's (Nexus names a download after the mod and its id).
-		void LookForExtras()
+		// Unpacks the first one it finds on a worker thread and says so (true); false: nothing new to take.
+		bool LookForExtras()
 		{
 			var folder = DownloadsFolder();
-			if (!Directory.Exists(folder) || !File.Exists(SevenZip)) return;
+			if (!Directory.Exists(folder) || !File.Exists(SevenZip)) return false;
 			foreach (var file in Directory.GetFiles(folder)) {
 				var ext = Path.GetExtension(file).ToLowerInvariant();
 				if (ext != ".7z" && ext != ".zip") continue;
@@ -600,10 +608,18 @@ namespace Fallout4Online
 					if (!match) continue;
 					DateTime seen, written = File.GetLastWriteTimeUtc(file);
 					if (looked.TryGetValue(file, out seen) && seen == written) continue;
+					// Chrome and Edge write to a .crdownload/.partial first: an archive with its final name is complete.
 					looked[file] = written;
-					TakeExtra(file, extra);
+					var archive = file; var which = extra;
+					unpacking = extra.Folder;
+					var worker = new Thread(() => {
+						try { TakeExtra(archive, which); } finally { unpacking = null; }
+					}) { IsBackground = true };
+					worker.Start();
+					return true;
 				}
 			}
+			return false;
 		}
 
 		// Unpacks the archive and copies into MO2\mods\<extra> each folder that holds one of its plugins (or, for an F4SE
@@ -630,8 +646,13 @@ namespace Fallout4Online
 						dir = plugins.Parent.Parent.FullName;
 					if (!roots.Contains(dir)) roots.Add(dir);
 				}
+				// Copied beside the mod's folder first and renamed when complete, so a copy cut short never looks installed.
 				var target = Path.Combine(Mo2, @"mods\" + a_extra.Folder);
-				foreach (var dir in roots) CopyTree(dir, target);
+				var partial = target + ".installing";
+				if (Directory.Exists(partial)) Directory.Delete(partial, true);
+				foreach (var dir in roots) CopyTree(dir, partial);
+				if (Directory.Exists(target)) Directory.Delete(target, true);
+				Directory.Move(partial, target);
 				return HasExtra(a_extra);
 			} catch {
 				return false;
@@ -640,13 +661,16 @@ namespace Fallout4Online
 			}
 		}
 
+		// Moves (or copies, across drives) a folder's files into another; the source is a temporary unpack.
 		static void CopyTree(string a_from, string a_to)
 		{
 			Directory.CreateDirectory(a_to);
 			foreach (var file in Directory.GetFiles(a_from)) {
 				var name = Path.GetFileName(file);
 				if (name.Equals("fomod", StringComparison.OrdinalIgnoreCase)) continue;
-				File.Copy(file, Path.Combine(a_to, name), true);
+				var to = Path.Combine(a_to, name);
+				if (File.Exists(to)) File.Delete(to);
+				try { File.Move(file, to); } catch (IOException) { File.Copy(file, to, true); }  // a move is instant on the same drive
 			}
 			foreach (var dir in Directory.GetDirectories(a_from)) {
 				var name = Path.GetFileName(dir);
@@ -747,6 +771,7 @@ namespace Fallout4Online
 		{
 			using (var pick = new OpenFileDialog { Title = "Pick the download (.7z or .zip)", Filter = "Archives (*.7z;*.zip)|*.7z;*.zip" }) {
 				if (pick.ShowDialog(this) != DialogResult.OK) return;
+				if (unpacking != null) return;
 				bool took = TakeFrom(pick.FileName, true, true);
 				var extra = MissingExtra();
 				if (!took && extra != null) took = TakeExtra(pick.FileName, extra);
