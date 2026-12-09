@@ -26,6 +26,11 @@ namespace Fallout4Online
 		[STAThread]
 		static void Main(string[] a_args)
 		{
+			// 0.4.6: anything that goes wrong is written to launcher-log.txt beside the exe and shown, never a silent exit.
+			AppDomain.CurrentDomain.UnhandledException += (s, e) => Fail(e.ExceptionObject as Exception);
+			Application.ThreadException += (s, e) => Fail(e.Exception);
+			Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+			Log("start v0.4.6, args: " + string.Join(" ", a_args));
 			Application.EnableVisualStyles();
 			Application.SetCompatibleTextRenderingDefault(false);
 			bool setup = false, menu = (Control.ModifierKeys & Keys.Shift) != 0;  // hold Shift (or --menu) to stay in the launcher
@@ -33,7 +38,22 @@ namespace Fallout4Online
 				if (arg.Equals("--setup", StringComparison.OrdinalIgnoreCase)) setup = true;
 				if (arg.Equals("--menu", StringComparison.OrdinalIgnoreCase)) menu = true;
 			}
-			Application.Run(new MainForm(setup, !menu));
+			try { Application.Run(new MainForm(setup, !menu)); }
+			catch (Exception e) { Fail(e); }
+		}
+
+		internal static void Log(string a_line)
+		{
+			try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "launcher-log.txt"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + a_line + "\r\n"); }
+			catch { }
+		}
+
+		static void Fail(Exception a_error)
+		{
+			Log("ERROR " + a_error);
+			try { MessageBox.Show("The Fallout 4 Online launcher hit an error and has to close:\r\n\r\n" + (a_error == null ? "unknown" : a_error.Message) + "\r\n\r\nThe details are in launcher-log.txt next to the launcher.", "Fallout 4 Online"); }
+			catch { }
+			Environment.Exit(1);
 		}
 	}
 
@@ -163,6 +183,8 @@ namespace Fallout4Online
 			Refresh2();
 			UpdateMain();
 			Shown += delegate {
+				var missing = MissingExtra();
+				Program.Log("window shown; ready: " + Ready() + (missing == null ? "" : ", first missing mod: " + missing.Folder));
 				if (autoConnect && Ready()) AutoConnect();
 				else if (a_autoSetup || autoConnect) { StartSetup(false); UpdateMain(); }
 			};
@@ -378,10 +400,12 @@ namespace Fallout4Online
 				FixGameIni();
 				WriteModIni(a_mode);
 				var start = new ProcessStartInfo(Path.Combine(Mo2, "ModOrganizer.exe"), "\"moshortcut://:F4SE\"") { WorkingDirectory = Mo2, WindowStyle = ProcessWindowStyle.Minimized, UseShellExecute = true };
+				Program.Log("starting the game through MO2 (" + a_mode + ")");
 				Process.Start(start);
 				WindowState = FormWindowState.Minimized;
 				return true;
 			} catch (Exception e) {
+				Program.Log("could not start the game: " + e);
 				MessageBox.Show(this, "Could not start the game: " + e.Message, Text);
 				return false;
 			}
@@ -618,8 +642,11 @@ namespace Fallout4Online
 					looked[file] = written;
 					var archive = file; var which = extra;
 					unpacking = extra.Folder;
+					Program.Log("installing " + extra.Folder + " from " + Path.GetFileName(file));
 					var worker = new Thread(() => {
-						try { TakeExtra(archive, which); } finally { unpacking = null; }
+						try { Program.Log(which.Folder + (TakeExtra(archive, which) ? ": installed" : ": not installed (see above)")); }
+						catch (Exception e) { Program.Log(which.Folder + ": " + e); }
+						finally { unpacking = null; }
 					}) { IsBackground = true };
 					worker.Start();
 					return true;
@@ -644,7 +671,7 @@ namespace Fallout4Online
 				if (wanted.Count == 0) wanted.Add(a_extra.Marker);
 				foreach (var want in wanted) {
 					var found = Directory.GetFiles(temp, want, SearchOption.AllDirectories);
-					if (found.Length == 0) return false;
+					if (found.Length == 0) { Program.Log(a_extra.Folder + ": " + want + " isn't in " + Path.GetFileName(a_archive)); return false; }
 					var dir = Path.GetDirectoryName(found[0]);
 					// An F4SE plugin sits in <root>\F4SE\Plugins: the mod's root is two folders up.
 					var plugins = new DirectoryInfo(dir);
@@ -660,7 +687,8 @@ namespace Fallout4Online
 				if (Directory.Exists(target)) Directory.Delete(target, true);
 				Directory.Move(partial, target);
 				return HasExtra(a_extra);
-			} catch {
+			} catch (Exception e) {
+				Program.Log(a_extra.Folder + ": " + e);
 				return false;
 			} finally {
 				try { Directory.Delete(temp, true); } catch { }
