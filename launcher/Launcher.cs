@@ -43,7 +43,6 @@ namespace Fallout4Online
 		string Mo2 { get { return Path.Combine(root, "MO2"); } }
 		string GameDir { get { return Path.Combine(root, "Game"); } }
 		string ModIni { get { return Path.Combine(Mo2, @"overwrite\F4SE\Plugins\F4Multiplayer.ini"); } }
-				string Settings { get { return Path.Combine(root, "launcher-settings.ini"); } }
 		const string PROFILE = "Fallout 4 Online";
 		const string VERSION = "0.4.5";
 		static readonly string[] MODS = { "Fallout 4 Online", "Address Library for F4SE Plugins" };  // top wins in MO2
@@ -115,7 +114,7 @@ namespace Fallout4Online
 			setupButton.BackColor = PANEL;
 			setupButton.ForeColor = TEXT;
 			setupButton.Font = new Font("Segoe UI", 9f);
-			setupButton.Click += delegate { if (setupButton.Text == PICK_TEXT) PickDownload(); else StartSetup(true); };
+			setupButton.Click += delegate { if (setupButton.Text == PICK_TEXT) PickDownload(); else StartSetup(); };
 			Controls.Add(setupButton);
 
 			int x = 40;
@@ -140,7 +139,7 @@ namespace Fallout4Online
 			UpdateMain();
 			Shown += delegate {
 				if (autoConnect && Ready()) AutoConnect();
-				else if (a_autoSetup || autoConnect) { StartSetup(false); UpdateMain(); }
+				else if (a_autoSetup || autoConnect) { StartSetup(); UpdateMain(); }
 			};
 		}
 
@@ -234,14 +233,14 @@ namespace Fallout4Online
 				}
 				return;
 			}
-			if (Launch(Mode.Server)) Close();
+			if (Launch()) Close();
 			else { Opacity = 1; ShowInTaskbar = true; }
 		}
 
 		void MainClick()
 		{
 			if (Ready()) JoinServer();
-			else StartSetup(true);
+			else StartSetup();
 			UpdateMain();
 		}
 
@@ -272,27 +271,12 @@ namespace Fallout4Online
 
 		// ---- settings ----
 
-		static Dictionary<string, string> ReadKeys(string a_file)
-		{
-			var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-			if (!File.Exists(a_file)) return values;
-			foreach (var line in File.ReadAllLines(a_file)) {
-				int at = line.IndexOf('=');
-				if (at > 0) values[line.Substring(0, at).Trim()] = line.Substring(at + 1).Trim();
-			}
-			return values;
-		}
-
 		static string Clean(string a_text)
 		{
 			var sb = new StringBuilder();
 			foreach (char c in a_text.Trim()) if (c >= ' ' && c != '=' && c != '\r' && c != '\n') sb.Append(c);
 			return sb.ToString();
 		}
-
-		// ---- launch ----
-
-		enum Mode { Host, Browse, Server }
 
 		// ---- the dedicated server ----
 
@@ -319,7 +303,7 @@ namespace Fallout4Online
 		void JoinServer()
 		{
 			if (ServerAddress().Length == 0 && !AskServer()) return;
-			Launch(Mode.Server);
+			Launch();
 		}
 
 		bool AskServer()
@@ -345,13 +329,15 @@ namespace Fallout4Online
 			return false;
 		}
 
-		bool Launch(Mode a_mode)
+		// ---- launch ----
+
+		bool Launch()
 		{
 			try {
 				if (!File.Exists(Path.Combine(GameDir, "f4se_loader.exe"))) { MessageBox.Show(this, setup.Text, Text); return false; }
 				FixMo2();
 				FixGameIni();
-				WriteModIni(a_mode);
+				WriteModIni();
 				var start = new ProcessStartInfo(Path.Combine(Mo2, "ModOrganizer.exe"), "\"moshortcut://:F4SE\"") { WorkingDirectory = Mo2, WindowStyle = ProcessWindowStyle.Minimized, UseShellExecute = true };
 				Process.Start(start);
 				WindowState = FormWindowState.Minimized;
@@ -424,7 +410,7 @@ namespace Fallout4Online
 					var target = Path.Combine(saves, name + ".fos");
 					if (Path.GetFullPath(pick.FileName).Equals(Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase)) return;
 					File.Copy(pick.FileName, target, true);
-					File.SetLastWriteTime(target, DateTime.Now);  // the newest save: it loads on the next PLAY ON SERVER, HOST or BROWSE GAMES
+					File.SetLastWriteTime(target, DateTime.Now);  // the newest save: it loads on the next CONNECT TO SERVER
 					var cosave = Path.ChangeExtension(pick.FileName, ".f4se");
 					if (File.Exists(cosave)) File.Copy(cosave, Path.Combine(saves, name + ".f4se"), true);
 					MessageBox.Show(this, "Copied. Your original save was not changed.\r\nIt loads the next time you start the game from this launcher.\r\n\r\n" +
@@ -435,27 +421,18 @@ namespace Fallout4Online
 			}
 		}
 
-		void WriteModIni(Mode a_mode)
+		// The mod's ini for the next start: online only, straight into the world, connected to the group's server. (Hosting
+		// and the server browser are in the game's own menu, F1; the launcher's HOST and BROWSE buttons went in 0.4.4.)
+		void WriteModIni()
 		{
 			var values = new Dictionary<string, string>();
-			// 0.3.1 wrote the name typed in the launcher: from 0.3.2 the Steam name (empty), once; a name set in game stays.
-			if (File.Exists(Settings)) {
-				values["sPlayerName"] = "";
-				try { File.Delete(Settings); } catch { }
-			}
 			values["bAutoStart"] = "true";
 			values["bOnlineOnly"] = "true";
-			values["bHost"] = a_mode == Mode.Host ? "true" : "false";
-			values["sJoinCode"] = "";
-			// PLAY ON SERVER: the game connects to this address over direct UDP as soon as it starts (Session.cpp), whatever
-			// sTransport says; HOST and BROWSE GAMES clear it so they go through Steam as before.
-			values["sServerAddress"] = a_mode == Mode.Server ? ServerAddress() : "";
+			values["bHost"] = "false";
+			// The game connects to this address over direct UDP as soon as it starts (Session.cpp), whatever sTransport says.
+			values["sServerAddress"] = ServerAddress();
 			values["sPassword"] = "";
-			values["bOpenBrowser"] = a_mode == Mode.Browse ? "true" : "false";
-			if (a_mode == Mode.Host) {
-				values["bPublicLobby"] = "true";
-				values["sLobbyName"] = "";
-			}
+			values["bOpenBrowser"] = "false";
 			Directory.CreateDirectory(Path.GetDirectoryName(ModIni));
 			var old = File.Exists(ModIni) ? File.ReadAllText(ModIni) : "";
 			// 0.4.0's new defaults, over the old ones the game wrote at its first start (a value the player changed stays).
@@ -490,7 +467,7 @@ namespace Fallout4Online
 		string AddressDir { get { return Path.Combine(Mo2, @"mods\Address Library for F4SE Plugins\F4SE\Plugins"); } }
 		string SevenZip { get { return Path.Combine(root, @"tools\7za.exe"); } }
 
-		void StartSetup(bool a_clicked)
+		void StartSetup()
 		{
 			if (copying) return;
 			setupRunning = true;
