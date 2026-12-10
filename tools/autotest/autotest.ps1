@@ -312,6 +312,11 @@ try {
 		if ($hasOnline) { Check 'no fast travel on the server' $noTravel } else { Skip 'no fast travel on the server' 'older plugin' }
 		$log = Read-Text $pluginLog
 		Check 'main menu skipped' ($log -notmatch 'main menu is still up after') "launch file: $((Read-Text $launchFile).Trim())"
+		# The fast start puts a new character in Diamond City's market (a plugin with that start logs where it landed).
+		$market = [regex]::Match($log, 'AltStart: really in Diamond City after .*?worldspace ([0-9A-F]{8})')
+		if ($log -match 'AltStart: the market was not reached') { Check 'starts inside the Diamond City market' $false 'the log says the market was not reached (the gate outside was used)' }
+		elseif ($market.Success) { Check 'starts inside the Diamond City market' ($market.Groups[1].Value -ne '0000003C') $market.Value }
+		else { Skip 'starts inside the Diamond City market' 'no market line in the log (older plugin, or not a new character)' }
 		$myId = [int](Field $netLine 'id')
 		$hash = Field $netLine 'hash'
 
