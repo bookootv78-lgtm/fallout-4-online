@@ -979,13 +979,30 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "respawn.if_alone", {}, "If nobody helps you up, you'll get back up at the nearest place you found" },
 		{ "online.need_stimpak", {}, "You need a stimpak to help a friend up" },
 		{ "respawn.done", {}, "You got back up at the nearest place you found" },
+		{ "tips.welcome_title", {}, "Welcome to Fallout 4 Online" },
+		{ "tips.welcome_body", { { "key", "X" } }, "You're in Diamond City on a shared server. A few rules first:\n\n- Dying costs you. You start over in Diamond City in basic clothes, your gear stays where you fell for anyone to take, and your perks and S.P.E.C.I.A.L. reset (you keep your level and spend the points again). Your followers go free too.\n- No fast travel. You walk everywhere.\n- PvP only between players who both typed !pvp on. Knock down someone who wasn't fighting back and you're wanted for 30 minutes.\n- Each follower has one owner on the server. If yours dies, you can never recruit them again.\n- People only know what they saw. Crimes in front of witnesses spread through town.\n\nPress X to chat and type !help for the server's commands. Short tips will pop up as you play." },
+		{ "tips.welcome_ok", {}, "Got it" },
+		{ "tips.welcome_stop", {}, "No more tips" },
+		{ "tips.market", {}, "Tip: Diamond City's market sells ammo, armor and aid, and Doctor Sun heals. Sell junk you don't need for caps." },
+		{ "tips.story", {}, "Tip: Your story is your own here. Open the Pip-Boy, Data > Quests, pick a quest and follow its marker on your compass." },
+		{ "tips.chat", { { "key", "X" } }, "Tip: Press X to chat. Type !help for server commands, !me for your stats, !top for the leaderboard." },
+		{ "tips.leave_town", {}, "Tip: You're out in the Commonwealth. There's no fast travel here, so plan your trips and stay on the roads while you're low level." },
+		{ "tips.fight", {}, "Tip: Heal with stimpaks (Pip-Boy, Inv > Aid). If you go down, another player with a stimpak can help you up." },
+		{ "tips.hurt", {}, "Tip: Low health! Use a stimpak now. Dying resets your perks and leaves your gear where you fell." },
+		{ "tips.follower", {}, "Tip: A follower is yours alone on this server. Keep them alive: if they die you can never recruit them again." },
+		{ "tips.player_near", { { "key", "X" } }, "Tip: Another player is near. They can only hurt you if you both typed !pvp on. Say hi with X." },
+		{ "tips.level_up", {}, "Tip: Level up! Spend your points in the Pip-Boy (Stat). If you die, your perks reset but your level stays." },
+		{ "tips.witnesses", {}, "Tip: People only know what they saw. Attack or kill in front of witnesses and word spreads through town." },
+		{ "tips.last", {}, "Tip: More tips show as new things happen. Type /tips off in chat to stop them, or /tips to see them all again." },
+		{ "tips.off", {}, "Tips off. Type /tips in chat to see them again." },
+		{ "tips.on", {}, "Tips on: you'll see them all again, starting with the welcome." },
 		{ "extras.no_bounty", {}, "No bounty around here right now: try again somewhere with enemies nearby" },
 		{ "extras.challenge", { { "target", "X" }, { "done", "X" }, { "caps", "X" } }, "Weekly challenge: kill X enemies in co-op (X / X), reward X caps" },
 		{ "extras.challenge_taken", { { "target", "X" }, { "done", "X" } }, "Weekly challenge: kill X enemies in co-op (X / X), done: reward taken" },
 		{ "extras.challenge_done", { { "caps", "X" } }, "Weekly challenge done: X caps" },
 		{ "extras.preset_set", { { "preset", "X" } }, "Rules set to X: used from the next time you host" },
 		{ "extras.presets", {}, "Presets: /preset casual, /preset normal, /preset hard" },
-		{ "extras.commands", {}, "Commands: /stats /quests /bounty /need /greed /pass /challenge /preset casual|normal|hard /photo" },
+		{ "extras.commands", {}, "Commands: /stats /quests /bounty /need /greed /pass /challenge /preset casual|normal|hard /photo /tips" },
 	};
 
 	English english;
@@ -1088,7 +1105,7 @@ TEST("text: every language file holds only the mod's keys, with the placeholders
 		for (const auto& [key, ignored] : placeholders) {
 			// Fallout 4 Online's texts are English only for now: other languages show them in English (en-gb has them).
 			const bool online = key.starts_with("chat.") || key.starts_with("trade.") || key.starts_with("browser.") || key.starts_with("online.") ||
-			                    key.starts_with("about.") || key.starts_with("start.") || key.starts_with("respawn.") || key.starts_with("extras.") ||
+			                    key.starts_with("about.") || key.starts_with("start.") || key.starts_with("respawn.") || key.starts_with("extras.") || key.starts_with("tips.") ||
 			                    key == "menu.kb_chat";
 			if (!table.contains(key) && (!online || file.stem() == "en-gb")) {
 				Test::Fail(__FILE__, __LINE__, std::format("{}: lacks the key '{}'", name, key));

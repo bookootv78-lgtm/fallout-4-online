@@ -6,6 +6,7 @@
 #include "game/Online.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
+#include "game/Tips.h"
 #include "net/Session.h"
 
 #include <ShlObj.h>
@@ -373,6 +374,8 @@ namespace Extras
 			Preset(arg);
 		} else if (word == "photo") {
 			TogglePhoto();
+		} else if (word == "tips") {
+			Tips::Command(arg);
 		} else {
 			Hud::Notify(Text::Get("extras.commands"));
 		}
