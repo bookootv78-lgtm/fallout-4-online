@@ -6067,6 +6067,10 @@ namespace Protocol
 		kOwner = 1,  // playerId's companion, and they are here
 		kHeld = 2,   // playerId's, and they left: kept for them until the hold is up, then free
 		kFull = 3,   // to the reporter alone: refused, they have as many companions as the server keeps for one player
+		// Fallout 4 Online (a public server, Server::Options::companionFallAfter): they fell while someone's companion:
+		// nobody's (playerId 0) until the daily reset, and never again the one who lost them. A game that holds them
+		// dismisses its copy, as a refused recruit's.
+		kFallen = 4,
 	};
 
 	struct CompanionOwner
@@ -6115,12 +6119,12 @@ namespace Protocol
 		msg.refId = r.U32();
 		msg.playerId = r.U32();
 		const auto state = r.U8();
-		if (!r.Ok() || !r.AtEnd() || state > std::to_underlying(CompanionState::kFull) || !IsActorRef(msg.refId)) {
+		if (!r.Ok() || !r.AtEnd() || state > std::to_underlying(CompanionState::kFallen) || !IsActorRef(msg.refId)) {
 			return std::nullopt;
 		}
 		msg.state = static_cast<CompanionState>(state);
 		// Nobody's and a full reporter's name no owner; an owner's and a held one's name one.
-		if ((msg.state == CompanionState::kFree || msg.state == CompanionState::kFull) != (msg.playerId == 0)) {
+		if ((msg.state == CompanionState::kFree || msg.state == CompanionState::kFull || msg.state == CompanionState::kFallen) != (msg.playerId == 0)) {
 			return std::nullopt;
 		}
 		return msg;

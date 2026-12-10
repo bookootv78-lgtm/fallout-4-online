@@ -339,18 +339,18 @@ TEST("online server: a companion who fell is lost for good to its owner, and nob
 	changes.clear();
 	CHECK(book.Lose(PIPER, changes) == 0xA1u);
 	REQUIRE(changes.size() == 1);
-	CHECK((changes[0].refId == PIPER && changes[0].playerId == 0 && changes[0].state == Protocol::CompanionState::kHeld));
+	CHECK((changes[0].refId == PIPER && changes[0].playerId == 0 && changes[0].state == Protocol::CompanionState::kFallen));
 	// Nobody now, Alice least of all.
 	for (const auto [player, identity] : { std::pair{ 2u, 0xB2ull }, std::pair{ 1u, 0xA1ull } }) {
 		const auto answer = book.Recruit(PIPER, player, identity, now, changes);
-		CHECK((answer.playerId == 0 && answer.state == Protocol::CompanionState::kHeld));
+		CHECK((answer.playerId == 0 && answer.state == Protocol::CompanionState::kFallen));
 	}
 	CHECK(book.All().size() == 1);
 	CHECK(book.Lose(DOGMEAT, changes) == 0u);  // nobody's: nothing to lose
 	// The reset: Bob may, Alice never.
 	changes.clear();
 	CHECK(book.Unlock(changes) == 1u);
-	CHECK(book.Recruit(PIPER, 1, 0xA1, now, changes).state == Protocol::CompanionState::kHeld);
+	CHECK(book.Recruit(PIPER, 1, 0xA1, now, changes).state == Protocol::CompanionState::kFallen);
 	CHECK(book.Recruit(PIPER, 2, 0xB2, now, changes).state == Protocol::CompanionState::kOwner);
 	CHECK(book.LostBy(0xA1, PIPER));
 	CHECK(!book.LostBy(0xB2, PIPER));
