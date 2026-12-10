@@ -21,6 +21,11 @@
 //                                                       00A00000; give each flooding bot its own) killed, looted
 //                                                       (one taken from each), picked up or claimed, 10 a send (300 a second;
 //                                                       claims 32 a packet), to show the server's per-player shares hold)
+//           [--chat TEXT]  (Fallout 4 Online: says TEXT in text chat once welcomed; every chat line heard is printed "chat: player N: text")
+//           [--trader CAPS]  (Fallout 4 Online: says yes to any trade asked of it, offers CAPS caps, confirms once the other did,
+//                             and answers the server's take as done; prints "trade: ..." for each step)
+//           [--hit-delay SECONDS]  (with --hit-player: the hit goes that long after the player is in, not at once)
+//           [--trade-with PLAYERID]  (with --trader: asks that player to trade once they are in)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
 //                               show the server keeps its world-state budget across rejoins)
 //
@@ -158,6 +163,14 @@ int main(int argc, char* argv[])
 	std::uint32_t floodCount = 0;
 	std::uint32_t floodSent = 0;
 	int           rejoins = 0;  // --rejoin-loop: joins still to make after this one
+	std::string   chatText;     // --chat
+	std::int64_t  traderCaps = -1;  // --trader: caps offered (-1: trades are not answered)
+	int           traderConfirms = 0;   // confirmations sent in this trade (an offer resets both sides')
+	std::uint32_t tradeWith = 0;        // --trade-with
+	int           hitDelay = 0;         // --hit-delay
+	std::optional<std::chrono::steady_clock::time_point> hitAt;  // when the delayed hit goes
+	bool          tradeAsked = false;
+	bool          tradeOffered = false;
 	int           worldStates = 0;
 
 	if (argc % 2 == 0) {
@@ -294,6 +307,14 @@ int main(int argc, char* argv[])
 			const auto from = colon != std::string_view::npos ? value.find(':', colon + 1) : std::string_view::npos;
 			ok = colon != std::string_view::npos && flood != Flood::kNone && ParseNumber(value.substr(colon + 1, from == std::string_view::npos ? std::string_view::npos : from - colon - 1), floodCount) &&
 			     (from == std::string_view::npos || ParseNumber(value.substr(from + 1), floodFrom, 16));
+		} else if (key == "--chat") {
+			chatText = value;
+		} else if (key == "--hit-delay") {
+			ok = ParseNumber(value, hitDelay) && hitDelay >= 0 && hitDelay <= 3600;
+		} else if (key == "--trade-with") {
+			ok = ParseNumber(value, tradeWith) && tradeWith > 0;
+		} else if (key == "--trader") {
+			ok = ParseNumber(value, traderCaps) && traderCaps >= 0 && traderCaps <= Protocol::MAX_TRADE_CAPS;
 		} else if (key == "--rejoin-loop") {
 			ok = ParseNumber(value, rejoins) && rejoins >= 0;
 		} else {
@@ -369,6 +390,9 @@ int main(int argc, char* argv[])
 								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
 							}
 							Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
+							if (!chatText.empty()) {
+								Net::Send(peer, Protocol::Encode(Protocol::ChatLine{ 0, chatText }, Protocol::MessageType::kChat), true);
+							}
 							if (reviveTarget) {
 								Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
 							}
@@ -418,6 +442,59 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kChatRelay:
+						if (const auto msg = Protocol::DecodeChatLine(data)) {
+							std::cout << "chat: player " << msg->playerId << ": " << msg->text << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kTradeUpdate:
+						if (const auto msg = Protocol::DecodeTradeMsg(data)) {
+							using Op = Protocol::TradeOp;
+							const auto send = [&](Protocol::TradeMsg a_msg) { Net::Send(peer, Protocol::Encode(a_msg, Protocol::MessageType::kTrade), true); };
+							switch (msg->op) {
+							case Op::kAsked:
+								std::cout << "trade: asked by player " << msg->otherId << std::endl;
+								if (traderCaps >= 0) {
+									traderConfirms = 0;
+									tradeOffered = true;
+									send({ .op = Op::kAccept, .tradeId = msg->tradeId });
+									send({ .op = Op::kOffer, .tradeId = msg->tradeId, .caps = static_cast<std::uint32_t>(traderCaps) });
+								}
+								break;
+							case Op::kState:
+								std::cout << "trade: state caps " << msg->caps << " their caps " << msg->theirCaps << " their items " << msg->theirs.size()
+										  << ((msg->flags & Protocol::TradeMsg::kTheirsConfirmed) ? " (they confirmed)" : "") << std::endl;
+								if (traderCaps >= 0 && !tradeOffered) {
+									tradeOffered = true;
+									send({ .op = Op::kOffer, .tradeId = msg->tradeId, .caps = static_cast<std::uint32_t>(traderCaps) });
+								}
+								// The one who asked confirms first; the one asked, once the other has. Again after an offer reset both.
+								if (traderCaps >= 0 && tradeOffered && !(msg->flags & Protocol::TradeMsg::kMineConfirmed) && traderConfirms < 6 &&
+									(tradeAsked || (msg->flags & Protocol::TradeMsg::kTheirsConfirmed))) {
+									++traderConfirms;
+									send({ .op = Op::kConfirm, .tradeId = msg->tradeId });
+								}
+								break;
+							case Op::kTake:
+								std::cout << "trade: take caps " << msg->caps << " items " << msg->mine.size() << std::endl;
+								send({ .op = Op::kTaken, .tradeId = msg->tradeId, .flags = Protocol::TradeMsg::kOk });
+								break;
+							case Op::kGive:
+								std::cout << "trade: given caps " << msg->caps << " items " << msg->mine.size() << std::endl;
+								break;
+							case Op::kDone:
+								std::cout << "trade: done with player " << msg->otherId << std::endl;
+								tradeOffered = false;
+								break;
+							case Op::kCancelled:
+								std::cout << "trade: cancelled, reason " << static_cast<int>(msg->reason) << std::endl;
+								tradeOffered = false;
+								break;
+							default:
+								break;
+							}
+						}
+						break;
 					case Protocol::MessageType::kReject:
 						if (const auto msg = Protocol::DecodeReject(data)) {
 							std::cout << "rejected: " << msg->reason << '\n';
@@ -428,6 +505,17 @@ int main(int argc, char* argv[])
 							std::cout << "player joined: " << msg->playerId << " " << msg->name << std::endl;
 							// Players already here are announced right after our Welcome, so this
 							// covers a target who joined before us as well as one who joins later.
+							if (tradeWith == msg->playerId && traderCaps >= 0 && !tradeAsked) {
+								tradeAsked = true;
+								traderConfirms = 0;
+								std::cout << "trade: asking player " << tradeWith << std::endl;
+								Net::Send(peer, Protocol::Encode(Protocol::TradeMsg{ .op = Protocol::TradeOp::kRequest, .otherId = tradeWith }, Protocol::MessageType::kTrade), true);
+							}
+							if (hitPlayer.playerId == msg->playerId && !hitSent && hitDelay > 0) {
+								hitSent = true;
+								hitAt = std::chrono::steady_clock::now() + std::chrono::seconds(hitDelay);
+								std::cout << "player hit in " << hitDelay << " s" << std::endl;
+							}
 							if (hitPlayer.playerId == msg->playerId && !hitSent) {
 								hitSent = true;
 								std::cout << "reporting player hit" << std::endl;
@@ -600,6 +688,12 @@ int main(int argc, char* argv[])
 		const auto now = Clock::now();
 		if (seconds > 0 && now - start > std::chrono::seconds(seconds)) {
 			break;
+		}
+
+		if (hitAt && std::chrono::steady_clock::now() >= *hitAt && welcomed) {
+			hitAt.reset();
+			std::cout << "reporting player hit" << std::endl;
+			Net::Send(peer, Protocol::Encode(hitPlayer, Protocol::MessageType::kPlayerHit), true);
 		}
 
 		// --rejoin-loop: gone as soon as welcomed, and back (the hello is sent again on connecting).
