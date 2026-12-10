@@ -570,6 +570,32 @@ namespace AltStart
 			return OpenMenus::MainMenus() == 0 && !MenuOpen(OpenMenus::Menu::kLoading) && !(player && player->GetParentCell());
 		}
 
+		// 0.4.7: the looks menu's camera looked at the new character's back (mic, 2026-12-10): it keeps the third-person
+		// camera's side, which is behind the player. The third-person camera's free rotation (the one the game uses to look
+		// around a standing character) is turned half a circle for the menu, to the front, and back after it. Only the
+		// state's members are written (no call into the game's camera code).
+		void FaceCamera(bool a_front)
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			const auto state = camera ? camera->cameraStates[RE::CameraStates::k3rdPerson].get() : nullptr;
+			if (!state) {
+				REX::WARN("AltStart: no third-person camera to turn for the looks menu");
+				return;
+			}
+			const auto third = static_cast<RE::ThirdPersonState*>(state);
+			if (a_front) {
+				third->freeRotationEnabled = true;
+				third->freeRotation.x = 3.14159265f;
+				third->freeRotation.y = 0.0f;
+			} else {
+				third->freeRotationEnabled = false;
+				third->freeRotation.x = 0.0f;
+				third->freeRotation.y = 0.0f;
+			}
+			REX::INFO("AltStart: looks-menu camera {} (third person {})", a_front ? "turned to the front" : "back behind",
+				camera->currentState.get() == state ? "current" : "not current");
+		}
+
 		// 0.4.7: the launcher's loading screen (launcher/Splash.cs) covers the game until the character stands in the world,
 		// and reads how far the start is from this file: menu, loading, world, joined, or stuck (the skip gave up: the main
 		// menu is the player's). Only with the launcher's start (bOnlineOnly, bAutoStart).
@@ -605,6 +631,11 @@ namespace AltStart
 				TellLauncher("loading");
 			} else if (AtMainMenu()) {
 				TellLauncher("menu");
+			} else if (phase == Phase::kWaitWorld || phase == Phase::kMove || phase == Phase::kClear ||
+					   (phase == Phase::kLooks && !MenuOpen(OpenMenus::Menu::kLooks))) {
+				// 0.4.7: a new character is still on its way to Diamond City (moves with their own loading screens): the
+				// loading screen stays until the looks menu is up (mic saw the game's loading screens before).
+				TellLauncher("spawning");
 			} else if (InWorld()) {
 				const auto status = Session::GetStatus();
 				TellLauncher(status.link == Session::Status::Link::kJoined || status.hosting ? "joined" : "world");
@@ -793,6 +824,7 @@ namespace AltStart
 					break;  // the camera's switch
 				}
 				lookCameraAt = {};
+				FaceCamera(true);
 				Set(Phase::kLooks);
 				Run("showlooksmenu player 1");
 			}
@@ -801,6 +833,7 @@ namespace AltStart
 			if (MenuOpen(OpenMenus::Menu::kLooks)) {
 				menuSeen = true;
 			} else if (menuSeen || now - since > MENU_WAIT) {
+				FaceCamera(false);
 				if (!menuSeen) {
 					REX::WARN("AltStart: the looks menu never opened");
 				}

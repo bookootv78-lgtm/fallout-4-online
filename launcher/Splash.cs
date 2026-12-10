@@ -84,7 +84,17 @@ namespace Fallout4Online
 		}
 
 		// On top of everything once the game is starting (before that, Steam's sign-in must be reachable).
-		public void Cover(bool a_on) { TopMost = a_on; }
+		// Said again on every check of the game: a game window that comes up later can land over it otherwise.
+		public void Cover(bool a_on)
+		{
+			TopMost = a_on;
+			if (a_on && IsHandleCreated) SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+		}
+
+		static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+		const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOACTIVATE = 0x0010;
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
 		// Fades out, then a_then.
 		public void Finish(Action a_then)
