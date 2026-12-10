@@ -811,6 +811,24 @@ namespace AltStart
 			}
 		}
 
+		// 0.4.8: the launcher's "Start a new character" (its loading screen or window) leaves this file; the next skip of
+		// the main menu starts a new game instead of loading the newest save. Read once, then removed.
+		bool LauncherAskedNewCharacter()
+		{
+			PWSTR docs = nullptr;
+			if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) {
+				return false;
+			}
+			const auto file = std::filesystem::path{ docs } / "My Games" / "Fallout4" / "F4SE" / "F4Online-new-character.txt";
+			CoTaskMemFree(docs);
+			std::error_code error;
+			if (!std::filesystem::exists(file, error)) {
+				return false;
+			}
+			std::filesystem::remove(file, error);
+			return true;
+		}
+
 		void SkipMainMenu()
 		{
 			const auto& settings = Config::Get();
@@ -838,6 +856,11 @@ namespace AltStart
 				menuDone = true;
 				TellLauncher("stuck");
 				return;
+			}
+			if (skipTries == 0 && LauncherAskedNewCharacter()) {
+				REX::INFO("AltStart: the launcher asked for a new character");
+				serverCharacter = false;
+				forceNew = true;
 			}
 			++skipTries;
 			skipTriedAt = now;

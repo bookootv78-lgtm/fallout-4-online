@@ -21,6 +21,28 @@ namespace Fallout4Online
 			get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), @"My Games\Fallout4\F4SE\F4Online-launch.txt"); }
 		}
 
+		// 0.4.8: "Start a new character" (mic's wish): this file tells the plugin (AltStart.cpp, LauncherAskedNewCharacter)
+		// to start a new game at the main menu instead of loading the newest save. The plugin removes it once read.
+		public static string NewCharacterFile
+		{
+			get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), @"My Games\Fallout4\F4SE\F4Online-new-character.txt"); }
+		}
+
+		public static bool AskNewCharacter()
+		{
+			try {
+				Directory.CreateDirectory(Path.GetDirectoryName(NewCharacterFile));
+				File.WriteAllText(NewCharacterFile, "new");
+				Program.Log("new character asked for");
+				return true;
+			} catch (Exception e) { Program.Log("could not ask for a new character: " + e.Message); return false; }
+		}
+
+		public static void ForgetNewCharacter()
+		{
+			try { if (File.Exists(NewCharacterFile)) { File.Delete(NewCharacterFile); Program.Log("an old new-character request removed"); } } catch { }
+		}
+
 		static readonly string[] STEPS = { "Checking for updates", "Starting Steam", "Starting Fallout 4", "Loading your character", "Joining the server" };
 		static readonly string[] LABELS = { "UPDATES", "STEAM", "GAME", "CHARACTER", "SERVER" };
 		// Under the steps: what to expect (the launcher sets it: a new character or a saved one).
@@ -43,6 +65,11 @@ namespace Fallout4Online
 		int step;
 		bool fading;
 		Action fadeDone;
+		// The "Start a new character" button: offered until the game reaches its main menu (the plugin decides there).
+		// 0 hidden, 1 offered, 2 asks to click again (5 s), 3 chosen.
+		public int NewCharacter;
+		DateTime confirmUntil;
+		RectangleF newCharacterBox;
 
 		public Splash()
 		{
@@ -62,7 +89,17 @@ namespace Fallout4Online
 				Invalidate();
 			};
 			frame.Start();
-			Click += delegate { if (CanHide) Finish(null); };
+			MouseClick += delegate (object s, MouseEventArgs e) {
+				if ((NewCharacter == 1 || NewCharacter == 2) && newCharacterBox.Contains(e.Location)) {
+					if (NewCharacter == 1) { NewCharacter = 2; confirmUntil = DateTime.Now.AddSeconds(5); }
+					else if (AskNewCharacter()) { NewCharacter = 3; Note = NOTE_NEW; }
+					return;
+				}
+				if (CanHide) Finish(null);
+			};
+			MouseMove += delegate (object s, MouseEventArgs e) {
+				Cursor = (NewCharacter == 1 || NewCharacter == 2) && newCharacterBox.Contains(e.Location) ? Cursors.Hand : Cursors.WaitCursor;
+			};
 			Cursor = Cursors.WaitCursor;
 		}
 
@@ -107,7 +144,40 @@ namespace Fallout4Online
 
 		protected override void OnPaint(PaintEventArgs e)
 		{
+			if (NewCharacter == 2 && DateTime.Now > confirmUntil) NewCharacter = 1;
 			Render(e.Graphics, ClientSize.Width, ClientSize.Height, (float)clock.Elapsed.TotalSeconds, status, detail, Note, step, fading, CanHide);
+			newCharacterBox = RenderNewCharacter(e.Graphics, ClientSize.Width, ClientSize.Height, (float)clock.Elapsed.TotalSeconds, fading ? 0 : NewCharacter);
+		}
+
+		static readonly string[] NEW_CHARACTER_TEXT = { "", "START A NEW CHARACTER", "CLICK AGAIN: A NEW CHARACTER", "NEW CHARACTER CHOSEN" };
+
+		// The button in the top right corner, once the intro stands. Returns where it is (empty when hidden).
+		internal static RectangleF RenderNewCharacter(Graphics g, int W, int H, float t, int a_state)
+		{
+			float show = Logo.Clamp((t - Logo.INTRO + 0.3f) / 0.5f);
+			if (a_state <= 0 || a_state >= NEW_CHARACTER_TEXT.Length || show <= 0) return RectangleF.Empty;
+			int a = (int)(255 * show);
+			g.SmoothingMode = SmoothingMode.AntiAlias;
+			using (var font = new Font("Segoe UI Semibold", Math.Max(9f, H / 100f))) {
+				var text = NEW_CHARACTER_TEXT[a_state];
+				var size = g.MeasureString(text, font);
+				float h = size.Height * 1.9f, w = size.Width + h, x = W - w - H * 0.03f, y = H * 0.03f;
+				var box = new RectangleF(x, y, w, h);
+				bool lit = a_state >= 2;
+				using (var pill = MainForm.Rounded(Rectangle.Round(box), (int)(h / 2)))
+				using (var fill = new SolidBrush(Color.FromArgb(lit ? a : a * 85 / 100, lit ? Logo.AMBER : Color.FromArgb(20, 24, 32))))
+				using (var edge = new Pen(Color.FromArgb(a / 2, Logo.AMBER), 1f)) { g.FillPath(fill, pill); g.DrawPath(edge, pill); }
+				using (var brush = new SolidBrush(Color.FromArgb(a, lit ? Logo.INK : Logo.PAPER))) g.DrawString(text, font, brush, x + (w - size.Width) / 2, y + (h - size.Height) / 2);
+				if (a_state == 2) {
+					using (var small = new Font("Segoe UI", Math.Max(8.5f, H / 115f)))
+					using (var brush = new SolidBrush(Color.FromArgb(a * 7 / 10, Logo.PAPER))) {
+						const string NOTE = "Your current character stays on your PC; the server starts you fresh.";
+						var ns = g.MeasureString(NOTE, small);
+						g.DrawString(NOTE, small, brush, x + w - ns.Width, y + h + 6);
+					}
+				}
+				return box;
+			}
 		}
 
 		// The whole screen at a_t seconds (also used to make preview pictures).

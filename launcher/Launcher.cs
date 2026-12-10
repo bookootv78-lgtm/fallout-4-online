@@ -165,11 +165,12 @@ namespace Fallout4Online
 			Controls.Add(setupButton);
 
 			int x = 40;
-			foreach (var item in new[] { "How to play", "Import a character" }) {
+			foreach (var item in new[] { "How to play", "Start a new character", "Import a character" }) {
 				var link = new LinkLabel { Text = item, AutoSize = true, Location = new Point(x, 404), LinkColor = MUTED, ActiveLinkColor = ACCENT, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Color.Transparent, Font = new Font("Segoe UI", 9f) };
 				var name = item;
 				link.LinkClicked += delegate {
 					if (name == "How to play") { var file = Path.Combine(root, "HOW TO PLAY.txt"); if (File.Exists(file)) Process.Start(file); }
+					else if (name == "Start a new character") NewCharacterClick();
 					else ImportCharacter();
 				};
 				Controls.Add(link);
@@ -186,10 +187,12 @@ namespace Fallout4Online
 			// 0.4.7: an update first (Updater.cs), and the crash reports of earlier crashes go to the server meanwhile.
 			CleanOldLauncher();
 			Shown += delegate {
+				Splash.ForgetNewCharacter();  // a request the game never read (closed early) mustn't surprise a later start
 				if (autoConnect && Ready() && ServerAddress().Length > 0) {
 					splash = new Splash();
 					splash.SetStep(0, null, null);
 					splash.Note = HasSaves() ? Splash.NOTE_SAVED : Splash.NOTE_NEW;
+					splash.NewCharacter = HasSaves() ? 1 : 0;  // with no save the game starts a new character anyway
 					splash.Show();
 				}
 				var missing = MissingExtra();
@@ -362,6 +365,7 @@ namespace Fallout4Online
 				string state = "";
 				try { if (File.Exists(Splash.StateFile)) using (var r = new StreamReader(new FileStream(Splash.StateFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))) state = r.ReadToEnd().Trim(); } catch { }
 				if (state != last) { Program.Log("game: " + (state.Length == 0 ? "(no state yet)" : state)); last = state; }
+				if (state.Length > 0 && splash.NewCharacter != 3) splash.NewCharacter = 0;  // the game is at its menu: the plugin chooses now
 				if (running && gameSeen == DateTime.MinValue) { gameSeen = now; Program.Log("game: Fallout4.exe is running"); }
 				if (running) splash.Cover(true);
 				Action done = delegate { watch.Stop(); var s = splash; splash = null; s.Finish(delegate { s.Close(); Close(); }); };
@@ -395,6 +399,14 @@ namespace Fallout4Online
 				if ((now - gameSeen).TotalMinutes > 6) done();
 			};
 			watch.Start();
+		}
+
+		// 0.4.8: the window's "Start a new character": the game starts a fresh server character instead of the newest save.
+		void NewCharacterClick()
+		{
+			if (!Ready()) { MessageBox.Show(this, "Finish setup first.", Text); return; }
+			if (MessageBox.Show(this, "Start a new character on the server?\r\n\r\nYour current character's saves stay on your PC, but the game starts you fresh in Diamond City with a new starter pack.", Text, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+			if (Splash.AskNewCharacter()) JoinServer();
 		}
 
 		void MainClick()
