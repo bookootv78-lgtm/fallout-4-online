@@ -1,6 +1,8 @@
 #include "game/UiMainMenuEntry.h"
 
+#include "Config.h"
 #include "MainThread.h"
+#include "game/AltStart.h"
 #include "Text.h"
 #include "game/Hud.h"
 #include "game/UiMainMenuPlace.h"
@@ -39,6 +41,7 @@ namespace UiMainMenuEntry
 		Hooked mainMenu{ "main menu" };
 		Hooked pauseMenu{ "pause menu" };
 
+		std::string newCharacterLabel;  // the same (Fallout 4 Online's pause menu, server games)
 		std::string label;  // read once at Install, after Text::Load: the menus' update threads only read it
 
 		// A list rebuilt by the menu gets our entry again and another listener with it; the older listeners stay on a
@@ -103,6 +106,31 @@ namespace UiMainMenuEntry
 			return false;
 		}
 
+		// Fallout 4 Online: the pause menu's New Character asks first (the character in play is left behind for good).
+		class NewCharacterAnswer final : public RE::IMessageBoxCallback
+		{
+		public:
+			void operator()(std::uint8_t a_button) override
+			{
+				if (a_button == 0) {
+					MainThread::Post([] { AltStart::StartNewCharacter(); });
+				} else {
+					REX::INFO("UiMainMenuEntry: New Character: the player said no");
+				}
+			}
+		};
+
+		void AskNewCharacter()
+		{
+			const auto manager = RE::MessageMenuManager::GetSingleton();
+			if (!manager || !Hud::IsSettled()) {
+				return;
+			}
+			manager->Create("Fallout 4 Online",
+				"Start a new character for the server?\n\nThis character is left behind: you can't play it on the server again. The game goes back to the main menu and a new character starts.",
+				new NewCharacterAnswer(), RE::WARNING_TYPES::kDefault, "Start a new character", "Cancel", nullptr, nullptr);
+		}
+
 		// Called by the list's itemPress event (in the menu's own input handling or update): only hands the press to
 		// the main thread, where the multiplayer menu is opened.
 		class PressHandler final : public Scaleform::GFx::FunctionHandler
@@ -114,11 +142,20 @@ namespace UiMainMenuEntry
 				GValue selected;
 				GValue index;
 				if (!a_params.movie || !FindList(a_params.movie, list) || !list.GetMember("selectedEntry", &selected) || !selected.IsObject() ||
-					!selected.GetMember("index", &index) || static_cast<int>(Number(index)) != UiMainMenuPlace::ENTRY_INDEX) {
+					!selected.GetMember("index", &index)) {
+					return;
+				}
+				const int pressed = static_cast<int>(Number(index));
+				if (pressed != UiMainMenuPlace::ENTRY_INDEX && pressed != UiMainMenuPlace::NEW_CHARACTER_INDEX) {
 					return;
 				}
 				const auto now = advances.load();
 				if (pressedAt.exchange(now) == now) {
+					return;
+				}
+				if (pressed == UiMainMenuPlace::NEW_CHARACTER_INDEX) {
+					REX::INFO("UiMainMenuEntry: New Character pressed");
+					MainThread::Post([] { AskNewCharacter(); });
 					return;
 				}
 				REX::INFO("UiMainMenuEntry: Multiplayer pressed");
@@ -275,6 +312,30 @@ namespace UiMainMenuEntry
 			if (!entries.Invoke("splice", nullptr, splice.data(), splice.size())) {
 				return;
 			}
+			// Fallout 4 Online, a server game's pause menu (bOnlineOnly): New Character after ours, and no Save, Load or Quick
+			// Save (the server's characters aren't saved and loaded by hand; the game's own autosaves go on).
+			if (&a_hooked == &pauseMenu && Config::Get().onlineOnly) {
+				GValue fresh;
+				movie->CreateObject(&fresh);
+				fresh.SetMember("text", GValue(newCharacterLabel.c_str()));
+				fresh.SetMember("index", GValue(static_cast<double>(UiMainMenuPlace::NEW_CHARACTER_INDEX)));
+				const std::array<GValue, 3> after{ GValue(static_cast<double>(*at + 1)), GValue(0.0), fresh };
+				entries.Invoke("splice", nullptr, after.data(), after.size());
+				std::uint32_t removed = 0;
+				for (auto i = static_cast<std::int64_t>(entries.GetArraySize()) - 1; i >= 0; --i) {
+					GValue item;
+					GValue text;
+					if (entries.GetElement(static_cast<std::uint32_t>(i), &item) && item.IsObject() && item.GetMember("text", &text) && text.IsString() &&
+						UiMainMenuPlace::IsSaveOrLoad(text.GetString())) {
+						const std::array<GValue, 2> cut{ GValue(static_cast<double>(i)), GValue(1.0) };
+						if (entries.Invoke("splice", nullptr, cut.data(), cut.size())) {
+							++removed;
+						}
+					}
+				}
+				list.SetMember("selectedIndex", GValue(0.0));
+				REX::INFO("UiMainMenuEntry: server game: New Character added to the pause menu, {} save/load entr{} taken out", removed, removed == 1 ? "y" : "ies");
+			}
 			list.Invoke("InvalidateData");
 			GValue onPress;
 			movie->CreateFunction(&onPress, handler);
@@ -328,6 +389,7 @@ namespace UiMainMenuEntry
 	void Install()
 	{
 		label = Text::Get("mainmenu.entry");
+		newCharacterLabel = Text::Get("online.new_character");
 		Hook(mainMenu, RE::VTABLE::MainMenu[0].address(), &MainMenuAdvance);
 		Hook(pauseMenu, RE::VTABLE::PauseMenu[0].address(), &PauseMenuAdvance);
 	}

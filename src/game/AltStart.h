@@ -45,6 +45,10 @@ namespace AltStart
 	// launcher's character gets it once its start is done, if it has none yet.
 	void OnStarterPack(std::uint16_t a_pack);
 
+	// Fallout 4 Online: the pause menu's New Character (UiMainMenuEntry), after the player said yes: back to the main menu
+	// and a new game in place of the newest save. Main thread.
+	void StartNewCharacter();
+
 	// Co-save: whether this character took its starter pack, a grace period under way, and whether it is the server's
 	// character (made by the launcher, or played on the server): such a character isn't played without the launcher.
 	[[nodiscard]] std::vector<std::uint8_t> SaveRecord();
