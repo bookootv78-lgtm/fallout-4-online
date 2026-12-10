@@ -187,6 +187,13 @@ $hasOnline = $false
 $myId = 0
 $testSave = $null
 $savesBefore = $null
+$savesAside = $false
+# SHA256 of a file with .NET (the Get-FileHash cmdlet is missing from some Windows PowerShell setups).
+function Hash-File([string]$path) {
+	$sha = [System.Security.Cryptography.SHA256]::Create()
+	$stream = [IO.File]::OpenRead($path)
+	try { return [BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '' } finally { $stream.Dispose(); $sha.Dispose() }
+}
 try {
 	if (-not $NoGame) {
 		# ---- 1. preflight ----
@@ -226,10 +233,11 @@ try {
 		$savesBefore = @{}
 		foreach ($f in @(Get-ChildItem $saves -File -ErrorAction SilentlyContinue)) {
 			if (-not (Test-Path $playerSaves)) { New-Item -ItemType Directory -Force $playerSaves | Out-Null }
-			$h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash
+			$h = Hash-File $f.FullName
 			Move-Item $f.FullName $playerSaves -ErrorAction Stop
 			$savesBefore[$f.Name] = $h
 		}
+		$savesAside = $true   # from here on, whatever is in the saves folder was made by the run
 		Note "$($savesBefore.Count) of the player's save file(s) set aside for the run in $playerSaves"
 		if ($useTestServer) {
 			Save-File $serverTxt
@@ -546,7 +554,8 @@ try {
 		}
 		# Every save made during the run (ours and autosaves) goes to the results; then the player's own come back.
 		if ($null -ne $savesBefore) {
-			$runSaves = @(Get-ChildItem $saves -File -ErrorAction SilentlyContinue)
+			# Only once all the player's saves were set aside is the folder the run's alone; before that, what is left there is the player's, untouched.
+			$runSaves = if ($savesAside) { @(Get-ChildItem $saves -File -ErrorAction SilentlyContinue) } else { @() }
 			if ($runSaves.Count) {
 				$keep = Join-Path $outDir 'saves'
 				New-Item -ItemType Directory -Force $keep | Out-Null
@@ -557,7 +566,7 @@ try {
 			foreach ($name in @($savesBefore.Keys)) {
 				$from = Join-Path $playerSaves $name
 				try { Move-Item $from $saves -ErrorAction Stop } catch { $bad += $name; continue }
-				if ((Get-FileHash (Join-Path $saves $name) -Algorithm SHA256).Hash -ne $savesBefore[$name]) { $bad += $name }
+				if ((Hash-File (Join-Path $saves $name)) -ne $savesBefore[$name]) { $bad += $name }
 			}
 			if ($savesBefore.Count) {
 				Check "the player's $($savesBefore.Count) save file(s) are back, byte for byte" ($bad.Count -eq 0) ($(if ($bad.Count) { "not back: $($bad -join ', ') (look in $playerSaves)" } else { '' }))
