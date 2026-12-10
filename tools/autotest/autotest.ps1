@@ -153,6 +153,7 @@ function Start-Logged([string]$key, [string]$exe, [string[]]$arguments) {
 	$quoted = $arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
 	$p = Start-Process -FilePath $exe -ArgumentList $quoted -WorkingDirectory $outDir -WindowStyle Hidden -PassThru `
 		-RedirectStandardOutput (Join-Path $outDir "$key.log") -RedirectStandardError (Join-Path $outDir "$key.err.log")
+	$null = $p.Handle   # without the handle kept, Windows PowerShell reports no ExitCode once it has exited
 	$procs[$key] = $p
 	return $p
 }
@@ -308,7 +309,16 @@ try {
 			if ($graceOver -and $pipboy -and $joined -and ($noTravel -or -not $hasOnline)) { break }
 			Start-Sleep 1
 		}
-		if ($newCharacter) { Check 'new character: looks, S.P.E.C.I.A.L. and starter pack get through' ((Field (Dev 'online') 'pack') -eq 'taken') (Field (Dev 'online') 'phase') }
+		if ($newCharacter) {
+			# With no pack from the server, the plugin offers the choice itself a minute after joining: take the first.
+			$packTaken = Wait-For 100 {
+				if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') { [void](Dev 'focus'); [void](Dev 'key 0D 100'); Start-Sleep 2 }
+				(Field (Dev 'online') 'pack') -eq 'taken'
+			}
+			Check 'new character: looks, S.P.E.C.I.A.L. and starter pack get through' $packTaken (Dev 'online')
+			# The pack starts a new safe time: wait it out, so the hits below count.
+			[void](Wait-For 45 { (Field (Dev 'online') 'ghost') -eq '0' })
+		}
 		Check 'safe time starts (unhittable at the start)' $sawGrace
 		Check 'safe time ends (can be hurt again)' $graceOver $(if (-not $graceOver) { "still: $online" } else { '' })
 		Check 'Pip-Boy is worn' $pipboy
@@ -429,7 +439,8 @@ try {
 
 		# ---- 6. playing ----
 		Write-Host 'Playing: walk, Pip-Boy, save'
-		[void](Dev 'focus')
+		$focus = Dev 'focus'
+		$menusNow = Dev 'menus'
 		$before = Dev 'pos'
 		[void](Dev 'key 57 1500')   # W
 		Start-Sleep 3
@@ -439,11 +450,11 @@ try {
 			$dx = [double](Field $after 'x') - [double](Field $before 'x'); $dy = [double](Field $after 'y') - [double](Field $before 'y')
 			$moved = [Math]::Sqrt($dx * $dx + $dy * $dy)
 		} catch { }
-		Check 'Real Tester walks with W' ($moved -gt 40) ("moved {0:N0} units" -f $moved)
+		Check 'Real Tester walks with W' ($moved -gt 40) (("moved {0:N0} units" -f $moved) + "; focus: $focus; $menusNow")
 
 		[void](Dev 'key 09 120')    # Tab: Pip-Boy up
 		$open = Wait-For 8 { (Dev 'menus') -match 'open=[^ ]*PipboyMenu' }
-		Check 'Tab opens the Pip-Boy' $open
+		Check 'Tab opens the Pip-Boy' $open $(if (-not $open) { Dev 'menus' } else { '' })
 		[void](Dev 'key 09 120')    # Tab again: down
 		$closed = Wait-For 8 { (Dev 'menus') -notmatch 'open=[^ ]*PipboyMenu' }
 		Check 'Tab closes the Pip-Boy' $closed
