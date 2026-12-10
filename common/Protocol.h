@@ -468,9 +468,9 @@ namespace Protocol
 		kPinged = 156,            // another player pinged something
 		kChatRelay = 203,         // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
 		kTradeUpdate = 204,       // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
-		kReportPartyStage = 205,  // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
-		kPartyStage = 206,        // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
-		kPartyMembers = 207,      // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
+		kReportPartyStage = 206,  // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
+		kPartyStage = 207,        // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
+		kPartyMembers = 208,      // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills

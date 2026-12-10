@@ -117,3 +117,73 @@ TEST("party server: a shared-story server has no parties, and drops party stages
 	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestStage{ 0x0001ED86, 20 }, MT::kReportPartyStage));
 	CHECK(PartyStages(f, 2).empty());
 }
+
+namespace
+{
+	std::vector<std::uint8_t> Talking(std::uint32_t a_npc)
+	{
+		Protocol::PlayerStatus status;
+		status.level = 5;
+		status.talkingTo = a_npc;
+		return Protocol::Encode(status, MT::kReportStatus);
+	}
+
+	std::vector<std::uint8_t> AskTrade(std::uint32_t a_other)
+	{
+		Protocol::TradeMsg msg;
+		msg.op = Protocol::TradeOp::kRequest;
+		msg.otherId = a_other;
+		return Protocol::Encode(msg, MT::kTrade);
+	}
+
+	std::vector<std::uint8_t> StandingStatus()
+	{
+		Protocol::PlayerState state;
+		state.sequence = 1;
+		state.worldspace = 0x0000003C;
+		return Protocol::Encode(state);
+	}
+}
+
+TEST("party server: a player in a conversation can't be asked to trade but by their party, and no player's hit lands on them")
+{
+	constexpr std::uint32_t PRESTON = 0x0001A4D7;
+	Server::Options options;
+	options.pvp = true;
+	Fixture    f{ options };
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	for (const PeerId peer : { 1, 2, 3 }) {
+		f.fake->Deliver(peer, StandingStatus());
+	}
+	f.fake->Deliver(1, Chat(std::format("!party invite {}", bob)));
+	f.fake->Deliver(2, Chat("!party accept"));
+	f.fake->Deliver(1, Chat("!pvp on"));
+	f.fake->Deliver(3, Chat("!pvp on"));
+	f.fake->Deliver(1, Talking(PRESTON));
+	Sync(f, 1), Sync(f, 2), Sync(f, 3);
+	Clear(f, { 1, 2, 3 });
+
+	f.fake->Deliver(3, AskTrade(alice));  // Carol isn't in Alice's party
+	Sync(f, 3);
+	CHECK(Count(Received(f, 1), MT::kTradeUpdate) == 0);
+	const auto carols = Decoded(Received(f, 3), MT::kChatRelay, [](auto a_data) { return Protocol::DecodeChatLine(a_data); });
+	REQUIRE(!carols.empty());
+	CHECK(carols.back().text.find("conversation") != std::string::npos);
+
+	f.fake->Deliver(2, AskTrade(alice));  // Bob is
+	Sync(f, 2);
+	CHECK(Count(Received(f, 1), MT::kTradeUpdate) == 1);
+
+	f.fake->Deliver(3, Protocol::Encode(Protocol::PlayerHit{ alice, 50.0f, true, 0 }, MT::kPlayerHit));
+	Sync(f, 3);
+	CHECK(Count(Received(f, 1), MT::kPlayerDamaged) == 0);
+
+	// The conversation over, Carol's hit lands (chip damage: Alice never hit her).
+	f.fake->Deliver(1, Talking(0));
+	Sync(f, 1);
+	f.fake->Deliver(3, Protocol::Encode(Protocol::PlayerHit{ alice, 50.0f, true, 0 }, MT::kPlayerHit));
+	Sync(f, 3);
+	CHECK(Count(Received(f, 1), MT::kPlayerDamaged) == 1);
+}
