@@ -28,7 +28,7 @@ namespace Extras
 		std::uint32_t sessionKills = 0;
 
 		// Fallout 4 Online's own version (the launcher's, launcher/Launcher.cs VERSION), for the status file.
-		constexpr auto ONLINE_VERSION = "0.4.8";
+		constexpr auto ONLINE_VERSION = "0.4.9";
 
 		// ---- files beside the mod's log (Documents\My Games\Fallout4\F4SE), the folder asked of Windows once ----
 		const std::filesystem::path& F4seFolder()

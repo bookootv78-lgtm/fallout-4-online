@@ -1,6 +1,6 @@
 # Fallout 4 Online
 
-**Version 0.4.8** · a co-op fork of [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer) by Jolley71717
+**Version 0.4.9** · a co-op fork of [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer) by Jolley71717
 
 Fallout 4 Online is one always-on Fallout 4 server that everyone plays on together. All the hard parts come from
 F4Multiplayer by Jolley71717: syncing players, NPCs, combat, loot and quests. This fork adds a one-click launcher
@@ -39,6 +39,7 @@ These additions only work between Fallout 4 Online players. A plain F4Multiplaye
 
 | Version | Changes |
 |---|---|
+| 0.4.9 | Clans, a mailbox, daily login rewards, a bounty board, season events, emotes, titles and patch notes. Built on F4Multiplayer 0.29.10. |
 | 0.4.8 | Server characters: a new character for the server, locked to it. One server only: no hosting or other servers anywhere. |
 | 0.4.7 | Loading screen straight into the server, launcher auto-updater, crash reports, leaderboards, events, spawn protection, no fast travel, server rules. |
 | 0.4.5–0.4.6 | One CONNECT TO SERVER button, recommended mods, bug fixes. |
