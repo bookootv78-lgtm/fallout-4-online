@@ -39,6 +39,8 @@ if (Test-Path "$here\server-console.cmd") { Copy-Item "$here\server-console.cmd"
 # holds the password for "!login" in chat (made here at random the first time); discord-webhook.txt (made by the owner, from
 # Discord: Server Settings > Integrations > Webhooks > Copy Webhook URL) turns the Discord bridge on.
 if (Test-Path "$here\discord-bridge.ps1") { Copy-Item "$here\discord-bridge.ps1" "$Dir\discord-bridge.ps1" -Force }
+# mod-rules.txt: the mods a player needs and may have (anything else is blocked at join).
+if (Test-Path "$here\mod-rules.txt") { Copy-Item "$here\mod-rules.txt" "$Dir\mod-rules.txt" -Force }
 if (-not (Test-Path "$Dir\welcome.txt")) {
 	@(
 		"Welcome to Fallout 4 Online! Be kind: no griefing, no cheating, no spam.",
@@ -57,6 +59,7 @@ New-Item -ItemType Directory -Force -Path "$Dir\backups" | Out-Null
 $publicArgs = "--welcome-file `"$Dir\welcome.txt`" --companions-file `"$Dir\companions.txt`" --events-file `"$Dir\events.txt`" " +
 	"--admin-password-file `"$Dir\admin-password.txt`" --admins-file `"$Dir\admins.txt`" --backup-dir `"$Dir\backups`" --backups 7"
 if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
+if (Test-Path "$Dir\mod-rules.txt") { $publicArgs += " --mod-rules `"$Dir\mod-rules.txt`"" }
 $serverArgs = "--port $Port --max-players $MaxPlayers --session-file `"$Dir\session.dat`" --ban-file `"$Dir\bans.txt`" $Rules $publicArgs $ExtraArgs".Trim()
 Set-Content -Path "$Dir\server-args.txt" -Value $serverArgs -Encoding ASCII
 # Restarts the server if it stops; its output goes to server.log (the last run's to server-old.log).

@@ -10,7 +10,9 @@
 #include "MainThread.h"
 #include "Name.h"
 #include "Protocol.h"
+#include "Platform.h"
 #include "Redact.h"
+#include <filesystem>
 #include <mutex>
 #include <set>
 #include "game/UiAddressEntry.h"
@@ -265,6 +267,26 @@ namespace Session
 			REX::WARN("Session: bHost turned off: {}. Host a session in the menu hosts again, and is remembered once it works",
 				unfinished ? "the last launch closed while hosting started" : "the last launch, of an older version, crashed with bHost on and no friend in the session");
 			Notify(unfinished ? "session.host_off_unfinished" : "session.host_off_after_crash", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
+		}
+
+		// Fallout 4 Online: the F4SE plugin DLLs beside ours (Data/F4SE/Plugins/*.dll, as F4SE loads them: not in subfolders),
+		// for a server's mod rules (common/ModRules.h). Through Mod Organizer's virtual folder the mods' DLLs are there too.
+		std::vector<std::string> LoadedDlls()
+		{
+			std::vector<std::string> out;
+			std::error_code          ec;
+			for (std::filesystem::directory_iterator it{ Platform::GamePath("Data/F4SE/Plugins"), ec }, end; !ec && it != end; it.increment(ec)) {
+				std::error_code fileEc;
+				if (!it->is_regular_file(fileEc)) {
+					continue;
+				}
+				auto name = it->path().filename().string();
+				if (name.size() > 4 && ModRules::Lower(name).ends_with(".dll") && out.size() < Protocol::MAX_PLUGINS) {
+					out.push_back(std::move(name));
+				}
+			}
+			std::ranges::sort(out);
+			return out;
 		}
 
 		// FNV-1a over the load order, so players with different mods are told up front. The free high-resolution
@@ -1910,6 +1932,8 @@ namespace Session
 					hello.world = SessionSteps::OnHello(binding, WorldSync::Loot(), CurrentCharacter());
 					hello.identity = Identity::Get();
 					hello.plugins = plugins;
+					hello.dlls = LoadedDlls();  // Fallout 4 Online
+					hello.dllsSent = true;
 					sentHello = hello;
 					SendOut(Protocol::Encode(hello), true);
 					REX::INFO("[tla] g hello");  // the TLA+ check of a run (Drops.cpp, specs/tla/README.md)
