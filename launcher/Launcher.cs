@@ -362,7 +362,8 @@ namespace Fallout4Online
 				string state = "";
 				try { if (File.Exists(Splash.StateFile)) using (var r = new StreamReader(new FileStream(Splash.StateFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))) state = r.ReadToEnd().Trim(); } catch { }
 				if (state != last) { Program.Log("game: " + (state.Length == 0 ? "(no state yet)" : state)); last = state; }
-				if (running && gameSeen == DateTime.MinValue) { gameSeen = now; splash.Cover(true); Program.Log("game: Fallout4.exe is running"); }
+				if (running && gameSeen == DateTime.MinValue) { gameSeen = now; Program.Log("game: Fallout4.exe is running"); }
+				if (running) splash.Cover(true);
 				Action done = delegate { watch.Stop(); var s = splash; splash = null; s.Finish(delegate { s.Close(); Close(); }); };
 				if (gameSeen == DateTime.MinValue) {
 					if ((now - started).TotalSeconds > 120) { watch.Stop(); setup.Text = "The game didn't start. Click Connect to Server to try again."; ShowWindow(); }
@@ -378,6 +379,7 @@ namespace Fallout4Online
 				switch (state) {
 				case "menu": splash.SetStep(3, null, null); break;
 				case "loading": splash.SetStep(3, "Loading the Commonwealth", null); break;
+				case "spawning": splash.SetStep(4, "Arriving in Diamond City", "Getting your new character ready"); break;
 				case "world":
 					splash.SetStep(4, null, null);
 					if (inWorld == DateTime.MinValue) inWorld = now;

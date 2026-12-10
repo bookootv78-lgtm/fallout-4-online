@@ -12,6 +12,7 @@
 #include "net/Session.h"
 
 #include <ShlObj.h>
+#include <cmath>
 #include <filesystem>
 #include <random>
 
@@ -667,6 +668,103 @@ namespace AltStart
 			return OpenMenus::MainMenus() == 0 && !MenuOpen(OpenMenus::Menu::kLoading) && !(player && player->GetParentCell());
 		}
 
+		// 0.4.7: the looks menu's camera looked at the new character's back (mic, 2026-12-10). Once the menu is up (its
+		// camera set), the character is turned to face the camera, and while it is up the mouse (right button held, moved
+		// left or right) and the gamepad's right stick turn the character (mic's ask).
+		Clock::time_point looksTurnAt{};
+		bool              looksTurned = false;
+		POINT             lastCursor{};
+		bool              cursorHeld = false;
+
+		using XInputGetStateFn = DWORD(WINAPI*)(DWORD, void*);
+		XInputGetStateFn PadState()
+		{
+			static XInputGetStateFn get = [] {
+				for (const auto name : { L"XINPUT1_4.dll", L"XINPUT1_3.dll", L"XINPUT9_1_0.dll" }) {
+					if (const auto lib = LoadLibraryW(name)) {
+						if (const auto fn = reinterpret_cast<XInputGetStateFn>(GetProcAddress(lib, "XInputGetState"))) {
+							return fn;
+						}
+					}
+				}
+				return XInputGetStateFn{};
+			}();
+			return get;
+		}
+
+		void TurnPlayer(float a_heading)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !std::isfinite(a_heading)) {
+				return;
+			}
+			constexpr float TWO_PI = 6.2831853f;
+			a_heading = std::fmod(a_heading, TWO_PI);
+			if (a_heading < 0.0f) {
+				a_heading += TWO_PI;
+			}
+			player->SetAngleOnReference({ player->data.angle.x, player->data.angle.y, a_heading });
+		}
+
+		void TurnToCamera()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			if (!player || !camera || !camera->cameraRoot) {
+				return;
+			}
+			const auto& at = camera->cameraRoot->world.translate;
+			const float dx = at.x - player->data.location.x;
+			const float dy = at.y - player->data.location.y;
+			if (!std::isfinite(dx) || !std::isfinite(dy) || (std::abs(dx) < 1.0f && std::abs(dy) < 1.0f)) {
+				TurnPlayer(player->data.angle.z + 3.14159265f);  // no camera spot to read: half a turn
+				REX::INFO("AltStart: looks menu: character turned half a circle");
+				return;
+			}
+			TurnPlayer(std::atan2(dx, dy));
+			REX::INFO("AltStart: looks menu: character turned to face the camera");
+		}
+
+		void LooksTurnFrame(Clock::time_point a_now)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return;
+			}
+			const float secs = looksTurnAt == Clock::time_point{} ? 0.0f : (std::min)(std::chrono::duration<float>(a_now - looksTurnAt).count(), 0.1f);
+			looksTurnAt = a_now;
+			float turn = 0.0f;  // radians
+			// The right stick: full tilt turns about one circle in 2.5 s.
+			if (const auto get = PadState()) {
+				struct
+				{
+					DWORD packet;
+					WORD  buttons;
+					BYTE  lt, rt;
+					SHORT lx, ly, rx, ry;
+				} pad{};
+				if (get(0, &pad) == ERROR_SUCCESS) {
+					const float x = pad.rx / 32767.0f;
+					if (std::abs(x) > 0.25f) {
+						turn += x * 2.5f * secs;
+					}
+				}
+			}
+			// The mouse, right button held: the cursor's move left or right (only while the game is in front).
+			DWORD pid = 0;
+			GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+			POINT cursor{};
+			const bool held = pid == GetCurrentProcessId() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000) && GetCursorPos(&cursor);
+			if (held && cursorHeld) {
+				turn += (cursor.x - lastCursor.x) * 0.01f;
+			}
+			cursorHeld = held;
+			lastCursor = cursor;
+			if (turn != 0.0f) {
+				TurnPlayer(player->data.angle.z + turn);
+			}
+		}
+
 		// 0.4.7: the launcher's loading screen (launcher/Splash.cs) covers the game until the character stands in the world,
 		// and reads how far the start is from this file: menu, loading, world, joined, or stuck (the skip gave up: the main
 		// menu is the player's). Only with the launcher's start (bOnlineOnly, bAutoStart).
@@ -702,6 +800,11 @@ namespace AltStart
 				TellLauncher("loading");
 			} else if (AtMainMenu()) {
 				TellLauncher("menu");
+			} else if (phase == Phase::kWaitWorld || phase == Phase::kMove || phase == Phase::kClear ||
+					   (phase == Phase::kLooks && !MenuOpen(OpenMenus::Menu::kLooks))) {
+				// 0.4.7: a new character is still on its way to Diamond City (moves with their own loading screens): the
+				// loading screen stays until the looks menu is up (mic saw the game's loading screens before).
+				TellLauncher("spawning");
 			} else if (InWorld()) {
 				const auto status = Session::GetStatus();
 				TellLauncher(status.link == Session::Status::Link::kJoined || status.hosting ? "joined" : "world");
@@ -1055,13 +1158,24 @@ namespace AltStart
 					break;  // the camera's switch
 				}
 				lookCameraAt = {};
+				looksTurned = false;
 				Set(Phase::kLooks);
 				Run("showlooksmenu player 1");
 			}
 			break;
 		case Phase::kLooks:
 			if (MenuOpen(OpenMenus::Menu::kLooks)) {
-				menuSeen = true;
+				if (!menuSeen) {
+					menuSeen = true;
+					looksTurnAt = {};
+					cursorHeld = false;
+					since = now;  // the turn waits a moment for the menu's camera
+				} else if (!looksTurned && now - since >= 500ms) {
+					looksTurned = true;
+					TurnToCamera();
+				} else if (looksTurned) {
+					LooksTurnFrame(now);
+				}
 			} else if (menuSeen || now - since > MENU_WAIT) {
 				if (!menuSeen) {
 					REX::WARN("AltStart: the looks menu never opened");
