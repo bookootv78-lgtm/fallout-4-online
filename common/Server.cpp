@@ -2200,6 +2200,10 @@ void Server::Run()
 		}
 	};
 	// Fallout 4 Online: a party's members are told who is in it now (a party of one is none: told an empty list).
+	// Fallout 4 Online: a player in a conversation or a scene (their status names the NPC they talk to). Nobody outside
+	// their party can trade with them, and no player's hit lands on them (or theirs on anyone) until it ends.
+	const auto inScene = [](const Player& a_player) { return a_player.status && a_player.status->talkingTo != 0; };
+
 	const auto tellParty = [&](const std::vector<std::uint32_t>& a_members) {
 		const Protocol::PartyMembers now{ a_members.size() < 2 ? std::vector<std::uint32_t>{} : a_members };
 		const auto                   packet = Protocol::Encode(now);
@@ -5502,6 +5506,9 @@ void Server::Run()
 		if (!victim || !victim->welcomed) {
 			return;
 		}
+		if (hit->byPlayer && (inScene(*victim) || inScene(a_player))) {
+			return;  // Fallout 4 Online: nobody in a conversation hurts or is hurt by a player
+		}
 		if (!nearPlayerLately(a_player, *victim, HIT_REACH)) {
 			refusedOnce(a_player, "hit far from its victim", std::format("on player {} by {:08X}", victim->id, hit->attacker));
 			return;
@@ -6107,6 +6114,14 @@ void Server::Run()
 		const auto msg = Protocol::DecodeTradeMsg(a_data);
 		if (!msg) {
 			return;
+		}
+		// Fallout 4 Online: one in a conversation can't be asked to trade but by their own party.
+		if (msg->op == Protocol::TradeOp::kRequest) {
+			if (const auto other = playerById(msg->otherId); other && other->welcomed && inScene(*other) && !parties.Together(a_player.id, other->id)) {
+				send(a_player.key, Protocol::Encode(Protocol::ChatLine{ 0, std::format("{} is in a conversation. Try again when it's over.", OnlineServer::CleanName(other->name)) },
+					Protocol::MessageType::kChatRelay), true);
+				return;
+			}
 		}
 		sendTrades(tradeBook.Handle(a_player.id, *msg, Clock::now(), [&](std::uint32_t a_id) {
 			const auto other = playerById(a_id);
