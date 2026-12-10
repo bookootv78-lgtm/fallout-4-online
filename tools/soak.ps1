@@ -376,7 +376,8 @@ if (-not $aborted) {
 			$npcRate = [regex]::Match($rates.Groups[2].Value, "\b$npcRef=(\d+)")
 			Check ($npcRate.Success -and [int]$npcRate.Groups[1].Value -ge 10) "${name}: hears the Owner's NPC ($($npcRate.Groups[1].Value)/s, want >= 10)"
 		} else {
-			Check ($rates.Success -and $rates.Groups[2].Value.Trim() -eq '') 'owner: its own NPC is not echoed back'
+			# (It does hear the attacker NPC the Looter runs.)
+			Check ($rates.Success -and $rates.Groups[2].Value -notmatch "\b$npcRef=") 'owner: its own NPC is not echoed back'
 		}
 		# Nobody ever takes the Owner's companion (Late keeps trying).
 		Check ((Count-Matches $text "owners:.* $npcRef=([13-9]|\d\d)") -eq 0) "${name}: the companion is never given to anyone but the Owner"
