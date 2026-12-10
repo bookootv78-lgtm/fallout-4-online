@@ -121,6 +121,10 @@ namespace Drops
 	// a quickload), so the server tags what we reported before the load the same either side of the load's request.
 	bool SameWorldAsTold();
 
+	// Fallout 4 Online: our world's key (made now if nothing gave it one yet), sent with our status so a server that keeps
+	// its own characters knows which one we play (common/ServerCharacters.h). Any thread.
+	[[nodiscard]] std::uint64_t WorldKey();
+
 	// The session ended: copies deleted, everything but the record forgotten (it describes our world).
 	void Reset();
 

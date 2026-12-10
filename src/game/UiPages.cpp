@@ -1311,6 +1311,14 @@ namespace UiPages
 			Live([a_page] { ShowBrowser(a_page); }, [] { return static_cast<std::uint64_t>(Steam::LobbiesPending()) + 2 * Steam::Lobbies().size(); });
 		}
 
+		// Fallout 4 Online 0.4.7: the launcher's game (bOnlineOnly) with the group's server set (sServerAddress) plays there
+		// only: the menu offers neither hosting nor other servers.
+		bool ServerOnly()
+		{
+			const auto& settings = Config::Get();
+			return settings.onlineOnly && !settings.serverAddress.empty();
+		}
+
 		// Fallout 4 Online, online only (bOnlineOnly, set by the launcher): once the player is in the world for a moment,
 		// say how to open the menu, and join the launcher's join code or open the server browser (hosting is bHost's,
 		// as upstream). While we host, our join code is said once and kept in a file the launcher shows.
@@ -1383,7 +1391,19 @@ namespace UiPages
 									   } });
 				}
 				entries.push_back({ Text::Get("menu.leave"), [] { Session::Leave(); ShowMain(); } });
-				entries.push_back({ Text::Get("menu.join_other"), [] { RequestJoin(0); } });
+				if (!ServerOnly()) {
+					entries.push_back({ Text::Get("menu.join_other"), [] { RequestJoin(0); } });
+				}
+			} else if (ServerOnly()) {
+				// Fallout 4 Online 0.4.7: the launcher's game plays on the group's one server only (no hosting, no other
+				// servers): the one way back in after a lost connection.
+				const auto& address = Config::Get().serverAddress;
+				const auto  shown = DescribeAddress(address);
+				entries.push_back({ Text::Format("menu.join_address", { { "address", shown } }), [address, shown] {
+									   Session::ConnectTo(address);
+									   Hud::Notify(Text::Format("menu.connecting_hud", { { "address", shown } }));
+									   ShowMain();
+								   } });
 			} else {
 				entries.push_back({ Text::Get("menu.host"), Host });
 				entries.push_back({ Text::Get("menu.join"), [] { RequestJoin(0); } });

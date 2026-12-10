@@ -57,7 +57,7 @@ New-Item -ItemType Directory -Force -Path "$Dir\backups" | Out-Null
 
 # The server's command line, kept in one file so the task and the console window start it the same way. Paths are
 # relative to the server folder (run-server.cmd runs there): cmd's set /p reads only 1023 characters of it.
-$publicArgs = "--welcome-file welcome.txt --companions-file companions.txt --karma-file karma.txt --events-file events.txt " +
+$publicArgs = "--welcome-file welcome.txt --companions-file companions.txt --characters-file characters.txt --karma-file karma.txt --events-file events.txt " +
 	"--admin-password-file admin-password.txt --admins-file admins.txt --backup-dir backups --backups 7"
 if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
 if (Test-Path "$Dir\mod-rules.txt") { $publicArgs += " --mod-rules mod-rules.txt" }

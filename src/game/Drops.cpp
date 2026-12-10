@@ -1893,6 +1893,12 @@ namespace Drops
 		world.Started(a_newGame, a_character, WorldRandom());
 	}
 
+	std::uint64_t WorldKey()
+	{
+		std::scoped_lock l{ recordLock };
+		return world.Key(WorldRandom());
+	}
+
 	bool SameWorldAsTold()
 	{
 		std::scoped_lock l{ recordLock };
