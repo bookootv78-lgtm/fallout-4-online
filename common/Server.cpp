@@ -2218,6 +2218,20 @@ void Server::Run()
 			send(key, Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kChatRelay), true);
 		}
 	};
+	// Fallout 4 Online: the bounty board's jobs (common/OnlineSocial.h; on with the daily rewards, Options::dailyFile). A
+	// job a player finished is paid in caps their game gives them (kDailyReward, no streak).
+	OnlineSocial::BountyBoard board;
+	Clock::time_point         boardMinute{};
+	const auto                boardAdd = [&](const Player& a_player, OnlineSocial::Job a_job) {
+		if (options.dailyFile.empty()) {
+			return;
+		}
+		for (const auto& paid : board.Add(a_player.helloId, localDay(), a_job)) {
+			send(a_player.key, Protocol::Encode(Protocol::DailyReward{ paid.caps, 0 }), true);
+			serverLine(a_player.id, paid.line);
+			log(std::format("server: player {} finished bounty board job {}, {} caps", a_player.id, paid.job, paid.caps));
+		}
+	};
 	// A kill the session believes (a death's KillerOf): on the leaderboard, and for the event running now.
 	const auto extrasKill = [&](std::uint32_t a_killer) {
 		if (a_killer == 0) {
@@ -2230,6 +2244,10 @@ void Server::Run()
 		}
 		leaderboard.Kill(it->second.helloId, it->second.name);
 		serverEvents.Kill(it->second.helloId, it->second.name);
+		boardAdd(it->second, OnlineSocial::Job::kKills);
+		if (serverEvents.Live()) {
+			boardAdd(it->second, OnlineSocial::Job::kEventKills);
+		}
 	};
 	// A player welcomed: their shield goes up (longer the first time they ever join), and they are told.
 	const auto extrasJoined = [&](const Player& a_player) {
@@ -5867,6 +5885,7 @@ void Server::Run()
 		}
 		if (score.bountyPaid) {
 			leaderboard.Bounty(a_player.helloId, a_player.name, *score.bountyPaid);
+			boardAdd(a_player, OnlineSocial::Job::kBounties);
 			leaderboard.Caps(a_player.helloId, a_player.name, 0);
 		}
 	};
@@ -6053,6 +6072,9 @@ void Server::Run()
 			return ChatCommands::Replies{ { a_caller.id, OnlineSocial::TitleList(OnlineSocial::TitleOf(leaderboard.Find(a_caller.identity))) } };
 		});
 		if (!options.dailyFile.empty()) {
+			chatCommands.Add("board", "!board (today's jobs for caps)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+				return ChatCommands::Replies{ { a_caller.id, board.Show(a_caller.identity, localDay()) } };
+			});
 			chatCommands.Add("daily", "!daily (your login streak)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 				return ChatCommands::Replies{ { a_caller.id, logins.Status(a_caller.identity, localDay()) } };
 			});
@@ -6083,6 +6105,15 @@ void Server::Run()
 		sendServerLines(serverEvents.Tick(wall, [&](std::uint64_t a_identity, const std::string& a_name) { leaderboard.EventWin(a_identity, a_name); }));
 		for (const auto id : shield.Expired(a_now)) {
 			serverLine(id, "[Shield] Your spawn protection has ended. Stay safe out there.");
+		}
+		if (a_now - boardMinute >= std::chrono::minutes(1)) {
+			const bool first = boardMinute == Clock::time_point{};
+			boardMinute = a_now;
+			for (const auto& [key, player] : players) {
+				if (!first && player.welcomed && !player.kicked) {
+					boardAdd(player, OnlineSocial::Job::kMinutes);
+				}
+			}
 		}
 		if (a_now - leaderboardSaved >= std::chrono::seconds(60)) {
 			leaderboardSaved = a_now;

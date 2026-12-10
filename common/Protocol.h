@@ -7022,12 +7022,13 @@ namespace Protocol
 		return msg;
 	}
 
-	// Fallout 4 Online, kDailyReward: caps for the first join of the day (common/OnlineSocial.h), given by our game.
+	// Fallout 4 Online, kDailyReward: caps for the first join of the day or a bounty board job (common/OnlineSocial.h),
+	// given by our game.
 	inline constexpr std::uint32_t MAX_DAILY_REWARD = 1000;
 	struct DailyReward
 	{
 		std::uint32_t caps = 0;
-		std::uint16_t streak = 0;  // days in a row, this one too
+		std::uint16_t streak = 0;  // days in a row, this one too (0: not a login reward: a bounty board job's pay)
 
 		bool operator==(const DailyReward&) const = default;
 	};
@@ -7047,7 +7048,7 @@ namespace Protocol
 		r.U8();
 		msg.caps = r.U32();
 		msg.streak = r.U16();
-		if (!r.Ok() || !r.AtEnd() || msg.caps == 0 || msg.caps > MAX_DAILY_REWARD || msg.streak == 0) {
+		if (!r.Ok() || !r.AtEnd() || msg.caps == 0 || msg.caps > MAX_DAILY_REWARD) {
 			return std::nullopt;
 		}
 		return msg;

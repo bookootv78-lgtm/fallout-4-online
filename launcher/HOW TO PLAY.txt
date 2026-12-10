@@ -85,6 +85,8 @@ SERVER COMMANDS (type them in chat; only you see the answer)
             server and 2 minutes each time after. Attacking another player ends it.
 !daily      your login streak: the first time you join each day you get caps (25 on day 1, 25 more each
             day in a row, and a 100-cap bonus on every 7th day). Miss a day and it starts over.
+!board      today's bounty board: three jobs (kill enemies, collect bounties, fight in an event, play a
+            while), each paying caps once when you finish it. New jobs every day.
 !titles     ranks you earn on the leaderboard (Scavenger, Gunslinger, Veteran, Legend...). Your title shows
             before your chat lines and in !players.
 !emotes     the emotes: !wave, !dance, !cheer, !salute, !laugh, !bow, !shrug, !thumbsup, !facepalm, !sit.

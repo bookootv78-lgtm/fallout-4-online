@@ -8,6 +8,8 @@
 //   lines and in !players.
 // - Daily login rewards: the first join of each day pays caps, more for each day in a row (a week tops it out), kept
 //   by the game's identity in a small text file beside the server.
+// - Bounty board: three jobs a day for everyone (kill so many enemies, collect /bounty bounties, fight in an event, play
+//   so many minutes), each paying caps once to each player who finishes it. Progress lives for the day, in memory.
 
 #include "OnlineExtras.h"
 
@@ -254,5 +256,133 @@ namespace OnlineSocial
 
 		std::map<std::uint64_t, Entry> entries;
 		bool                           dirty = false;
+	};
+
+	// ---- bounty board --------------------------------------------------------------------------------------------------
+
+	enum class Job : std::uint8_t
+	{
+		kKills,       // enemies killed
+		kBounties,    // /bounty bounties collected
+		kEventKills,  // kills during a scheduled event
+		kMinutes,     // minutes on the server
+	};
+
+	struct JobDef
+	{
+		Job           job = Job::kKills;
+		std::uint32_t goal = 0;
+		std::uint32_t caps = 0;
+		std::string_view text;  // "Kill {} enemies"
+	};
+
+	// The jobs the board picks from; each day takes three in a row from a place that turns with the day, so a week shows
+	// most of them.
+	inline constexpr std::array JOBS{
+		JobDef{ Job::kKills, 15, 75, "Kill {} enemies" },
+		JobDef{ Job::kMinutes, 30, 50, "Play {} minutes" },
+		JobDef{ Job::kBounties, 2, 100, "Collect {} /bounty bounties" },
+		JobDef{ Job::kKills, 40, 150, "Kill {} enemies" },
+		JobDef{ Job::kEventKills, 5, 150, "Get {} kills during a server event (!events)" },
+		JobDef{ Job::kMinutes, 90, 125, "Play {} minutes" },
+		JobDef{ Job::kBounties, 4, 200, "Collect {} /bounty bounties" },
+		JobDef{ Job::kKills, 75, 250, "Kill {} enemies" },
+	};
+	inline constexpr std::size_t BOARD_JOBS = 3;
+
+	[[nodiscard]] constexpr std::array<std::size_t, BOARD_JOBS> JobsOn(std::int64_t a_day)
+	{
+		const auto first = static_cast<std::size_t>(((a_day % static_cast<std::int64_t>(JOBS.size())) + static_cast<std::int64_t>(JOBS.size())) % static_cast<std::int64_t>(JOBS.size()));
+		return { first, (first + 3) % JOBS.size(), (first + 5) % JOBS.size() };
+	}
+
+	[[nodiscard]] inline std::string JobText(const JobDef& a_def)
+	{
+		return std::vformat(a_def.text, std::make_format_args(a_def.goal));
+	}
+
+	struct Paid
+	{
+		std::size_t   job = 0;  // index in JOBS
+		std::uint32_t caps = 0;
+		std::string   line;  // for the player's chat
+
+		bool operator==(const Paid&) const = default;
+	};
+
+	class BountyBoard
+	{
+	public:
+		static constexpr std::size_t MAX_PLAYERS = 5000;
+
+		// a_count more of a_job for this player today: the jobs it finished, to be paid.
+		[[nodiscard]] std::vector<Paid> Add(std::uint64_t a_identity, std::int64_t a_day, Job a_job, std::uint32_t a_count = 1)
+		{
+			std::vector<Paid> out;
+			auto* entry = Of(a_identity, a_day);
+			if (!entry) {
+				return out;
+			}
+			const auto jobs = JobsOn(a_day);
+			for (std::size_t i = 0; i < BOARD_JOBS; ++i) {
+				const auto& def = JOBS[jobs[i]];
+				if (def.job != a_job || entry->paid[i]) {
+					continue;
+				}
+				entry->progress[i] = (std::min)(def.goal, entry->progress[i] + a_count);
+				if (entry->progress[i] >= def.goal) {
+					entry->paid[i] = true;
+					out.push_back({ jobs[i], def.caps, std::format("[Board] Job done: {}. {} caps paid!", JobText(def), def.caps) });
+				}
+			}
+			return out;
+		}
+
+		// "!board": today's jobs, with this player's progress.
+		[[nodiscard]] std::string Show(std::uint64_t a_identity, std::int64_t a_day) const
+		{
+			const auto  jobs = JobsOn(a_day);
+			const auto  it = entries.find(a_identity);
+			const bool  today = it != entries.end() && it->second.day == a_day;
+			std::string out = "[Board] Today's jobs:";
+			for (std::size_t i = 0; i < BOARD_JOBS; ++i) {
+				const auto& def = JOBS[jobs[i]];
+				const auto  done = today ? it->second.progress[i] : 0;
+				out += std::format(" {}. {} ({} caps): {}{}", i + 1, JobText(def), def.caps, today && it->second.paid[i] ? std::string{ "done" } : std::format("{}/{}", done, def.goal),
+					i + 1 < BOARD_JOBS ? "," : ".");
+			}
+			return out + " New jobs every day.";
+		}
+
+	private:
+		struct Entry
+		{
+			std::int64_t                            day = 0;
+			std::array<std::uint32_t, BOARD_JOBS>   progress{};
+			std::array<bool, BOARD_JOBS>            paid{};
+		};
+
+		Entry* Of(std::uint64_t a_identity, std::int64_t a_day)
+		{
+			if (a_identity == 0) {
+				return nullptr;
+			}
+			auto it = entries.find(a_identity);
+			if (it == entries.end()) {
+				if (entries.size() >= MAX_PLAYERS) {
+					std::erase_if(entries, [&](const auto& a_entry) { return a_entry.second.day != a_day; });  // yesterday's go first
+					if (entries.size() >= MAX_PLAYERS) {
+						return nullptr;
+					}
+				}
+				it = entries.emplace(a_identity, Entry{ a_day }).first;
+			}
+			if (it->second.day != a_day) {
+				it->second = Entry{ a_day };  // a new day: a new board
+			}
+			return &it->second;
+		}
+
+		std::map<std::uint64_t, Entry> entries;
 	};
 }

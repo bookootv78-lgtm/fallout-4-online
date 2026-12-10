@@ -105,10 +105,11 @@ protocol version is now 0.29.10, which still joins 0.29.x.
 Ideas looked at, no code copied: Skyrim Together Reborn 1.8.4 (TiltedEvolution, GPL-3.0) fixes for clicks leaking
 through unpaused menus, a leaked ExtraDataList lock and a server switch that turns typed console commands off.
 
-## Changes in Fallout 4 Online v0.4.9: emotes, titles and daily login rewards
+## Changes in Fallout 4 Online v0.4.9: emotes, titles, daily login rewards and the bounty board
 
-New: common/OnlineSocial.h (emotes, titles earned on the leaderboard, daily login streaks), tests/OnlineSocialTests.cpp.
-Changed: common/Server.cpp and common/Server.h (!emotes and each emote, !titles, !daily; a title before each chat line and
+New: common/OnlineSocial.h (emotes, titles earned on the leaderboard, daily login streaks, the bounty board's daily jobs), tests/OnlineSocialTests.cpp.
+Changed: common/Server.cpp and common/Server.h (!emotes and each emote, !titles, !daily, !board (three jobs a day,
+paid in caps once each); a title before each chat line and
 in !players; `--daily-file` pays the first join of each day in caps, more for each day in a row), common/Protocol.h
 (kDailyReward 209: the caps the player's game gives them), common/FormTranslate.h, src/net/Session.cpp and
 src/game/Extras.cpp (the caps given once the game is settled), server/main.cpp (`--daily-file`, backed up with the

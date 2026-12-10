@@ -142,3 +142,52 @@ TEST("online social: no daily file, no daily reward")
 	JoinAs(f, 1, "Alice", 0xA11CE);
 	CHECK(Count(Received(f, 1), MT::kDailyReward) == 0);
 }
+
+TEST("online social: the bounty board pays each of today's jobs once, and starts over the next day")
+{
+	using OnlineSocial::Job;
+	using OnlineSocial::JOBS;
+	constexpr std::uint64_t NORA = 0xA11CE;
+	// Day 0 shows jobs 0, 3 and 5: kill 15, kill 40, play 90 minutes.
+	constexpr std::int64_t DAY = 0;
+	REQUIRE((OnlineSocial::JobsOn(DAY) == std::array<std::size_t, 3>{ 0, 3, 5 }));
+	CHECK((OnlineSocial::JobsOn(-1) == std::array<std::size_t, 3>{ 7, 2, 4 }));  // never out of the table
+	for (std::int64_t d = 0; d < 16; ++d) {
+		for (const auto job : OnlineSocial::JobsOn(d)) {
+			CHECK(job < JOBS.size());
+			CHECK(JOBS[job].caps <= Protocol::MAX_DAILY_REWARD);
+		}
+	}
+	OnlineSocial::BountyBoard board;
+	CHECK(board.Add(0, DAY, Job::kKills).empty());
+	CHECK(board.Add(NORA, DAY, Job::kBounties).empty());  // not on today's board
+	for (int i = 0; i < 14; ++i) {
+		CHECK(board.Add(NORA, DAY, Job::kKills).empty());
+	}
+	const auto fifteenth = board.Add(NORA, DAY, Job::kKills);
+	REQUIRE(fifteenth.size() == 1);
+	CHECK(fifteenth[0].job == 0);
+	CHECK(fifteenth[0].caps == 75);
+	CHECK(fifteenth[0].line.find("Kill 15 enemies. 75 caps paid") != std::string::npos);
+	CHECK(board.Show(NORA, DAY).find("Kill 15 enemies (75 caps): done") != std::string::npos);
+	CHECK(board.Show(NORA, DAY).find("Kill 40 enemies (150 caps): 15/40") != std::string::npos);
+	const auto rest = board.Add(NORA, DAY, Job::kKills, 25);
+	REQUIRE(rest.size() == 1);  // the first is paid already: only the 40
+	CHECK(rest[0].caps == 150);
+	CHECK(board.Add(NORA, DAY, Job::kKills, 100).empty());
+	// The next day is a new board.
+	CHECK(board.Show(NORA, DAY + 1).find("done") == std::string::npos);
+	CHECK(board.Add(NORA, DAY + 1, Job::kMinutes, 30).size() == 1);  // day 1: job 1 (play 30 minutes)
+}
+
+TEST("online social: in a running server, !board shows today's jobs")
+{
+	TempSessionFile daily;
+	Server::Options options;
+	options.dailyFile = daily.path.string();
+	Fixture f{ options };
+	JoinAs(f, 1, "Alice", 0xA11CE);
+	Clear(f, { 1 });
+	f.fake->Deliver(1, Chat("!board"));
+	CHECK(Has(Lines(Received(f, 1)), "[Board] Today's jobs: 1."));
+}
