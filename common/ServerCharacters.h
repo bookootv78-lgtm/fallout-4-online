@@ -39,11 +39,14 @@ namespace ServerCharacters
 
 	[[nodiscard]] inline bool IsRefusal(std::string_view a_reason) { return a_reason.starts_with(REFUSAL_PREFIX); }
 
+	inline constexpr std::uint16_t NO_PACK = 0xFFFF;
+
 	struct Entry
 	{
 		std::uint16_t level = 0;     // the highest the server saw it at
 		std::uint64_t identity = 0;  // the game (Hello::identity) that brought it first; for the log and admins
 		std::int64_t  firstSeen = 0;  // unix seconds
+		std::uint16_t pack = NO_PACK;  // its starter pack, its own (StarterPacks); NO_PACK: none given yet
 	};
 
 	enum class Verdict
@@ -102,6 +105,30 @@ namespace ServerCharacters
 			return Verdict::kOk;
 		}
 
+		// The character's starter pack: given the first time it's asked for, the next number no character had (so no two
+		// characters share one, even after one leaves for good). None for a character the book doesn't hold.
+		[[nodiscard]] std::uint16_t PackOf(std::uint64_t a_key)
+		{
+			const auto it = entries.find(a_key);
+			if (it == entries.end()) {
+				return NO_PACK;
+			}
+			if (it->second.pack == NO_PACK) {
+				std::uint16_t next = 0;
+				for (const auto& [key, entry] : entries) {
+					if (entry.pack != NO_PACK && entry.pack >= next) {
+						next = static_cast<std::uint16_t>(entry.pack + 1);
+					}
+				}
+				if (next >= NO_PACK) {
+					return NO_PACK;
+				}
+				it->second.pack = next;
+				changed = true;
+			}
+			return it->second.pack;
+		}
+
 		[[nodiscard]] const Entry* Find(std::uint64_t a_key) const
 		{
 			const auto it = entries.find(a_key);
@@ -145,8 +172,8 @@ namespace ServerCharacters
 				if (!field(key, 16) || !field(entry.level, 10) || key == 0) {
 					continue;
 				}
-				if (field(entry.identity, 16)) {
-					field(entry.firstSeen, 10);
+				if (field(entry.identity, 16) && field(entry.firstSeen, 10) && !field(entry.pack, 10)) {
+					entry.pack = NO_PACK;
 				}
 				entries[key] = entry;
 			}
@@ -155,9 +182,10 @@ namespace ServerCharacters
 
 		[[nodiscard]] std::string Format() const
 		{
-			std::string out = "# Fallout 4 Online: characters made for this server (character key, highest level seen, first player identity, first seen)\n";
+			std::string out = "# Fallout 4 Online: characters made for this server (character key, highest level seen, first player identity, first seen, starter pack)\n";
 			for (const auto& [key, entry] : entries) {
-				out += std::format("{:016X} {} {:016X} {}\n", key, entry.level, entry.identity, entry.firstSeen);
+				out += entry.pack == NO_PACK ? std::format("{:016X} {} {:016X} {}\n", key, entry.level, entry.identity, entry.firstSeen) :
+				                               std::format("{:016X} {} {:016X} {} {}\n", key, entry.level, entry.identity, entry.firstSeen, entry.pack);
 			}
 			return out;
 		}

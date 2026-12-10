@@ -152,3 +152,43 @@ TEST("server characters: without a characters file any character joins")
 	Sync(f, 1);
 	CHECK(!f.Logged("refused"));
 }
+
+TEST("server characters: every character gets a starter pack of its own, kept in the file")
+{
+	ServerCharacters::Book book;
+	CHECK(book.PackOf(0x77) == ServerCharacters::NO_PACK);  // not one of the server's
+	for (std::uint64_t key = 1; key <= 8; ++key) {
+		CHECK(book.Check(key, 1, key, 0) == Verdict::kNew);
+	}
+	std::set<std::uint16_t> packs;
+	for (std::uint64_t key = 1; key <= 8; ++key) {
+		packs.insert(book.PackOf(key));
+	}
+	CHECK(packs.size() == 8);  // the sixth player on gets one made for them, no two the same
+	CHECK(*packs.begin() == 0);
+	CHECK(*packs.rbegin() == 7);
+	CHECK(book.PackOf(3) == 2);  // asked again: the same
+	ServerCharacters::Book again;
+	again.Parse(book.Format());
+	CHECK(again.PackOf(8) == 7);
+	CHECK(again.Check(9, 1, 9, 0) == Verdict::kNew);
+	CHECK(again.PackOf(9) == 8);
+}
+
+TEST("server characters: the server tells a new character its own starter pack")
+{
+	TempFile        characters;
+	Server::Options options;
+	options.charactersFile = characters.path.string();
+	Fixture f{ options };
+	JoinAs(f, 1, "Alice", 0xA1);
+	JoinAs(f, 2, "Bob", 0xB2);
+	SendStatus(f, 1, 0xC1, 1);
+	const auto first = f.fake->WaitFor(1, Type(MT::kStarterPack), 2000ms);
+	REQUIRE(first);
+	CHECK(Protocol::DecodeStarterPack(*first)->pack == 0);
+	SendStatus(f, 2, 0xC2, 1);
+	const auto second = f.fake->WaitFor(2, Type(MT::kStarterPack), 2000ms);
+	REQUIRE(second);
+	CHECK(Protocol::DecodeStarterPack(*second)->pack == 1);
+}

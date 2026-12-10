@@ -468,6 +468,7 @@ namespace Protocol
 		kPinged = 156,            // another player pinged something
 		kChatRelay = 203,         // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
 		kTradeUpdate = 204,       // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
+		kStarterPack = 205,       // Fallout 4 Online: the starter pack the server gave our character, its own (StarterPack; common/ServerCharacters.h)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -2705,6 +2706,15 @@ namespace Protocol
 	{
 		std::uint32_t playerId = 0;
 		std::string   text;
+	};
+
+	// Fallout 4 Online, kStarterPack: a server that keeps its own characters (common/ServerCharacters.h) gives each new one
+	// a starter pack no other character got: its number, 0 and up (the game's five packs first, then ones made to match).
+	// Sent with each judged status of a character; a game whose character took its pack already ignores it.
+	inline constexpr std::uint16_t MAX_STARTER_PACK = 9999;
+	struct StarterPack
+	{
+		std::uint16_t pack = 0;
 	};
 
 	// Trading between two players, run by the server (common/TradeBook.h). Only plain stackable items (aid, ammo, junk,
@@ -6945,6 +6955,25 @@ namespace Protocol
 		msg.kind = static_cast<PingKind>(kind);
 		// Inside (a cell) or outside (a worldspace): one of the two.
 		if ((msg.cell == 0) == (msg.worldspace == 0) || !PingTargetOk(msg)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const StarterPack& a_msg)
+	{
+		Writer w{ MessageType::kStarterPack };
+		w.U16(a_msg.pack);
+		return w.Data();
+	}
+
+	inline std::optional<StarterPack> DecodeStarterPack(std::span<const std::uint8_t> a_data)
+	{
+		Reader      r{ a_data };
+		StarterPack msg;
+		r.U8();
+		msg.pack = r.U16();
+		if (!r.Ok() || !r.AtEnd() || msg.pack > MAX_STARTER_PACK) {
 			return std::nullopt;
 		}
 		return msg;

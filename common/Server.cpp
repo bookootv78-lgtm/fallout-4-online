@@ -5368,6 +5368,12 @@ void Server::Run()
 			if (verdict == ServerCharacters::Verdict::kNew) {
 				log(std::format("server: player {} started a new character for this server ({} characters)", a_player.id, characters.Size()));
 			}
+			// Its own starter pack (the game gives it once, and ignores this after).
+			if (verdict == ServerCharacters::Verdict::kNew || verdict == ServerCharacters::Verdict::kOk) {
+				if (const auto pack = characters.PackOf(status->character); pack != ServerCharacters::NO_PACK && pack <= Protocol::MAX_STARTER_PACK) {
+					send(a_player.key, Protocol::Encode(Protocol::StarterPack{ pack }), true);
+				}
+			}
 			saveCharacters();
 			if (const auto refusal = ServerCharacters::RefusalFor(verdict); !refusal.empty()) {
 				log(std::format("server: player {} refused: {} (level {})", a_player.id,

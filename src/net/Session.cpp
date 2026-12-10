@@ -1057,6 +1057,11 @@ namespace Session
 					Online::ApplyChat(*msg);
 				}
 				break;
+			case MessageType::kStarterPack:  // Fallout 4 Online: our character's own starter pack (ServerCharacters)
+				if (const auto msg = Protocol::DecodeStarterPack(a_data)) {
+					AltStart::OnStarterPack(msg->pack);
+				}
+				break;
 			case MessageType::kTradeUpdate:  // Fallout 4 Online
 				if (const auto msg = Protocol::DecodeTradeMsg(a_data)) {
 					Online::ApplyTrade(*msg);

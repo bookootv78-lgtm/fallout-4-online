@@ -51,8 +51,8 @@ namespace AltStart
 		};
 		struct Pack
 		{
-			const char*       title;
-			const char*       about;
+			std::string       title;
+			std::string       about;
 			std::vector<Item> items;
 		};
 		const std::vector<Item> COMMON = {
@@ -76,6 +76,70 @@ namespace AltStart
 					{ Kind::kMisc, "Cloth", 0, 10 }, { Kind::kMisc, "Duct Tape", 0, 2 }, { Kind::kAid, "Purified Water", 0, 4 }, { Kind::kAid, "Cram", 0, 4 },
 					{ Kind::kMisc, "Bottle Cap", 0x0000000F, 50 } } },
 		};
+
+		// Fallout 4 Online: a server that keeps its own characters gives each new one a pack of its own (Protocol::StarterPack):
+		// the five above first, then these, made to match them: one weapon (with ammo, or more caps for a melee one) and one
+		// bundle of supplies, in an order where no two numbers make the same pack.
+		struct Weapon
+		{
+			Item          weapon;
+			const char*   ammo;  // nullptr: melee
+			std::uint32_t rounds;
+			std::uint32_t caps;
+		};
+		const std::vector<Weapon> MORE_WEAPONS = {
+			{ { Kind::kWeapon, "Pipe Revolver", 0, 1, true }, ".45 Round", 60, 50 },
+			{ { Kind::kWeapon, "Double-Barrel Shotgun", 0, 1, true }, "Shotgun Shell", 30, 25 },
+			{ { Kind::kWeapon, "Combat Knife", 0, 1, true }, nullptr, 0, 125 },
+			{ { Kind::kWeapon, "Machete", 0, 1, true }, nullptr, 0, 125 },
+			{ { Kind::kWeapon, "Tire Iron", 0, 1, true }, nullptr, 0, 125 },
+			{ { Kind::kWeapon, "Pool Cue", 0, 1, true }, nullptr, 0, 125 },
+			{ { Kind::kWeapon, "Switchblade", 0, 1, true }, nullptr, 0, 125 },
+			{ { Kind::kWeapon, "Sledgehammer", 0, 1, true }, nullptr, 0, 100 },
+			{ { Kind::kWeapon, "Knuckles", 0, 1, true }, nullptr, 0, 125 },
+		};
+		struct Bundle
+		{
+			const char*       name;
+			const char*       about;
+			std::vector<Item> items;
+		};
+		const std::vector<Bundle> MORE_BUNDLES = {
+			{ "Chems", "2 stimpaks, 2 RadAway, Med-X",
+				{ { Kind::kAid, "Stimpak", 0x00023736, 2 }, { Kind::kAid, "RadAway", 0x00023742, 2 }, { Kind::kAid, "Med-X", 0, 1 } } },
+			{ "Builder", "steel, wood, duct tape",
+				{ { Kind::kMisc, "Steel", 0x000731A4, 15 }, { Kind::kMisc, "Wood", 0x000731A3, 15 }, { Kind::kMisc, "Duct Tape", 0, 2 } } },
+			{ "Provisions", "water, Cram, Nuka-Cola",
+				{ { Kind::kAid, "Purified Water", 0, 3 }, { Kind::kAid, "Cram", 0, 3 }, { Kind::kAid, "Nuka-Cola", 0, 2 } } },
+			{ "Tinkerer", "wonderglue, duct tape, fans and hot plates",
+				{ { Kind::kMisc, "Wonderglue", 0, 2 }, { Kind::kMisc, "Duct Tape", 0, 2 }, { Kind::kMisc, "Desk Fan", 0, 2 }, { Kind::kMisc, "Hot Plate", 0, 1 } } },
+		};
+
+		// Pack a_index: the five first, then the made ones (a round of every weapon with every bundle, then again with a
+		// few more caps each round, so the number still makes a pack no other number does).
+		Pack PackAt(int a_index)
+		{
+			if (a_index >= 0 && a_index < static_cast<int>(PACKS.size())) {
+				return PACKS[static_cast<std::size_t>(a_index)];
+			}
+			const auto made = static_cast<std::size_t>((std::max)(a_index - static_cast<int>(PACKS.size()), 0));
+			const auto combos = MORE_WEAPONS.size() * MORE_BUNDLES.size();
+			const auto& weapon = MORE_WEAPONS[made % MORE_WEAPONS.size()];
+			const auto& bundle = MORE_BUNDLES[(made / MORE_WEAPONS.size()) % MORE_BUNDLES.size()];
+			const auto  round = static_cast<std::uint32_t>(made / combos);
+			Pack        pack;
+			pack.title = std::format("{} {}{}", weapon.weapon.english, bundle.name, round ? std::format(" {}", round + 1) : std::string{});
+			const auto caps = weapon.caps + 5 * round;
+			pack.about = weapon.ammo ? std::format("{}, {} rounds, {} caps, {}", weapon.weapon.english, weapon.rounds, caps, bundle.about) :
+			                           std::format("{}, {} caps, {}", weapon.weapon.english, caps, bundle.about);
+			pack.items.push_back(weapon.weapon);
+			if (weapon.ammo) {
+				pack.items.push_back({ Kind::kAmmo, weapon.ammo, 0, weapon.rounds });
+			}
+			pack.items.push_back({ Kind::kMisc, "Bottle Cap", 0x0000000F, caps });
+			pack.items.insert(pack.items.end(), bundle.items.begin(), bundle.items.end());
+			return pack;
+		}
 
 		enum class Phase
 		{
@@ -134,8 +198,11 @@ namespace AltStart
 			kNone,
 			kLocked,   // a server character loaded without the launcher
 			kRefused,  // the server refused this character
+			kPack,     // the starter pack the server gave
 		};
 		CharacterBox characterBox = CharacterBox::kNone;
+		std::optional<std::uint16_t> serverPack;  // the pack the server gave this character (pressLock); none yet
+		bool                         serverPackShown = false;  // its box is up (an OK box: its answer just closes it)
 
 		class CharacterBoxCallback final : public RE::IMessageBoxCallback
 		{
@@ -462,12 +529,13 @@ namespace AltStart
 				for (std::size_t i = 0; i < 3; ++i) {
 					body += std::format("{}: {}\n", PACKS[i].title, PACKS[i].about);
 				}
-				manager->Create("Fallout 4 Online", body.c_str(), new BoxCallback(), RE::WARNING_TYPES::kDefault, PACKS[0].title, PACKS[1].title, PACKS[2].title, "More packs...");
+				manager->Create("Fallout 4 Online", body.c_str(), new BoxCallback(), RE::WARNING_TYPES::kDefault, PACKS[0].title.c_str(), PACKS[1].title.c_str(),
+					PACKS[2].title.c_str(), "More packs...");
 			} else {
 				for (std::size_t i = 3; i < PACKS.size(); ++i) {
 					body += std::format("{}: {}\n", PACKS[i].title, PACKS[i].about);
 				}
-				manager->Create("Fallout 4 Online", body.c_str(), new BoxCallback(), RE::WARNING_TYPES::kDefault, PACKS[3].title, PACKS[4].title, "Back", nullptr);
+				manager->Create("Fallout 4 Online", body.c_str(), new BoxCallback(), RE::WARNING_TYPES::kDefault, PACKS[3].title.c_str(), PACKS[4].title.c_str(), "Back", nullptr);
 			}
 		}
 
@@ -475,14 +543,15 @@ namespace AltStart
 		{
 			packTaken = true;
 			packChosen = a_pack;
-			REX::INFO("AltStart: starter pack {}", PACKS[a_pack].title);
+			const auto pack = PackAt(a_pack);
+			REX::INFO("AltStart: starter pack {} ({})", a_pack + 1, pack.title);
 			for (const auto& item : COMMON) {
 				Give(item);
 			}
-			for (const auto& item : PACKS[a_pack].items) {
+			for (const auto& item : pack.items) {
 				Give(item);
 			}
-			Hud::Notify(Text::Format("start.pack_given", { { "pack", std::string{ PACKS[a_pack].title } } }));
+			Hud::Notify(Text::Format("start.pack_given", { { "pack", pack.title } }));
 		}
 
 		void StartGrace()
@@ -800,6 +869,9 @@ namespace AltStart
 					return;
 				}
 				const auto box = std::exchange(characterBox, CharacterBox::kNone);
+				if (box == CharacterBox::kPack) {
+					return;  // the starter pack's box: OK
+				}
 				if (box == CharacterBox::kLocked) {
 					REX::INFO("AltStart: a server character was loaded without the launcher: back to the main menu");
 					QuitToMainMenu();
@@ -841,18 +913,56 @@ namespace AltStart
 					return;
 				}
 			}
+			// The server gave this character its own starter pack: given once the start is done. A server that gives none (it
+			// keeps no characters): after a minute in it, the player picks one of the five as before.
+			if (!packTaken && settings.onlineOnly && settings.altStart && (phase == Phase::kOff || phase == Phase::kGrace || phase == Phase::kDone)) {
+				std::optional<std::uint16_t> given;
+				{
+					std::scoped_lock l{ pressLock };
+					given = serverPack;
+				}
+				if (given) {
+					GivePack(*given);
+					const auto pack = PackAt(*given);
+					const auto body = std::format("The server gave this character its own starter pack, one no other player has:\n\n{}: {}\n\nEvery pack also has a leather chest piece, 3 stimpaks and 2 purified water.",
+						pack.title, pack.about);
+					if (const auto manager = RE::MessageMenuManager::GetSingleton()) {
+						{
+							std::scoped_lock l{ pressLock };
+							characterPressed.reset();
+						}
+						characterBox = CharacterBox::kPack;
+						manager->Create("Fallout 4 Online", body.c_str(), new CharacterBoxCallback(), RE::WARNING_TYPES::kDefault, "OK", nullptr, nullptr, nullptr);
+					}
+					return;
+				}
+				if (Session::GetStatus().link == Session::Status::Link::kJoined && joinedSince != Clock::time_point{} && a_now - joinedSince >= 60s &&
+					phase != Phase::kGrace) {
+					REX::INFO("AltStart: in the server a minute and it gave no starter pack: the player picks one");
+					Set(Phase::kPack);
+					boxPage = 0;
+					ShowPackBox();
+					return;
+				}
+			}
 			// In the server for a while (a refused character goes within seconds): this character is the server's now.
-			if (settings.onlineOnly && !serverCharacter) {
+			if (settings.onlineOnly) {
 				if (Session::GetStatus().link != Session::Status::Link::kJoined) {
 					joinedSince = {};
 				} else if (joinedSince == Clock::time_point{}) {
 					joinedSince = a_now;
-				} else if (a_now - joinedSince >= 30s) {
+				} else if (!serverCharacter && a_now - joinedSince >= 30s) {
 					REX::INFO("AltStart: this character plays on the server: it is the server's from now on");
 					serverCharacter = true;
 				}
 			}
 		}
+	}
+
+	void OnStarterPack(std::uint16_t a_pack)
+	{
+		std::scoped_lock l{ pressLock };
+		serverPack = a_pack;
 	}
 
 	void OnCharacterRefused(const std::string& a_reason)
@@ -962,6 +1072,9 @@ namespace AltStart
 				}
 				if (packTaken) {
 					FinishCharacter();
+				} else if (Config::Get().onlineOnly) {
+					REX::INFO("AltStart: the starter pack comes from the server once we're in it");
+					FinishCharacter();
 				} else {
 					Set(Phase::kPack);
 					boxPage = 0;
@@ -1038,7 +1151,7 @@ namespace AltStart
 					} else if (now - loadedSince >= 3s) {
 						loadedCheck = false;
 						const auto state = Pipboy();
-						const bool offer = !packTaken && settings.onlineOnly && settings.altStart;
+						const bool offer = false;  // 0.4.8: the launcher's characters get their pack from the server (CharacterFrame)
 						const bool grace = !offer && settings.altStart;
 						REX::INFO("AltStart: a loaded character: starter pack {}, Pip-Boy {}{}; the start's ghost is {}", packTaken ? "taken" : "not taken",
 							state.carried ? "carried" : "missing", state.worn ? ", worn" : ", not worn",
@@ -1050,13 +1163,6 @@ namespace AltStart
 							Ghost(offer);
 						}
 						GameCall("SetInCharGen", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(false, false, false); });
-						if (!packTaken && settings.onlineOnly && settings.altStart) {
-							REX::INFO("AltStart: this character never got its starter pack (saved mid-start): offering it now");
-							Set(Phase::kPack);
-							boxPage = 0;
-							ShowPackBox();
-							break;
-						}
 						if (grace) {
 							StartGrace();
 							break;
@@ -1079,8 +1185,10 @@ namespace AltStart
 			return {};
 		}
 		// The third byte (0.4.8): the server's character. Older builds read the first two only.
-		return { static_cast<std::uint8_t>(packTaken ? 1 + (std::max)(packChosen, 0) : 0), static_cast<std::uint8_t>(phase == Phase::kGrace ? 1 : 0),
-			static_cast<std::uint8_t>(serverCharacter ? 1 : 0) };
+		// Bytes 4 and 5 (0.4.8): the pack's whole number (a server's packs go past 254).
+		const auto pack = static_cast<std::uint16_t>((std::max)(packChosen, 0));
+		return { static_cast<std::uint8_t>(packTaken ? 1 + (std::min)(pack, std::uint16_t{ 254 }) : 0), static_cast<std::uint8_t>(phase == Phase::kGrace ? 1 : 0),
+			static_cast<std::uint8_t>(serverCharacter ? 1 : 0), static_cast<std::uint8_t>(pack & 0xFF), static_cast<std::uint8_t>(pack >> 8) };
 	}
 
 	void LoadRecord(const std::vector<std::uint8_t>& a_bytes)
@@ -1089,6 +1197,11 @@ namespace AltStart
 		packChosen = packTaken ? a_bytes[0] - 1 : -1;
 		graceSaved = a_bytes.size() > 1 && a_bytes[1] != 0;
 		serverCharacter = a_bytes.size() > 2 && a_bytes[2] != 0;
+		if (packTaken && a_bytes.size() > 4) {
+			packChosen = a_bytes[3] | (a_bytes[4] << 8);
+		}
+		std::scoped_lock l{ pressLock };
+		serverPack.reset();
 	}
 
 	void RevertRecord()
@@ -1097,5 +1210,7 @@ namespace AltStart
 		packChosen = -1;
 		graceSaved = false;
 		serverCharacter = false;
+		std::scoped_lock l{ pressLock };
+		serverPack.reset();
 	}
 }
