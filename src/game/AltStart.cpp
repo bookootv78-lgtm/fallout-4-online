@@ -789,21 +789,36 @@ namespace AltStart
 						loadedSince = {};
 					} else if (loadedSince == Clock::time_point{}) {
 						loadedSince = now;
+						// Unhittable from the first frame in the world: mic's went down a second after a load, before any
+						// grace period had begun (whatever stood at the spot had three seconds of the check below).
+						if (settings.altStart) {
+							REX::INFO("AltStart: a loaded character is in the world: unhittable from now, its grace period follows");
+							Ghost(true);
+						}
 					} else if (now - loadedSince >= 3s) {
 						loadedCheck = false;
 						const auto state = Pipboy();
 						const bool offer = !packTaken && settings.onlineOnly && settings.altStart;
+						const bool grace = !offer && settings.altStart;
 						REX::INFO("AltStart: a loaded character: starter pack {}, Pip-Boy {}{}; the start's ghost is {}", packTaken ? "taken" : "not taken",
-							state.carried ? "carried" : "missing", state.worn ? ", worn" : ", not worn", offer ? "kept on until the pack is picked" : "taken off");
+							state.carried ? "carried" : "missing", state.worn ? ", worn" : ", not worn",
+							offer ? "kept on until the pack is picked" : grace ? "kept on for the grace period" : "taken off");
 						// One a save made during the start left on. A character still to pick its pack stays unhittable while the
-						// box is up (mic's went down under it the moment the ghost came off), and its grace period follows.
-						Ghost(offer);
+						// box is up (mic's went down under it the moment the ghost came off), and its grace period follows. Any
+						// other loaded character of ours gets the grace period now: a load is a spawn like any other.
+						if (!grace) {
+							Ghost(offer);
+						}
 						GameCall("SetInCharGen", [](auto& a_out) { a_out = RE::BSScript::detail::PackVariables(false, false, false); });
 						if (!packTaken && settings.onlineOnly && settings.altStart) {
 							REX::INFO("AltStart: this character never got its starter pack (saved mid-start): offering it now");
 							Set(Phase::kPack);
 							boxPage = 0;
 							ShowPackBox();
+							break;
+						}
+						if (grace) {
+							StartGrace();
 							break;
 						}
 					}
