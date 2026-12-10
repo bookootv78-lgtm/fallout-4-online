@@ -345,6 +345,8 @@ namespace Config
 				a_settings.respawn = detail::ParseBool(value);
 			} else if (key == "bTips") {
 				a_settings.tips = detail::ParseBool(value);
+			} else if (key == "bPlayersOnline") {
+				a_settings.playersOnline = detail::ParseBool(value);
 			} else if (key == "bAutoStart") {
 				a_settings.autoStart = detail::ParseBool(value);
 			} else if (key == "bOnlineOnly") {

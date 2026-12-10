@@ -260,13 +260,13 @@ namespace UiSettingsRows
 	inline constexpr std::array<std::string_view, 4> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses" };
 
 	// Settings left to the ini, each for its reason:
-	inline constexpr std::array<std::string_view, 27> INI_ONLY{
+	inline constexpr std::array<std::string_view, 28> INI_ONLY{
 		// Fallout 4 Online: the server browser's listing and the community link, typed rather than chosen
 		"sLobbyName", "sDiscordInvite",
 		// Fallout 4 Online: what the launcher sets for the next launch
 		"bOnlineOnly", "bOpenBrowser",
-		// Fallout 4 Online: the fast start, respawn, new players' tips, the photo key and the last /preset (the launcher's and the ini's)
-		"bAltStart", "bAutoStart", "bRespawn", "bTips", "iKeyPhoto", "sRulePreset",
+		// Fallout 4 Online: the fast start, respawn, new players' tips, the players online list, the photo key and the last /preset (the launcher's and the ini's)
+		"bAltStart", "bAutoStart", "bRespawn", "bTips", "bPlayersOnline", "iKeyPhoto", "sRulePreset",
 		// how the connection is made, for players who know their network (the menu's Join by address joins without them)
 		"sTransport", "iPort", "sServerAddress",
 		// a list of plugin file names and form ids in hex: typed, not chosen
