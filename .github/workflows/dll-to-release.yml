@@ -15,11 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: "48465209642"
-      TAG: dll-server-characters-a98bd68
+      RUN_ID: "48475455791"
+      TAG: dll-no-save-menu-afb669b
     steps:
       - name: Fetch the artifact
-        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-online-server-characters -D out && ls -la out
+        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-online-no-save-menu -D out && ls -la out
       - name: Draft release with the plugin
         run: |
           gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y 2>/dev/null || true
