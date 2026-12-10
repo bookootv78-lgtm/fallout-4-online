@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -32,6 +33,10 @@ namespace Companions
 
 	// The session ended.
 	void Reset();
+
+	// Fallout 4 Online (a public server's death rule, DeathPenalty): our player died, so every companion and Dogmeat our
+	// aliases hold is let go (anyone may recruit them, us too). How many dismissals were queued. Main thread.
+	std::size_t LetAllGo();
 
 	// Whether the Followers aliases can be read now: no save or load on, no loading screen, not settling after a load, our
 	// player in a cell. Read otherwise, they can come back empty.

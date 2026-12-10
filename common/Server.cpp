@@ -1904,11 +1904,10 @@ void Server::Run()
 				log(std::format("server: {:08X} is player {}'s companion", change.refId, change.playerId));
 				break;
 			case Protocol::CompanionState::kHeld:
-				if (change.playerId == 0) {
-					log(std::format("server: {:08X} fell: nobody's companion until the daily reset", change.refId));
-				} else {
-					log(std::format("server: {:08X} is held for player {}, who left, for {} min", change.refId, change.playerId, std::chrono::duration_cast<std::chrono::minutes>(CompanionBook::HOLD).count()));
-				}
+				log(std::format("server: {:08X} is held for player {}, who left, for {} min", change.refId, change.playerId, std::chrono::duration_cast<std::chrono::minutes>(CompanionBook::HOLD).count()));
+				break;
+			case Protocol::CompanionState::kFallen:
+				log(std::format("server: {:08X} fell: nobody's companion until the daily reset", change.refId));
 				break;
 			case Protocol::CompanionState::kFree:
 				log(std::format("server: {:08X} is nobody's companion now", change.refId));
@@ -2408,6 +2407,14 @@ void Server::Run()
 				tellHost(Protocol::HostResult::kNone, Protocol::HostAction::kKick);
 			}
 			return;
+		}
+		// Fallout 4 Online (Options::modRules): the mods this server lets in.
+		if (!local && !options.modRules.Empty()) {
+			if (const auto blocked = ModRules::Check(options.modRules, hello->plugins, hello->dlls, hello->dllsSent, Protocol::LIGHT_PLUGINS)) {
+				log(std::format("server: a joiner is blocked ({}): {}", describe(a_player.key), *blocked));
+				reject(a_player, *blocked);
+				return;
+			}
 		}
 		if (welcomedCount() == 0) {
 			// A server in a host's game waits for that game: the first arrival decides the session's load
@@ -3246,8 +3253,8 @@ void Server::Run()
 			tellCompanions(changes, 0);
 			if (owner) {
 				karmaTell(*owner, std::format("q {:X}", quit.companion));
-				// Their game lets them go as it does a refused recruit (an old game too).
-				send(owner->key, Protocol::Encode(Protocol::CompanionOwner{ quit.companion, 0, Protocol::CompanionState::kHeld }), true);
+				// Their game lets them go as it does a fallen companion (kFallen).
+				send(owner->key, Protocol::Encode(Protocol::CompanionOwner{ quit.companion, 0, Protocol::CompanionState::kFallen }), true);
 				serverLine(owner->id, std::format("[Karma] {} has had enough of you and left.{}", Karma::CompanionName(quit.companion),
 										  told.empty() ? std::string{} : std::format(" They're going back to {}, and they'll talk.", karma.CommunityName(quit.home))));
 				karmaStanding(*owner, false);
@@ -4967,7 +4974,7 @@ void Server::Run()
 				log(std::format("server: player {} recruited {:08X} ({}): refused, {}", a_player.id, report->refId, name,
 					refusal == Karma::Refusal::kSpurned ? "they quit on them not long ago" : "they've heard what this player did here"));
 				karmaTell(a_player, std::format("n {:X} {}", report->refId, refusal == Karma::Refusal::kSpurned ? "spurned" : "heard"));
-				send(a_player.key, Protocol::Encode(Protocol::CompanionOwner{ report->refId, 0, Protocol::CompanionState::kHeld }), true);
+				send(a_player.key, Protocol::Encode(Protocol::CompanionOwner{ report->refId, 0, Protocol::CompanionState::kFallen }), true);
 				serverLine(a_player.id, refusal == Karma::Refusal::kSpurned ?
 											std::format("[Karma] {} wants nothing to do with you. Not yet.", name) :
 											std::format("[Karma] {} has heard what people in {} say about you, and won't come along.", name, karma.CommunityName(a_player.karmaPlace)));
@@ -4981,7 +4988,7 @@ void Server::Run()
 			}
 			if (answer.state == Protocol::CompanionState::kFull) {
 				log(std::format("server: player {} recruited {:08X}: refused, they have {} companions already", a_player.id, report->refId, CompanionBook::MAX_PER_PLAYER));
-			} else if (answer.playerId == 0 && answer.state == Protocol::CompanionState::kHeld) {
+			} else if (answer.state == Protocol::CompanionState::kFallen) {
 				log(std::format("server: player {} recruited {:08X}: refused, {}", a_player.id, report->refId,
 					companionBook.LostBy(a_player.helloId, report->refId) ? "they lost them for good" : "they fell and are nobody's until the daily reset"));
 			} else if (answer.playerId != a_player.id) {
@@ -5770,6 +5777,13 @@ void Server::Run()
 				log(std::format("server: player {} {} {:08X} in {:08X}, seen by {} people{}", player->id, *act == Karma::Act::kMurder ? "murdered" : "attacked", hex(2), hex(3),
 					witnesses.size(), companions.empty() ? std::string{} : std::format(" and {} of their followers", companions.size())));
 				karmaQuits(karma.Deed(player->helloId, *act, hex(2), hex(3), std::move(witnesses), companions, karmaNow()));
+			} else if (words[0] == "dead") {
+				// mic: a player who dies starts over as somebody new (all but their level): nobody knows them, followers too.
+				std::erase_if(karmaDown, [&](const auto& a_entry) { return a_entry.second.ownerId == player->id; });
+				karma.Forget(player->helloId);
+				log(std::format("server: player {} died: karma starts over, nobody knows them now", player->id));
+				player->karmaTierSent = 0xFF;
+				karmaStanding(*player, true);
 			} else if (words[0] == "af" && words.size() >= 3) {
 				const auto ref = hex(1);
 				int        delta = 0;

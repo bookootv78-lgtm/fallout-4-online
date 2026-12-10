@@ -459,6 +459,21 @@ namespace Karma
 			return told;
 		}
 
+		// The player died: on this server they start over as somebody new (all but their level), so nobody knows them any
+		// more: what towns heard, stories still to be told, followers' loyalty and grudges, all of it.
+		void Forget(std::uint64_t a_identity)
+		{
+			if (a_identity == 0) {
+				return;
+			}
+			heard.erase(a_identity);
+			std::erase_if(pending, [&](const Pending& a_deed) { return a_deed.identity == a_identity; });
+			std::erase_if(loyalty, [&](const auto& a_entry) { return a_entry.first.first == a_identity; });
+			std::erase_if(memories, [&](const auto& a_entry) { return a_entry.first.first == a_identity; });
+			std::erase_if(spurned, [&](const auto& a_entry) { return a_entry.first.first == a_identity; });
+			dirty = true;
+		}
+
 		// ---- the karma file ----
 		[[nodiscard]] bool TakeDirty() { return std::exchange(dirty, false); }
 

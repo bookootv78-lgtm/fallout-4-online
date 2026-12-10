@@ -405,6 +405,23 @@ namespace Companions
 		lastLook = {};
 	}
 
+	std::size_t LetAllGo()
+	{
+		const auto quest = FindAliases() ? FollowersQuest() : nullptr;
+		if (!quest) {
+			return 0;
+		}
+		std::size_t queued = 0;
+		for (const auto& [alias, slot] : { std::pair{ aliasIds.companion, Slot::kCompanion }, std::pair{ aliasIds.dogmeat, Slot::kDogmeat } }) {
+			const auto actor = Aliased(quest, alias);
+			if (actor && Protocol::IsShareableRef(actor->GetFormID()) && !actor->IsDeleted() && Dismiss(quest, actor, slot)) {
+				++queued;
+				REX::INFO("Companions: {:08X} let go: our player died", actor->GetFormID());
+			}
+		}
+		return queued;
+	}
+
 	bool Follows(std::uint32_t a_refId)
 	{
 		const auto quest = FindAliases() ? FollowersQuest() : nullptr;

@@ -295,3 +295,39 @@ TEST("karma in the server: a player who runs from their downed follower loses th
 	CHECK(f.LoggedSoon("left their follower 00079305 (Cait) down and ran: loyalty 55 -> 25"));
 	CHECK(AnyHas(ServerLines(Received(f, 1)), "[Karma] Cait saw you leave them behind."));
 }
+
+TEST("karma: a player who dies starts over as somebody new: nobody knows them, and followers hold no grudge")
+{
+	Karma::Book book;
+	(void)book.Deed(ALICE, Karma::Act::kMurder, VICTIM, DIAMOND_CITY, { 0x1, 0x2 }, { PIPER }, T0);
+	(void)book.Deed(ALICE, Karma::Act::kMurder, VICTIM + 1, GOODNEIGHBOR, { 0x3 }, {}, T0);
+	(void)book.Deed(BOB, Karma::Act::kAssault, VICTIM, DIAMOND_CITY, { 0x1, 0x2 }, {}, T0);
+	book.Tick(T0 + 15 * Karma::MINUTE);  // Diamond City heard; Goodneighbor's story still waits
+	const auto quits = book.Abandoned(ALICE, PIPER, T0 + 20 * Karma::MINUTE);
+	REQUIRE(quits.size() == 1);
+	(void)book.Left(quits[0], T0 + 20 * Karma::MINUTE);
+	CHECK(book.Standing(ALICE, DIAMOND_CITY, T0 + 20 * Karma::MINUTE) == Karma::Tier::kDistrusted);
+
+	book.Forget(ALICE);
+	book.Tick(T0 + Karma::DAY);
+	CHECK(book.Score(ALICE, DIAMOND_CITY, T0 + Karma::DAY) == 0);
+	CHECK(book.Score(ALICE, GOODNEIGHBOR, T0 + Karma::DAY) == 0);  // the story waiting to be told is gone too
+	CHECK(book.CanRecruit(ALICE, PIPER, DIAMOND_CITY, T0 + Karma::DAY) == Karma::Refusal::kNone);
+	CHECK(book.Loyalty(ALICE, PIPER) == Karma::LOYALTY_START);
+	CHECK(book.Score(BOB, DIAMOND_CITY, T0 + Karma::DAY) == 2);  // somebody else's name is as it was
+}
+
+TEST("karma in the server: \"!kr dead\" wipes what people know of that player")
+{
+	TempFile        karmaFile;
+	Server::Options options;
+	options.karmaFile = karmaFile.path.string();
+	Fixture f{ options };
+	f.HoldClock();
+	JoinAs(f, 1, "Alice", ALICE);
+	Say(f, 1, "!kr hi");
+	Say(f, 1, "!kr dead");
+	Sync(f, 1);
+	CHECK(f.LoggedSoon("server: player 1 died: karma starts over, nobody knows them now"));
+	CHECK(AnyHas(ServerLines(Received(f, 1)), std::format("{}ok", Karma::MARK)));
+}

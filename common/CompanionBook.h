@@ -50,7 +50,7 @@ namespace CompanionBook
 		{
 			// Fallout 4 Online: fallen (Lose): nobody's until the daily reset, and never again the one who lost them.
 			if (locked.contains(a_refId) || (a_identity != 0 && lost.contains({ a_identity, a_refId }))) {
-				return { a_refId, 0, State::kHeld };
+				return { a_refId, 0, State::kFallen };
 			}
 			if (const auto it = holders.find(a_refId); it != holders.end()) {
 				auto& holder = it->second;
@@ -158,7 +158,7 @@ namespace CompanionBook
 				out.push_back({ refId, holder.playerId, holder.gone ? State::kHeld : State::kOwner });
 			}
 			for (const auto refId : locked) {
-				out.push_back({ refId, 0, State::kHeld });  // fallen: nobody's till the reset
+				out.push_back({ refId, 0, State::kFallen });  // fallen: nobody's till the reset
 			}
 			return out;
 		}
@@ -209,7 +209,7 @@ namespace CompanionBook
 
 		// Fallout 4 Online (a public server): a_refId fell while someone's companion (died, or lay down too long). Their
 		// owner can never recruit them again, and nobody can until the daily reset (Unlock). Everyone hears they are
-		// nobody's and held (playerId 0, kHeld): the owner's game dismisses its copy as it does a refused one. The
+		// nobody's (kFallen): the owner's game dismisses its copy as it does a refused one. The
 		// owner's identity, if any, is returned (0: they had none, or a_refId was nobody's).
 		std::uint64_t Lose(std::uint32_t a_refId, std::vector<Change>& a_changes)
 		{
@@ -223,7 +223,7 @@ namespace CompanionBook
 				lost.insert({ identity, a_refId });
 			}
 			locked.insert(a_refId);
-			a_changes.push_back({ a_refId, 0, State::kHeld });
+			a_changes.push_back({ a_refId, 0, State::kFallen });
 			return identity;
 		}
 

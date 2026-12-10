@@ -39,6 +39,8 @@ if (Test-Path "$here\server-console.cmd") { Copy-Item "$here\server-console.cmd"
 # holds the password for "!login" in chat (made here at random the first time); discord-webhook.txt (made by the owner, from
 # Discord: Server Settings > Integrations > Webhooks > Copy Webhook URL) turns the Discord bridge on.
 if (Test-Path "$here\discord-bridge.ps1") { Copy-Item "$here\discord-bridge.ps1" "$Dir\discord-bridge.ps1" -Force }
+# mod-rules.txt: the mods a player needs and may have (anything else is blocked at join).
+if (Test-Path "$here\mod-rules.txt") { Copy-Item "$here\mod-rules.txt" "$Dir\mod-rules.txt" -Force }
 if (-not (Test-Path "$Dir\welcome.txt")) {
 	@(
 		"Welcome to Fallout 4 Online! Be kind: no griefing, no cheating, no spam.",
@@ -57,6 +59,7 @@ New-Item -ItemType Directory -Force -Path "$Dir\backups" | Out-Null
 $publicArgs = "--welcome-file `"$Dir\welcome.txt`" --companions-file `"$Dir\companions.txt`" --karma-file `"$Dir\karma.txt`" --events-file `"$Dir\events.txt`" " +
 	"--admin-password-file `"$Dir\admin-password.txt`" --admins-file `"$Dir\admins.txt`" --backup-dir `"$Dir\backups`" --backups 7"
 if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
+if (Test-Path "$Dir\mod-rules.txt") { $publicArgs += " --mod-rules `"$Dir\mod-rules.txt`"" }
 # Fallout 4 Online extras: the leaderboard, the status file and the web port (TCP, same number: status page, crash reports).
 $extrasArgs = "--leaderboard-file `"$Dir\leaderboard.txt`" --status-file `"$Dir\status.json`" --web-port $Port --reports-dir `"$Dir\crash-reports`""
 $serverArgs = "--port $Port --max-players $MaxPlayers --session-file `"$Dir\session.dat`" --ban-file `"$Dir\bans.txt`" $Rules $publicArgs $extrasArgs $ExtraArgs".Trim()

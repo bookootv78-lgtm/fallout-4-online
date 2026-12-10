@@ -23,9 +23,5 @@ namespace MapShare
 
 	void Reset();
 
-	// Fallout 4 Online: the map marker nearest (a_x, a_y) in a_worldspace that our player discovered (can fast travel to),
-	// for a respawn near where they fell; 0 when there is none.
-	[[nodiscard]] std::uint32_t NearestDiscovered(std::uint32_t a_worldspace, float a_x, float a_y);
-
 	[[nodiscard]] std::string Describe();
 }

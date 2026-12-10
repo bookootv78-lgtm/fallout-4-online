@@ -428,6 +428,28 @@ namespace Karma
 		return explained.erase(a_refId) != 0;
 	}
 
+	void OnOwnDeath()
+	{
+		SetCharisma(0);
+		tier = 0;
+		seen.clear();
+		assaults.clear();
+		attacked.clear();
+		{
+			std::scoped_lock l{ inboxLock };
+			hitInbox.clear();
+			killInbox.clear();
+		}
+		std::erase_if(queue, [](const std::string& a_line) { return a_line.starts_with("!kr d ") || a_line.starts_with("!kr af "); });
+		if (active) {
+			queue.push_front("!kr dead");
+			if (place != 0) {
+				queue.push_back(std::format("!kr at {:X} {}", place, placeName.substr(0, Karma::MAX_NAME)));
+			}
+		}
+		REX::INFO("Karma: we died: starting over, nobody knows us");
+	}
+
 	void OnGameLoaded()
 	{
 		charismaApplied = 0;  // a temporary modifier: the loaded world has none of ours

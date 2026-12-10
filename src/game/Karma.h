@@ -28,6 +28,9 @@ namespace Karma
 	// usual "fell" notice is left out. Asked once per refusal (consumes it).
 	bool Explains(std::uint32_t a_refId);
 
+	// Our player died (DeathPenalty): they start over as somebody new, so the server forgets them, and so do we.
+	void OnOwnDeath();
+
 	// A save was loaded: the temporary Charisma change is gone with the old world.
 	void OnGameLoaded();
 

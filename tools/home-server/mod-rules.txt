@@ -1,0 +1,33 @@
+# Fallout 4 Online: the mods a player needs to join this server, and the ones they may have (--mod-rules).
+# A player missing a "require" plugin is told "Blocked: doesn't have required mods (...)". A plugin or F4SE DLL not
+# listed here is "Blocked: has unregistered mods (...)". Names in any case; a "*" matches anything there (cc*.esl).
+# install-server.ps1 copies this file next to the server each time it runs: edit this copy, then run it again.
+# A changed game can lie about its mods: this stops honest mismatches, not cheaters.
+
+# The game and its DLC (Fallout 4 1.11.240)
+require Fallout4.esm
+require DLCRobot.esm
+require DLCworkshop01.esm
+require DLCCoast.esm
+require DLCworkshop02.esm
+require DLCworkshop03.esm
+require DLCNukaWorld.esm
+allow DLCUltraHighResolution.esm
+
+# Creation Club content the game ships
+allow cc*.esl
+allow cc*.esm
+allow cc*.esp
+
+# Required mods (every player)
+require Unofficial Fallout 4 Patch.esp
+require Community Fixes Merged.esp
+require PPF.esm
+require PRP.esp
+
+# F4SE plugins players may use (Fallout 4 Online's own F4Multiplayer.dll is always allowed)
+dll Addictol.dll
+dll HighFPSPhysicsFix.dll
+dll WeaponDebrisCrashFix.dll
+dll EmptyBarterMenuEngineBugFix.dll
+dll FallSouls.dll
