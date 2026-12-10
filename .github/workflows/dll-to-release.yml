@@ -15,11 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: "48424809663"
-      TAG: dll-fix-first-server-test
+      RUN_ID: "48456665001"
+      TAG: dll-server-characters-657e286
     steps:
       - name: Fetch the artifact
-        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-fix-first-server-test -D out && ls -la out
+        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-online-server-characters -D out && ls -la out
       - name: Draft release with the plugin
         run: |
           gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y 2>/dev/null || true
