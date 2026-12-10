@@ -69,7 +69,8 @@ $serverTxt = Join-Path $Root 'server.txt'
 $launcherLog = Join-Path $Root 'launcher-log.txt'
 $docs = [Environment]::GetFolderPath('MyDocuments')
 $f4se = Join-Path $docs 'My Games\Fallout4\F4SE'
-$saves = Join-Path $docs 'My Games\Fallout4\__MO_Saves'
+# The profile's own saves (the game sees them as __MO_Saves through MO2; on disk they are here).
+$saves = Join-Path $mo2 'profiles\Fallout 4 Online\saves'
 $pluginLog = Join-Path $f4se 'F4Multiplayer.log'
 $tokenFile = Join-Path $f4se 'F4Multiplayer_dev.token'
 $launchFile = Join-Path $f4se 'F4Online-launch.txt'
@@ -197,6 +198,7 @@ try {
 		$net = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue).Release
 		Check '.NET Framework 4.8 is installed (the launcher needs it)' ($net -ge 528040) "release $net"
 		if (Game-Running) { throw 'Fallout 4 is already running: close it, then run the autotest again.' }
+		if (Get-Process -Name 'Fallout 4 Online', 'ModOrganizer', 'f4se_loader' -ErrorAction SilentlyContinue) { throw 'the launcher or Mod Organizer is open: close it, then run the autotest again.' }
 		if ($results | Where-Object { $_.state -eq 'FAIL' }) { throw 'preflight failed' }
 
 		# ---- 2. for this run only ----
@@ -258,12 +260,18 @@ try {
 		if (-not $hasOnline) { Note "this plugin has no 'online' test line (older build): some checks read the log, others are SKIP" }
 
 		Write-Host 'The start: safe time, Pip-Boy, server'
-		$sawGrace = $false; $graceOver = $false; $pipboy = $false; $joined = $false; $noTravel = $false
+		$sawGrace = $false; $graceOver = $false; $pipboy = $false; $joined = $false; $noTravel = $false; $newCharacter = $false
+		$startDeadline = (Get-Date).AddMinutes(5)
 		$until = (Get-Date).AddSeconds(80)
-		while ((Get-Date) -lt $until -and (Game-Running)) {
+		while ((Get-Date) -lt $until -and (Get-Date) -lt $startDeadline -and (Game-Running)) {
 			if ($hasOnline) {
 				$online = Dev 'online'
 				$phase = Field $online 'phase'
+				# A new character (no save yet): the fast start's menus wait for a player. Take the defaults, and the first pack.
+				if ($phase -eq 'looks') { $newCharacter = $true; if ((Dev 'menus') -match 'open=[^ ]*LooksMenu') { [void](Dev 'menu LooksMenu hide') } }
+				elseif ($phase -eq 'special') { $newCharacter = $true; if ((Dev 'menus') -match 'open=[^ ]*SPECIALMenu') { [void](Dev 'menu SPECIALMenu hide') } }
+				elseif ($phase -eq 'pack') { $newCharacter = $true; if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') { [void](Dev 'focus'); [void](Dev 'key 0D 100'); Start-Sleep 2 } }
+				if ($phase -in 'looks', 'special', 'pack', 'move', 'clear', 'wait_world') { $until = (Get-Date).AddSeconds(80) }
 				if ($phase -eq 'grace' -or ((Field $online 'ghost') -eq '1' -and [int](Field $online 'graceLeft') -gt 0)) { $sawGrace = $true }
 				if ($sawGrace -and $phase -ne 'grace' -and (Field $online 'ghost') -eq '0') { $graceOver = $true }
 				if ((Field $online 'pipboyWorn') -eq '1') { $pipboy = $true }
@@ -279,6 +287,7 @@ try {
 			if ($graceOver -and $pipboy -and $joined -and ($noTravel -or -not $hasOnline)) { break }
 			Start-Sleep 1
 		}
+		if ($newCharacter) { Check 'new character: looks, S.P.E.C.I.A.L. and starter pack get through' ((Field (Dev 'online') 'pack') -eq 'taken') (Field (Dev 'online') 'phase') }
 		Check 'safe time starts (unhittable at the start)' $sawGrace
 		Check 'safe time ends (can be hurt again)' $graceOver $(if (-not $graceOver) { "still: $online" } else { '' })
 		Check 'Pip-Boy is worn' $pipboy
@@ -417,7 +426,7 @@ try {
 		$testSave = Join-Path $saves 'F4OAutotest.fos'
 		[void](Dev 'console save F4OAutotest')
 		$savedOk = Wait-For 20 { Test-Path $testSave }
-		Check 'the game saves' $savedOk 'moved out of __MO_Saves after the run'
+		Check 'the game saves' $savedOk 'moved out of the saves folder after the run'
 
 		$health = Health
 		Check 'health above zero' ($health -gt 0) "health $health"
