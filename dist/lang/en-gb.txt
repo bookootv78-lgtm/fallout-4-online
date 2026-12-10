@@ -671,6 +671,7 @@ chat.unmuted = {player} is no longer muted.
 online.you = You
 online.server = Server
 online.no_travel = No fast travel or teleporting on this server: walk there
+online.companion_fell = {npc} fell: nobody can recruit them until the daily reset, and whoever lost them never can again
 online.trade_asking = Asked {player} to trade.
 online.trade_asked = {player} wants to trade. Open the menu to answer.
 online.trade_done = Trade with {player} done.
