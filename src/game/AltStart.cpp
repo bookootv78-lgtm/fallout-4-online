@@ -112,6 +112,7 @@ namespace AltStart
 		constexpr auto    SKIP_RETRY = 8s;
 		constexpr std::uint32_t SKIP_TRIES = 3;
 		std::string       launchState;  // what the launcher's loading screen was last told
+		bool              ghostOn = false;  // what Ghost() last asked for (the autotest's `online` reads it)
 
 		// The pack box's answer, from whichever thread runs the box.
 		std::mutex                pressLock;
@@ -219,6 +220,7 @@ namespace AltStart
 
 		void Ghost(bool a_on)
 		{
+			ghostOn = a_on;
 			Run(std::format("player.setghost {}", a_on ? 1 : 0));
 		}
 
@@ -710,6 +712,15 @@ namespace AltStart
 	{
 		const auto marker = DiamondCityMarker();
 		return marker ? marker->GetFormID() : 0;
+	}
+
+	std::string Describe()
+	{
+		constexpr std::array<std::string_view, 9> PHASES{ "off", "wait_world", "move", "clear", "looks", "special", "pack", "grace", "done" };
+		const auto index = static_cast<std::size_t>(phase);
+		const auto left = phase == Phase::kGrace ? std::chrono::duration_cast<std::chrono::seconds>(graceUntil - Clock::now()).count() : 0;
+		return std::format("phase={} ghost={} graceLeft={} pack={} launch={}", index < PHASES.size() ? PHASES[index] : "?", ghostOn ? 1 : 0, (std::max)(left, decltype(left){ 0 }),
+			packTaken ? "taken" : "not_taken", launchState.empty() ? "-" : launchState);
 	}
 
 	bool Busy()

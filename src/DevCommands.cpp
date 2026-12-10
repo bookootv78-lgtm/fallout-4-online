@@ -20,7 +20,9 @@
 #include "game/EnemyList.h"
 #include "game/EnemySpawn.h"
 #include "game/Downed.h"
+#include "game/AltStart.h"
 #include "game/Equipment.h"
+#include "game/NoTravel.h"
 #include "game/HostileHold.h"
 #include "game/HostRules.h"
 #include "game/RealTime.h"
@@ -241,6 +243,27 @@ namespace DevCommands
 			return std::format("ingame={} god={} cell={:08X} interior={} worldspace={:08X} location={:08X} '{}'", cell != nullptr, player && player->IsGodMode(), cell ? cell->GetFormID() : 0,
 				cell && cell->IsInterior(), cell && cell->worldSpace ? cell->worldSpace->GetFormID() : 0, location ? location->GetFormID() : 0,
 				location && location->GetFullName() ? location->GetFullName() : "");
+		}
+
+		// online: Fallout 4 Online's own state in one line, for the autotest (tools/autotest): in the world, the Pip-Boy carried
+		// and worn, god mode, the fast start's ghost and grace period, the session link and no fast travel. Read only.
+		std::string Online(std::string_view)
+		{
+			constexpr std::uint32_t PIPBOY = 0x00021B3B;
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			bool worn = false;
+			if (player) {
+				for (const auto id : Equipment::Read(player)) {
+					worn = worn || id == PIPBOY;
+				}
+			}
+			const auto status = Session::GetStatus();
+			constexpr std::array<std::string_view, 4> LINKS{ "none", "connecting", "connected", "joined" };
+			const auto link = static_cast<std::size_t>(status.link);
+			const auto& settings = Config::Get();
+			return std::format("ingame={} pipboyWorn={} god={} {} link={} hosting={} server='{}' noTravel={} onlineOnly={} respawn={}", PlayerCell() != nullptr ? 1 : 0, worn ? 1 : 0,
+				player && player->IsGodMode() ? 1 : 0, AltStart::Describe(), link < LINKS.size() ? LINKS[link] : "?", status.hosting ? 1 : 0, status.address,
+				NoTravel::Active() ? 1 : 0, settings.onlineOnly ? 1 : 0, settings.respawn ? 1 : 0);
 		}
 
 		// frames: frame times since the last call (mean, worst, hitches over 100 ms), and the GPU watch's state (GpuWatch.h).
@@ -5841,6 +5864,7 @@ namespace DevCommands
 
 		constexpr std::array COMMANDS{
 			Entry{ "status", Status },
+			Entry{ "online", Online },
 			Entry{ "frames", Frames },
 			Entry{ "perf", PerfStats },
 			Entry{ "stall", Stall },

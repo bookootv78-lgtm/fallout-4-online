@@ -1,6 +1,7 @@
 # End-to-end soak test: the standalone server with several fake players (F4MPBot) on this machine.
 #
 #   tools\soak.ps1 [-Seconds 45] [-Port 7801] [-SharedStory] [-Abuse] [-Build] [-KeepLogs] [-Mode releasedbg]
+#                   [-Bin <folder with F4MPServer.exe and F4MPBot.exe>] [-Public]
 #
 # Starts F4MPServer.exe on 127.0.0.1:Port, then:
 #   Raider  (player 1)  sets the time of day, shoots, and hits the Owner with an NPC once the Owner is in
@@ -14,6 +15,10 @@
 # Then checks exit codes, the server log and what each bot heard. Prints PASS/FAIL and exits 1 on
 # failure. Logs go to a temp folder (kept on failure or with -KeepLogs).
 # -Abuse runs the abuse scenario instead (described where it starts).
+# -Bin takes the server and bot from another folder (a build artifact, the home-server kit) instead of the build folder.
+# -Public (Fallout 4 Online) runs the server with the public server's rules on: --pvp, --loot-turns, --reset-dead, --own-story,
+# a companions file, an events file and a welcome file; then also checks that the events file names the bots that joined
+# and that the Owner's companion is kept for it in the companions file (tools/autotest runs it this way).
 param(
 	[int]$Seconds = 45,
 	[int]$Port = 7801,
@@ -21,7 +26,9 @@ param(
 	[switch]$Abuse,
 	[switch]$Build,
 	[switch]$KeepLogs,
-	[string]$Mode = 'releasedbg'
+	[string]$Mode = 'releasedbg',
+	[string]$Bin = '',
+	[switch]$Public
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,7 +37,7 @@ if ($Seconds -lt 20) { throw '-Seconds must be at least 20' }
 if ($Port -eq 7779) { throw 'Port 7779 is for real games; pick another' }
 
 $root = Split-Path $PSScriptRoot -Parent
-$bin = Join-Path $root "build\windows\x64\$Mode"
+$bin = if ($Bin) { (Resolve-Path $Bin).Path } else { Join-Path $root "build\windows\x64\$Mode" }
 $serverExe = Join-Path $bin 'F4MPServer.exe'
 $botExe = Join-Path $bin 'F4MPBot.exe'
 
@@ -257,6 +264,14 @@ try {
 
 	$serverArgs = @('--port', "$Port", '--max-players', '8', '--loopback-only')
 	if ($SharedStory) { $serverArgs += '--shared-story' }
+	if ($Public) {
+		$companionsFile = Join-Path $logDir 'companions.txt'
+		$eventsFile = Join-Path $logDir 'events.txt'
+		$welcomeFile = Join-Path $logDir 'welcome.txt'
+		Set-Content -Path $welcomeFile -Value 'Welcome to the soak test server.'
+		$serverArgs += @('--pvp', '--loot-turns', '--reset-dead', '--companions-file', $companionsFile, '--events-file', $eventsFile, '--welcome-file', $welcomeFile)
+		if (-not $SharedStory) { $serverArgs += '--own-story' }
+	}
 	Start-Exe 'server' $serverExe $serverArgs | Out-Null
 	Require (Wait-Log "listening on UDP port $Port") "server listens on port $Port"
 
@@ -399,6 +414,18 @@ if (-not $aborted) {
 	Check ((Count-Matches $r '^player joined: 4 Rejoiner') -eq 3) 'raider: told the Rejoiner joined 3 times'
 	Check ((Count-Matches $r '^player left: 4\r?$') -eq 3) 'raider: told the Rejoiner left 3 times'
 	Check ((Count-Matches $r '^player left: 7\r?$') -eq 1) 'raider: told Late left'
+
+	if ($Public) {
+		# The public server's own files (tools/home-server runs the real server with them).
+		$events = Read-Text $eventsFile
+		foreach ($who in 'Raider', 'Owner', 'Looter', 'Late') {
+			Check ($events -match "(?m)^\S+ join $who \d+/8") "public: the events file says $who joined"
+		}
+		Check ($events -match "(?m)^\S+ leave Late ") 'public: the events file says Late left'
+		$kept = Read-Text $companionsFile
+		Check ($kept -match "(?i)$npc") "public: the Owner's companion $npc is kept for it in the companions file"
+		Check ((Read-Text $serverLog) -notmatch '(?i)assert|exception') 'public: no assert or exception in the server log'
+	}
 }
 
 $failed = @($results | Where-Object { -not $_.Ok })

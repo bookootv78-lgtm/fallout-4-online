@@ -113,3 +113,8 @@ jobs:
             build/windows/x64/releasedbg/F4MPBot.exe
             build/windows/x64/releasedbg/F4MPTests.exe
             tests.log
+
+      - name: Server test with fake players (public server rules)
+        if: always()
+        shell: pwsh
+        run: tools/soak.ps1 -Public -Seconds 45 -Port 7861
