@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Fallout 4 Online")]
 [assembly: System.Reflection.AssemblyProduct("Fallout 4 Online")]
-[assembly: System.Reflection.AssemblyVersion("0.4.7.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.8.0")]
 
 namespace Fallout4Online
 {
@@ -30,7 +30,7 @@ namespace Fallout4Online
 			AppDomain.CurrentDomain.UnhandledException += (s, e) => Fail(e.ExceptionObject as Exception);
 			Application.ThreadException += (s, e) => Fail(e.Exception);
 			Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-			Log("start v0.4.6, args: " + string.Join(" ", a_args));
+			Log("start v0.4.8, args: " + string.Join(" ", a_args));
 			Application.EnableVisualStyles();
 			Application.SetCompatibleTextRenderingDefault(false);
 			bool setup = false, menu = (Control.ModifierKeys & Keys.Shift) != 0;  // hold Shift (or --menu) to stay in the launcher
@@ -65,7 +65,7 @@ namespace Fallout4Online
 		string ModIni { get { return Path.Combine(Mo2, @"overwrite\F4SE\Plugins\F4Multiplayer.ini"); } }
 				string Settings { get { return Path.Combine(root, "launcher-settings.ini"); } }
 		const string PROFILE = "Fallout 4 Online";
-		const string VERSION = "0.4.7";
+		const string VERSION = "0.4.8";
 		static readonly string[] MODS = { "Fallout 4 Online", "Address Library for F4SE Plugins", "Addictol" };  // top wins in MO2
 
 		// 0.4.6: mods every player of the server has. Their authors hand them out on Nexus Mods only, so setup opens their
@@ -108,6 +108,8 @@ namespace Fallout4Online
 		readonly bool autoConnect;
 		bool waitingForSteam;
 		DateTime steamStarted;
+		// 0.4.7: the loading screen (Splash.cs) shows from the shortcut until the character stands in the world.
+		Splash splash;
 
 		public MainForm(bool a_autoSetup, bool a_autoConnect)
 		{
@@ -163,13 +165,12 @@ namespace Fallout4Online
 			Controls.Add(setupButton);
 
 			int x = 40;
-			foreach (var item in new[] { "How to play", "Import a character", "Change server" }) {
+			foreach (var item in new[] { "How to play", "Import a character" }) {
 				var link = new LinkLabel { Text = item, AutoSize = true, Location = new Point(x, 404), LinkColor = MUTED, ActiveLinkColor = ACCENT, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Color.Transparent, Font = new Font("Segoe UI", 9f) };
 				var name = item;
 				link.LinkClicked += delegate {
 					if (name == "How to play") { var file = Path.Combine(root, "HOW TO PLAY.txt"); if (File.Exists(file)) Process.Start(file); }
-					else if (name == "Import a character") ImportCharacter();
-					else AskServer();
+					else ImportCharacter();
 				};
 				Controls.Add(link);
 				x += TextRenderer.MeasureText(item, link.Font).Width + 18;
@@ -185,6 +186,12 @@ namespace Fallout4Online
 			// 0.4.7: an update first (Updater.cs), and the crash reports of earlier crashes go to the server meanwhile.
 			CleanOldLauncher();
 			Shown += delegate {
+				if (autoConnect && Ready() && ServerAddress().Length > 0) {
+					splash = new Splash();
+					splash.SetStep(0, null, null);
+					splash.Note = HasSaves() ? Splash.NOTE_SAVED : Splash.NOTE_NEW;
+					splash.Show();
+				}
 				var missing = MissingExtra();
 				Program.Log("window shown; ready: " + Ready() + (missing == null ? "" : ", first missing mod: " + missing.Folder));
 				SendCrashReports();
@@ -267,12 +274,13 @@ namespace Fallout4Online
 		// Starts Steam if it isn't running, waits for it, then starts the game connected to the server and closes.
 		void AutoConnect()
 		{
-			if (ServerAddress().Length == 0) { Opacity = 1; ShowInTaskbar = true; return; }
+			if (ServerAddress().Length == 0) { ShowWindow(); return; }
 			if (Process.GetProcessesByName("steam").Length == 0) {
 				if (!waitingForSteam) {
 					waitingForSteam = true;
 					steamStarted = DateTime.Now;
-					Opacity = 1; ShowInTaskbar = true;
+					if (splash != null) splash.SetStep(1, null, "Sign in to Steam if it asks: the game starts by itself after.");
+					else { Opacity = 1; ShowInTaskbar = true; }
 					setup.Text = "Starting Steam... the game starts by itself once you are signed in.";
 					setup.ForeColor = MUTED;
 					mainButton.Text = "STARTING STEAM..."; mainButton.Enabled = false;
@@ -280,14 +288,113 @@ namespace Fallout4Online
 					var wait = new System.Windows.Forms.Timer { Interval = 1000 };
 					wait.Tick += delegate {
 						if (Process.GetProcessesByName("steam").Length > 0 && (DateTime.Now - steamStarted).TotalSeconds > 12) { wait.Stop(); waitingForSteam = false; AutoConnect(); }
-						else if ((DateTime.Now - steamStarted).TotalSeconds > 120) { wait.Stop(); waitingForSteam = false; setup.Text = "Steam didn't start. Start Steam, then click Connect to Server."; UpdateMain(); }
+						else if ((DateTime.Now - steamStarted).TotalSeconds > 120) { wait.Stop(); waitingForSteam = false; setup.Text = "Steam didn't start. Start Steam, then click Connect to Server."; UpdateMain(); ShowWindow(); }
 					};
 					wait.Start();
 				}
 				return;
 			}
-			if (Launch(Mode.Server)) Close();
-			else { Opacity = 1; ShowInTaskbar = true; }
+			try { File.Delete(Splash.StateFile); } catch { }
+			if (splash != null) splash.Cover(true);  // over Mod Organizer's start too
+			if (!Launch()) ShowWindow();
+			else if (splash == null) Close();
+			else WatchGame();
+		}
+
+		// This copy's own saves (MO2's profile keeps them): none means the game starts a new character.
+		bool HasSaves()
+		{
+			try {
+				var saves = Path.Combine(Mo2, @"profiles\" + PROFILE + @"\saves");
+				return Directory.Exists(saves) && Directory.GetFiles(saves, "*.fos").Length > 0;
+			} catch { return true; }
+		}
+
+		// Mod Organizer only starts the game here: its windows (the "locked while running" box) never show.
+		[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "ShowWindow")]
+		static extern bool ShowWindowNative(IntPtr a_window, int a_command);
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		static extern bool EnumWindows(EnumWindowsProc a_callback, IntPtr a_param);
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		static extern uint GetWindowThreadProcessId(IntPtr a_window, out uint a_process);
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		static extern bool IsWindowVisible(IntPtr a_window);
+		delegate bool EnumWindowsProc(IntPtr a_window, IntPtr a_param);
+
+		static void HideMo2()
+		{
+			try {
+				var ids = new HashSet<uint>();
+				foreach (var p in Process.GetProcessesByName("ModOrganizer")) { ids.Add((uint)p.Id); p.Dispose(); }
+				if (ids.Count == 0) return;
+				EnumWindows(delegate (IntPtr w, IntPtr x) {
+					uint id;
+					GetWindowThreadProcessId(w, out id);
+					if (ids.Contains(id) && IsWindowVisible(w)) ShowWindowNative(w, 0);  // SW_HIDE
+					return true;
+				}, IntPtr.Zero);
+			} catch { }
+		}
+
+		// The launcher's own window instead of the loading screen (no server set, Steam or the game didn't start).
+		void ShowWindow()
+		{
+			if (splash != null) { splash.Close(); splash = null; }
+			Opacity = 1; ShowInTaskbar = true;
+			WindowState = FormWindowState.Normal;
+			Activate();
+		}
+
+		// After the start: the loading screen follows the game (the plugin's F4Online-launch.txt) and fades once the
+		// character is in the world, then the launcher closes. If the game closes first, the launcher's window comes back.
+		void WatchGame()
+		{
+			var started = DateTime.Now;
+			DateTime gameSeen = DateTime.MinValue, inWorld = DateTime.MinValue;
+			string last = "";
+			splash.SetStep(2, null, null);
+			var watch = new System.Windows.Forms.Timer { Interval = 400 };
+			watch.Tick += delegate {
+				if (splash == null) { watch.Stop(); return; }
+				var now = DateTime.Now;
+				HideMo2();
+				bool running = Process.GetProcessesByName("Fallout4").Length > 0;
+				string state = "";
+				try { if (File.Exists(Splash.StateFile)) using (var r = new StreamReader(new FileStream(Splash.StateFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))) state = r.ReadToEnd().Trim(); } catch { }
+				if (state != last) { Program.Log("game: " + (state.Length == 0 ? "(no state yet)" : state)); last = state; }
+				if (running && gameSeen == DateTime.MinValue) { gameSeen = now; Program.Log("game: Fallout4.exe is running"); }
+				if (running) splash.Cover(true);
+				Action done = delegate { watch.Stop(); var s = splash; splash = null; s.Finish(delegate { s.Close(); Close(); }); };
+				if (gameSeen == DateTime.MinValue) {
+					if ((now - started).TotalSeconds > 120) { watch.Stop(); setup.Text = "The game didn't start. Click Connect to Server to try again."; ShowWindow(); }
+					return;
+				}
+				if (!running) {
+					watch.Stop();
+					Program.Log("game: closed while loading");
+					setup.Text = "The game closed while loading. Click Connect to Server to try again.";
+					ShowWindow();
+					return;
+				}
+				switch (state) {
+				case "menu": splash.SetStep(3, null, null); break;
+				case "loading": splash.SetStep(3, "Loading the Commonwealth", null); break;
+				case "spawning": splash.SetStep(4, "Arriving in Diamond City", "Getting your new character ready"); break;
+				case "world":
+					splash.SetStep(4, null, null);
+					if (inWorld == DateTime.MinValue) inWorld = now;
+					if ((now - inWorld).TotalSeconds > 12) done();  // no server answer yet: the game says so itself
+					break;
+				case "joined": done(); break;
+				case "stuck": done(); break;  // the main menu stayed: the player's to click
+				default:
+					// A plugin from before 0.4.7 writes nothing: give it time to load, then step aside.
+					if ((now - gameSeen).TotalSeconds > 75) done();
+					break;
+				}
+				if ((now - gameSeen).TotalMinutes > 6) done();
+			};
+			watch.Start();
 		}
 
 		void MainClick()
@@ -302,7 +409,7 @@ namespace Fallout4Online
 		void Refresh2()
 		{
 			var address = ServerAddress();
-			serverLabel.Text = address.Length == 0 ? "No server set: click Change server below" : "Server   " + address;
+			serverLabel.Text = address.Length == 0 ? "No server address: the next update puts it back" : "Server   " + address;
 			bool running = Process.GetProcessesByName("steam").Length > 0;
 			steam.Text = running ? "\u25CF  Steam running" : "\u25CF  Start Steam first";
 			steam.ForeColor = running ? GOOD : BAD;
@@ -343,10 +450,6 @@ namespace Fallout4Online
 			return sb.ToString();
 		}
 
-		// ---- launch ----
-
-		enum Mode { Host, Browse, Server }
-
 		// ---- the dedicated server ----
 
 		string ServerFile { get { return Path.Combine(root, "server.txt"); } }
@@ -364,49 +467,25 @@ namespace Fallout4Online
 			return "";
 		}
 
-		static bool ValidAddress(string a_address)
-		{
-			return Regex.IsMatch(a_address, @"^[A-Za-z0-9][A-Za-z0-9.\-]*(:\d{1,5})?$");
-		}
-
+		// 0.4.7: one server, the group's own (mic's wish: everyone plays there, no hosting, no other servers). Its address
+		// comes with the install and with every update (server.txt); there is nothing to pick.
 		void JoinServer()
 		{
-			if (ServerAddress().Length == 0 && !AskServer()) return;
-			Launch(Mode.Server);
+			if (ServerAddress().Length == 0) { MessageBox.Show(this, NO_SERVER, Text); return; }
+			Launch();
 		}
 
-		bool AskServer()
-		{
-			using (var form = new Form { Text = "Server address", FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(420, 130), BackColor = BACK, ForeColor = Color.White, Font = Font }) {
-				var label = new Label { Text = "The server's address, for example myserver.duckdns.org or 203.0.113.7:7779", Bounds = new Rectangle(12, 10, 396, 40) };
-				var box = new TextBox { Text = ServerAddress(), Bounds = new Rectangle(12, 52, 396, 26) };
-				var ok = new Button { Text = "Save", DialogResult = DialogResult.OK, Bounds = new Rectangle(238, 90, 82, 30), BackColor = GOLD, ForeColor = BACK, FlatStyle = FlatStyle.Flat };
-				var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(326, 90, 82, 30), FlatStyle = FlatStyle.Flat };
-				form.Controls.AddRange(new Control[] { label, box, ok, cancel });
-				form.AcceptButton = ok;
-				form.CancelButton = cancel;
-				while (form.ShowDialog(this) == DialogResult.OK) {
-					var address = Clean(box.Text);
-					if (!ValidAddress(address)) { MessageBox.Show(this, "That doesn't look like an address. Use a name like myserver.duckdns.org or an IP like 203.0.113.7, optionally with :port.", Text); continue; }
-					try {
-						File.WriteAllText(ServerFile, "# Fallout 4 Online dedicated server: \"host\" or \"host:port\" (UDP, port 7779 if none)\r\n" + address + "\r\n");
-					} catch (Exception e) { MessageBox.Show(this, "Could not save server.txt: " + e.Message, Text); return false; }
-					Refresh2();
-					return true;
-				}
-			}
-			return false;
-		}
+		const string NO_SERVER = "This copy of Fallout 4 Online has no server address (server.txt is missing). The next update puts it back.";
 
-		bool Launch(Mode a_mode)
+		bool Launch()
 		{
 			try {
 				if (!File.Exists(Path.Combine(GameDir, "f4se_loader.exe"))) { MessageBox.Show(this, setup.Text, Text); return false; }
 				FixMo2();
 				FixGameIni();
-				WriteModIni(a_mode);
+				WriteModIni();
 				var start = new ProcessStartInfo(Path.Combine(Mo2, "ModOrganizer.exe"), "\"moshortcut://:F4SE\"") { WorkingDirectory = Mo2, WindowStyle = ProcessWindowStyle.Minimized, UseShellExecute = true };
-				Program.Log("starting the game through MO2 (" + a_mode + ")");
+				Program.Log("starting the game through MO2, server " + ServerAddress());
 				Process.Start(start);
 				WindowState = FormWindowState.Minimized;
 				return true;
@@ -427,6 +506,10 @@ namespace Fallout4Online
 			ini = Regex.Replace(ini, @"(?m)^selected_profile=.*$", "selected_profile=@ByteArray(" + PROFILE + ")");
 			ini = Regex.Replace(ini, @"(?m)^(\d+)\\binary=.*f4se_loader\.exe\s*$", "$1\\binary=" + gameFwd.Replace("$", "$$") + "/f4se_loader.exe");
 			ini = Regex.Replace(ini, @"(?m)^(\d+)\\workingDirectory=.*$", "$1\\workingDirectory=" + gameFwd.Replace("$", "$$"));
+			// 0.4.7: no "Mod Organizer is locked" box while the game runs (it only starts the game here)
+			if (Regex.IsMatch(ini, @"(?m)^lock_gui=")) ini = Regex.Replace(ini, @"(?m)^lock_gui=.*$", "lock_gui=false");
+			else if (Regex.IsMatch(ini, @"(?m)^\[Settings\][ \t]*\r?$")) ini = Regex.Replace(ini, @"(?m)^\[Settings\][ \t]*\r?$", "[Settings]\r\nlock_gui=false");
+			else ini += "\r\n[Settings]\r\nlock_gui=false\r\n";
 			File.WriteAllText(iniPath, ini);
 			var profile = Path.Combine(Mo2, @"profiles\" + PROFILE);
 			Directory.CreateDirectory(profile);
@@ -454,6 +537,19 @@ namespace Fallout4Online
 			var file = Path.Combine(Mo2, @"profiles\" + PROFILE + @"\fallout4custom.ini");
 			SetIniKey(file, "General", "sIntroSequence", "");
 			SetIniKey(file, "General", "uMainMenuDelayBeforeAllowSkip", "0");
+			// 0.4.7: the loading screen stays on top of the game while it loads, which exclusive full screen doesn't allow
+			// (the game would drop out of it): full screen becomes borderless full screen, the same picture.
+			var prefs = Path.Combine(Mo2, @"profiles\" + PROFILE + @"\fallout4prefs.ini");
+			try {
+				if (File.Exists(prefs) && Regex.IsMatch(File.ReadAllText(prefs), @"(?mi)^\s*bFull Screen\s*=\s*1\s*$")) {
+					var screen = Screen.PrimaryScreen.Bounds;
+					SetIniKey(prefs, "Display", "bFull Screen", "0");
+					SetIniKey(prefs, "Display", "bBorderless", "1");
+					SetIniKey(prefs, "Display", "iSize W", screen.Width.ToString());
+					SetIniKey(prefs, "Display", "iSize H", screen.Height.ToString());
+					Program.Log("game display: exclusive full screen -> borderless " + screen.Width + "x" + screen.Height);
+				}
+			} catch (Exception e) { Program.Log("game display: " + e.Message); }
 		}
 
 		static void SetIniKey(string a_file, string a_section, string a_key, string a_value)
@@ -489,7 +585,7 @@ namespace Fallout4Online
 					var target = Path.Combine(saves, name + ".fos");
 					if (Path.GetFullPath(pick.FileName).Equals(Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase)) return;
 					File.Copy(pick.FileName, target, true);
-					File.SetLastWriteTime(target, DateTime.Now);  // the newest save: it loads on the next PLAY ON SERVER, HOST or BROWSE GAMES
+					File.SetLastWriteTime(target, DateTime.Now);  // the newest save: it loads on the next start
 					var cosave = Path.ChangeExtension(pick.FileName, ".f4se");
 					if (File.Exists(cosave)) File.Copy(cosave, Path.Combine(saves, name + ".f4se"), true);
 					MessageBox.Show(this, "Copied. Your original save was not changed.\r\nIt loads the next time you start the game from this launcher.\r\n\r\n" +
@@ -500,7 +596,7 @@ namespace Fallout4Online
 			}
 		}
 
-		void WriteModIni(Mode a_mode)
+		void WriteModIni()
 		{
 			var values = new Dictionary<string, string>();
 			// 0.3.1 wrote the name typed in the launcher: from 0.3.2 the Steam name (empty), once; a name set in game stays.
@@ -510,17 +606,12 @@ namespace Fallout4Online
 			}
 			values["bAutoStart"] = "true";
 			values["bOnlineOnly"] = "true";
-			values["bHost"] = a_mode == Mode.Host ? "true" : "false";
+			values["bHost"] = "false";
 			values["sJoinCode"] = "";
-			// PLAY ON SERVER: the game connects to this address over direct UDP as soon as it starts (Session.cpp), whatever
-			// sTransport says; HOST and BROWSE GAMES clear it so they go through Steam as before.
-			values["sServerAddress"] = a_mode == Mode.Server ? ServerAddress() : "";
+			// The game connects to the server over direct UDP as soon as it starts (Session.cpp), whatever sTransport says.
+			values["sServerAddress"] = ServerAddress();
 			values["sPassword"] = "";
-			values["bOpenBrowser"] = a_mode == Mode.Browse ? "true" : "false";
-			if (a_mode == Mode.Host) {
-				values["bPublicLobby"] = "true";
-				values["sLobbyName"] = "";
-			}
+			values["bOpenBrowser"] = "false";
 			Directory.CreateDirectory(Path.GetDirectoryName(ModIni));
 			var old = File.Exists(ModIni) ? File.ReadAllText(ModIni) : "";
 			// 0.4.0's new defaults, over the old ones the game wrote at its first start (a value the player changed stays).

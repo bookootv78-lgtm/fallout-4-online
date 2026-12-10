@@ -602,6 +602,7 @@ namespace FormTranslate
 		case MessageType::kChat:
 		case MessageType::kChatRelay:
 		case MessageType::kPartyMembers:  // Fallout 4 Online: player ids only
+		case MessageType::kStarterPack:
 			break;  // Fallout 4 Online: text only
 		case MessageType::kTrade:
 		case MessageType::kTradeUpdate:

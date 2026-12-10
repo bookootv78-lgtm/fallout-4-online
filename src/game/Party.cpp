@@ -1,4 +1,5 @@
 #include "game/Party.h"
+#include "game/Drops.h"
 #include "game/ArmorFrames.h"
 
 #include "game/SaveGuard.h"
@@ -679,6 +680,8 @@ namespace Party
 			status.parked =FrameLoan::TellsParked(FrameLoans::LentOut(last.ref), FrameLoans::BorrowedCopy(last.ref)) ? ArmorFrames::TellParked(status.powerArmor, last) : std::nullopt;
 			// Whether we lend our own frames to friends who ask (bLendPowerArmor).
 			status.lends = Config::Get().lendPowerArmor;
+			// Fallout 4 Online: which character this is, for a server that keeps its own characters (ServerCharacters).
+			status.character = Drops::WorldKey();
 			// The chair, bed, workbench or terminal we use: friends put our stand-in in the same one (not a frame: above).
 			status.seat = StandInSeat::Tell(OwnSeatOf(player, status.powerArmor));
 			if (wear.unknown) {

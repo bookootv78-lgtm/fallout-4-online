@@ -27,7 +27,7 @@ namespace Extras
 		std::uint32_t sessionKills = 0;
 
 		// Fallout 4 Online's own version (the launcher's, launcher/Launcher.cs VERSION), for the status file.
-		constexpr auto ONLINE_VERSION = "0.4.7";
+		constexpr auto ONLINE_VERSION = "0.4.8";
 
 		// ---- files beside the mod's log (Documents\My Games\Fallout4\F4SE), the folder asked of Windows once ----
 		const std::filesystem::path& F4seFolder()
@@ -371,7 +371,12 @@ namespace Extras
 		} else if (word == "challenge") {
 			ShowChallenge();
 		} else if (word == "preset") {
-			Preset(arg);
+			// Fallout 4 Online: the launcher's game plays on the one server only, which sets the rules; nobody hosts.
+			if (const auto& settings = Config::Get(); settings.onlineOnly && !settings.serverAddress.empty()) {
+				Hud::Notify(Text::Get("extras.preset_server"));
+			} else {
+				Preset(arg);
+			}
 		} else if (word == "photo") {
 			TogglePhoto();
 		} else if (word == "tips") {

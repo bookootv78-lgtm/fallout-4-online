@@ -44,3 +44,17 @@ TEST("main menu entry: Load is found whatever its case")
 	constexpr std::array entries{ Entry{ "$Load", 4 }, Entry{ "$SETTINGS", 8 } };
 	CHECK(InsertAt(entries) == 1u);
 }
+
+TEST("main menu place: a server game's pause menu takes out Save, Load and Quick Save, whatever their case, and nothing else")
+{
+	CHECK(UiMainMenuPlace::IsSaveOrLoad("$SAVE"));
+	CHECK(UiMainMenuPlace::IsSaveOrLoad("$Load"));
+	CHECK(UiMainMenuPlace::IsSaveOrLoad("$QUICKSAVE"));
+	CHECK(UiMainMenuPlace::IsSaveOrLoad("$QuickLoad"));
+	CHECK(!UiMainMenuPlace::IsSaveOrLoad("$RESUME"));
+	CHECK(!UiMainMenuPlace::IsSaveOrLoad("$SETTINGS"));
+	CHECK(!UiMainMenuPlace::IsSaveOrLoad("$QUIT"));
+	CHECK(!UiMainMenuPlace::IsSaveOrLoad("MULTIPLAYER"));
+	CHECK(UiMainMenuPlace::NEW_CHARACTER_INDEX != UiMainMenuPlace::ENTRY_INDEX);
+	CHECK(UiMainMenuPlace::NEW_CHARACTER_INDEX > 15);  // no index of the game's own entries
+}

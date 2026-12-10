@@ -32,6 +32,10 @@ namespace Downed
 	// Die now instead of waiting for help.
 	void GiveUp();
 
+	// A hit landed on our player (any thread): who made it (0: none, a hazard), their base form, and its damage (-1:
+	// the event had none). Kept for the log line of the next down.
+	void NoteHitOnUs(std::uint32_t a_by, std::uint32_t a_base, float a_damage);
+
 	// A friend helped us up (playerId = the friend).
 	void ApplyRevive(const Protocol::Revive& a_revive);
 

@@ -262,6 +262,7 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kChat, MT::kChatRelay }) {
 			s.push_back({ "ChatLine", Encode(ChatLine{ 2, "hello wasteland" }, type), D(DecodeChatLine) });
 		}
+		s.push_back({ "StarterPack", Encode(StarterPack{ 7 }), D(DecodeStarterPack) });
 		for (const auto type : { MT::kTrade, MT::kTradeUpdate }) {
 			TradeMsg trade{ TradeOp::kState, 7, 2, 50, { { 0x00023736, 3 } }, 10, { { 0x0001F66A, 20 }, { 0x00059B02, 1 } }, TradeMsg::kMineConfirmed, 0 };
 			s.push_back({ "TradeMsg", Encode(trade, type), D(DecodeTradeMsg) });
@@ -598,6 +599,7 @@ namespace ProtocolSamples
 		case MT::kPinged:
 		case MT::kChatRelay:
 		case MT::kTradeUpdate:
+		case MT::kStarterPack:
 		case MT::kPartyXp:
 		case MT::kHeartbeatAck:
 		case MT::kQuestDone:

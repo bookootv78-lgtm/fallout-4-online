@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <string>
+
 // Fallout 4 Online: our own fast start (original code, no other mod). With the launcher (bOnlineOnly, bAutoStart) the
 // main menu is skipped: the newest save of this copy's own saves is loaded, or, with none, a new game starts. A new
 // game skips the whole pre-war opening: the intro quest is closed the way its own last stage closes it, Out of Time is
@@ -20,6 +23,10 @@ namespace AltStart
 	void OnWelcome(std::uint32_t a_hostId);
 
 	// Diamond City's map marker reference (where everyone starts and where a respawn puts you), or 0 if not found.
+	// Moves our player to the start: the market inside Diamond City, or the gate outside once the market could not be
+	// reached. False: nowhere to move to. StartNotReached: a caller's moves there did not take; the gate from now.
+	bool MoveToStart();
+	void StartNotReached();
 	[[nodiscard]] std::uint32_t StartMarker();
 
 	// Whether our player stands at the start (Diamond City), and the grace period (unhittable for 30 s) begun again:
@@ -34,7 +41,20 @@ namespace AltStart
 	// The start is still setting up (the menus waiting or open): the server list waits.
 	[[nodiscard]] bool Busy();
 
-	// Co-save: whether this character took its starter pack, and a grace period under way.
+	// Fallout 4 Online: the server refused our character (common/ServerCharacters.h). Any thread: the launcher's game offers
+	// a new character (back to the main menu, and a new game in place of the newest save).
+	void OnCharacterRefused(const std::string& a_reason);
+
+	// Fallout 4 Online: the starter pack the server gave our character, its own (Protocol::StarterPack). Any thread: the
+	// launcher's character gets it once its start is done, if it has none yet.
+	void OnStarterPack(std::uint16_t a_pack);
+
+	// Fallout 4 Online: the pause menu's New Character (UiMainMenuEntry), after the player said yes: back to the main menu
+	// and a new game in place of the newest save. Main thread.
+	void StartNewCharacter();
+
+	// Co-save: whether this character took its starter pack, a grace period under way, and whether it is the server's
+	// character (made by the launcher, or played on the server): such a character isn't played without the launcher.
 	[[nodiscard]] std::vector<std::uint8_t> SaveRecord();
 	void LoadRecord(const std::vector<std::uint8_t>& a_bytes);
 	void RevertRecord();

@@ -96,6 +96,22 @@ namespace Config
 			}
 		});
 
+		// Fallout 4 Online: there is one server and every game plays on it. An empty sServerAddress is that server (the
+		// launcher, or an ini line, can still name a newer address); the game never hosts and never opens a game list, so a
+		// mod-manager install connects by itself the same as the launcher's.
+#ifdef F4ONLINE_SERVER
+		if (settings.serverAddress.empty()) {
+			settings.serverAddress = F4ONLINE_SERVER;
+			REX::INFO("Config: sServerAddress is empty: using Fallout 4 Online's server");
+		}
+		if (!settings.onlineOnly || settings.host || settings.openBrowser) {
+			REX::INFO("Config: Fallout 4 Online plays on its one server only (bOnlineOnly on, bHost and bOpenBrowser off)");
+		}
+		settings.onlineOnly = true;
+		settings.host = false;
+		settings.openBrowser = false;
+#endif
+
 		if (!Log::SetLevel(settings.logLevel)) {
 			REX::WARN("Config: sLogLevel '{}' is not info or debug; keeping {}", settings.logLevel, Log::Level());
 		}

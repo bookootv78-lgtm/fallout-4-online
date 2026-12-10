@@ -1,6 +1,7 @@
 ﻿#include "net/Session.h"
 #include "game/Online.h"
 #include "game/AltStart.h"
+#include "ServerCharacters.h"
 
 #include "BugReport.h"
 #include "Config.h"
@@ -768,6 +769,12 @@ namespace Session
 					if (msg->reason == Protocol::REJECT_BANNED || msg->reason == Protocol::REJECT_JOIN_REFUSED || msg->reason == Protocol::REJECT_JOIN_TIMEOUT) {
 						removedAfterPoll = true;
 					}
+					// Fallout 4 Online: refused for our character (a server that keeps its own, common/ServerCharacters.h): the
+					// same character would be refused every time, so no trying again; the game offers a new character.
+					if (ServerCharacters::IsRefusal(msg->reason)) {
+						removedAfterPoll = true;
+						AltStart::OnCharacterRefused(msg->reason);
+					}
 				}
 				break;
 			case MessageType::kChallenge:
@@ -1082,6 +1089,11 @@ namespace Session
 			case MessageType::kChatRelay:  // Fallout 4 Online
 				if (const auto msg = Protocol::DecodeChatLine(a_data)) {
 					Online::ApplyChat(*msg);
+				}
+				break;
+			case MessageType::kStarterPack:  // Fallout 4 Online: our character's own starter pack (ServerCharacters)
+				if (const auto msg = Protocol::DecodeStarterPack(a_data)) {
+					AltStart::OnStarterPack(msg->pack);
 				}
 				break;
 			case MessageType::kTradeUpdate:  // Fallout 4 Online
