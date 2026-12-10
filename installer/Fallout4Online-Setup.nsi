@@ -9,7 +9,7 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.4.5"
+  !define VERSION "0.4.7"
 !endif
 !ifndef PAYLOAD
   !define PAYLOAD "payload"
@@ -32,7 +32,7 @@ VIAddVersionKey "LegalCopyright" "GPL-3.0; Fallout 4 is a trademark of Bethesda 
 !define MUI_UNICON "${PAYLOAD}\..\Fallout4Online.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Fallout 4 Online ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Co-op Fallout 4 with your friends.$\r$\n$\r$\nYou need your own Fallout 4 on Steam (updated). Setup copies it into the folder you pick next (about 40 GB); your Steam copy and your normal saves are never changed.$\r$\n$\r$\nAfter installing, the launcher opens two Nexus Mods pages for F4SE and Address Library (free; their authors only allow Nexus to share them) and picks the downloads up by itself.$\r$\n$\r$\nFallout 4 Online is a fan mod, not made or endorsed by Bethesda."
+!define MUI_WELCOMEPAGE_TEXT "Co-op Fallout 4 with your friends.$\r$\n$\r$\nYou need your own Fallout 4 on Steam (updated). Setup copies it into the folder you pick next (about 40 GB); your Steam copy and your normal saves are never changed.$\r$\n$\r$\nAfter installing, the launcher opens Nexus Mods pages for F4SE, Address Library, High FPS Physics Fix, the Unofficial Fallout 4 Patch, the Previsibines Repair Pack, Community Fixes Merged, Weapon Debris Crash Fix, Empty Vendor List Fix and FallSouls (free; their authors only allow Nexus to share them) and picks the downloads up by itself.$\r$\n$\r$\nFallout 4 Online is a fan mod, not made or endorsed by Bethesda."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP}.exe"
 !define MUI_FINISHPAGE_RUN_PARAMETERS "--setup"
 !define MUI_FINISHPAGE_RUN_TEXT "Finish setup now (copies your Steam Fallout 4)"
