@@ -29,7 +29,7 @@ namespace Fallout4Online
 		public const string NOTE_SAVED = "Loading can take a minute or two. You'll pick up right where you left off, on the server.";
 		static readonly string[] TIPS = {
 			"There is no fast travel on the server: the Commonwealth is walked, together.",
-			"Go down in a fight and a friend can revive you with a stimpak.",
+			"Go down in a fight and another player can revive you with a stimpak.",
 			"Press F1 in the game for the Fallout 4 Online menu.",
 			"Type !help in the chat for the server's commands.",
 			"Lost the connection? Press F1 and Join the server again.",

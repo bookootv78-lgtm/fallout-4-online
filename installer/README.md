@@ -5,7 +5,7 @@
     makensis -DVERSION=0.4.2 -DPAYLOAD=<folder> Fallout4Online-Setup.nsi
 
 `<folder>` holds what the player gets: `Fallout 4 Online.exe` (launcher/build.cmd), `MO2\` (portable Mod Organizer 2
-with the "Fallout 4 Online" mod and profile, as in the friend package), `Game\` (only a placeholder text file),
+with the "Fallout 4 Online" mod and profile, as in the Fallout 4 Online install), `Game\` (only a placeholder text file),
 `tools\7za.exe` (7-Zip's standalone console version, LGPL, with its License.txt), `HOW TO PLAY.txt`, `LICENSE.txt`,
 `NOTICE.md`, `SOURCE.txt` and `source\` (this source as a zip). `Fallout4Online.ico` sits beside `<folder>`.
 
