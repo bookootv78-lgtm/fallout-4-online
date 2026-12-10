@@ -610,6 +610,10 @@ namespace Protocol
 		// The answer to a server's kChallenge (protocol 85), PROOF_SIZE bytes; empty in a hello that answers none. With it the
 		// password field is empty (a join over UDP never sends the password).
 		std::vector<std::uint8_t> proof;
+		// Fallout 4 Online: the F4SE plugin DLLs the game loaded (file names), for a server's mod rules (common/ModRules.h).
+		// After everything else, so an older server reads the hello as before; dllsSent says a newer game sent the list.
+		std::vector<std::string> dlls;
+		bool                     dllsSent = false;
 	};
 
 	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce under
@@ -3176,6 +3180,9 @@ namespace Protocol
 		w.U8(0);
 		WritePlugins(w, a_msg.plugins);
 		w.Bytes(a_msg.proof);
+		if (a_msg.dllsSent) {
+			WritePlugins(w, a_msg.dlls);  // Fallout 4 Online
+		}
 		return w.Data();
 	}
 
@@ -3259,6 +3266,14 @@ namespace Protocol
 			return std::nullopt;
 		}
 		msg.plugins = std::move(*plugins);
+		// Fallout 4 Online: the DLLs, from a game that sends them (bytes after the hello that aren't a list are left alone,
+		// as a newer version's would be).
+		if (!r.AtEnd()) {
+			if (auto dlls = ReadPlugins(r); dlls && r.Ok()) {
+				msg.dlls = std::move(*dlls);
+				msg.dllsSent = true;
+			}
+		}
 		return msg;
 	}
 

@@ -2389,6 +2389,14 @@ void Server::Run()
 			}
 			return;
 		}
+		// Fallout 4 Online (Options::modRules): the mods this server lets in.
+		if (!local && !options.modRules.Empty()) {
+			if (const auto blocked = ModRules::Check(options.modRules, hello->plugins, hello->dlls, hello->dllsSent, Protocol::LIGHT_PLUGINS)) {
+				log(std::format("server: a joiner is blocked ({}): {}", describe(a_player.key), *blocked));
+				reject(a_player, *blocked);
+				return;
+			}
+		}
 		if (welcomedCount() == 0) {
 			// A server in a host's game waits for that game: the first arrival decides the session's load
 			// order (and a different one wipes the saved session), so a friend whose Join lands while the

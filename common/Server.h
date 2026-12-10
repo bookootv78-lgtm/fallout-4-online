@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ModRules.h"
 #include "OnlineExtras.h"
 #include "Protocol.h"
 #include "Transport.h"
@@ -166,6 +167,8 @@ public:
 		// restarts, until they let them go (or the companion died and a reset came). Kept in this file. Empty = upstream's
 		// rule (held 5 minutes for a player who left).
 		std::string companionsFile;
+		// Mods a joiner must have and may have (common/ModRules.h; --mod-rules FILE). Empty = any, as upstream.
+		ModRules::Rules modRules;
 		// A companion that dies, or lies down this long (not helped up), while someone's is lost to them for good: they can
 		// never recruit them again, and nobody can until the daily reset. 0 = off (a death alone does nothing special).
 		// Needs companionsFile.

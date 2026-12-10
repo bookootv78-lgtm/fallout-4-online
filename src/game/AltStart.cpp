@@ -623,6 +623,13 @@ namespace AltStart
 		return AtDiamondCity();
 	}
 
+	void GiveRespawnKit()
+	{
+		Give({ Kind::kArmor, "Vault 111 Jumpsuit", VAULT_SUIT, 1, true });
+		Give({ Kind::kWeapon, "Combat Knife", 0, 1, true });
+		Run(std::format("player.equipitem {:08X} 1", PIPBOY));
+	}
+
 	void Protect()
 	{
 		if (!Config::Get().altStart || (phase != Phase::kOff && phase != Phase::kGrace && phase != Phase::kDone)) {
