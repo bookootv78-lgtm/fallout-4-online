@@ -42,5 +42,6 @@ quest scripts deep into the story. Those still need two people playing together 
 - `netsim` (a bad connection for 20 s) and `fuzz` (300 rounds of broken server messages) in the game run.
 - Papyrus logging on for the run; script errors that name Fallout 4 Online fail it.
 - `botsoak.ps1 -Bin tests\bin -Minutes 2`: a crowd of Fake Testers, a server restart halfway, memory growth.
-- Every save the game makes during a run is moved to `test-results\<time>\saves`, so the next launch loads what it did before.
+- The player's own saves are moved to `test-results\<time>\player-saves` for the run, so every run plays a new character, and moved back afterwards (checked byte for byte). If a run is cut off (the window closed, the PC restarted), move them back to `MO2\profiles\Fallout 4 Online\saves` by hand: the next run refuses to start until you do.
+- Every save the game makes during a run is moved to `test-results\<time>\saves`.
 - CI (tests.yml): the unit tests again under AddressSanitizer + UndefinedBehaviorSanitizer.

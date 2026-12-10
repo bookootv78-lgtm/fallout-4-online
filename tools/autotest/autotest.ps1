@@ -30,8 +30,8 @@
 #   7. Screenshot, quits, then: a new crash report is a FAIL; Papyrus script errors (logging on for the run) are listed.
 #   8. The server-only tests: soak.ps1 -Public (loot, companions kept, crash and rejoin, late join) and botsoak.ps1 (a crowd
 #      of Fake Testers for 2 minutes, a server restart halfway, memory growth).
-#   Every save the game makes during the run (autosaves too) is moved to test-results\<time>\saves, so the launcher's
-#   "newest save" is the same after the run as before it.
+#   The player's own saves are set aside for the run (so it is always a new character) and put back byte for byte;
+#   every save the game makes during the run (autosaves too) is moved to test-results\<time>\saves.
 #   9. Writes test-results\<time>\report.txt, results.json, screenshot.png, the logs, and test-results\latest.txt.
 #
 # A check the plugin can't answer (an older F4Multiplayer.dll without the `online` test line) is SKIP, not FAIL.
@@ -217,7 +217,20 @@ try {
 		$ini = [regex]::Replace($ini, '(?m)^\s*(bEnableLogging|bEnableTrace|bLoadDebugInformation)\s*=.*\r?\n', '')
 		$ini = [regex]::Replace($ini, '(?m)^\[Papyrus\]\r?\n', "[Papyrus]`r`nbEnableLogging=1`r`nbEnableTrace=1`r`nbLoadDebugInformation=1`r`n")
 		[IO.File]::WriteAllText($profileIni, $ini)
-		$savesBefore = @(Get-ChildItem $saves -File -ErrorAction SilentlyContinue | ForEach-Object Name)
+		# The player's own saves step aside for the run (the game would otherwise load them, and its autosaves and
+		# quicksaves reuse their names), so every run is a new character. They come back byte for byte afterwards.
+		$stray = @(Get-ChildItem (Join-Path $Root 'test-results') -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'player-saves' } |
+			Where-Object { @(Get-ChildItem $_ -File -ErrorAction SilentlyContinue).Count })
+		if ($stray.Count) { throw "an earlier run left the player's saves in $($stray[0]): move them back to $saves first." }
+		$playerSaves = Join-Path $outDir 'player-saves'
+		$savesBefore = @{}
+		foreach ($f in @(Get-ChildItem $saves -File -ErrorAction SilentlyContinue)) {
+			if (-not (Test-Path $playerSaves)) { New-Item -ItemType Directory -Force $playerSaves | Out-Null }
+			$h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash
+			Move-Item $f.FullName $playerSaves -ErrorAction Stop
+			$savesBefore[$f.Name] = $h
+		}
+		Note "$($savesBefore.Count) of the player's save file(s) set aside for the run in $playerSaves"
 		if ($useTestServer) {
 			Save-File $serverTxt
 			[IO.File]::WriteAllText($serverTxt, "# Fallout 4 Online autotest (put back after the run)`r`n127.0.0.1:$testPort`r`n")
@@ -526,14 +539,24 @@ try {
 				elseif (Test-Path $path) { Remove-Item $path -Force }
 			} catch { Write-Host "Could not put $path back: $($_.Exception.Message)" -ForegroundColor Red }
 		}
-		# Every save made during the run (ours and autosaves) goes to the results, so the next launch loads what it did before.
+		# Every save made during the run (ours and autosaves) goes to the results; then the player's own come back.
 		if ($null -ne $savesBefore) {
-			$newSaves = @(Get-ChildItem $saves -File -ErrorAction SilentlyContinue | Where-Object { $savesBefore -notcontains $_.Name })
-			if ($newSaves.Count) {
+			$runSaves = @(Get-ChildItem $saves -File -ErrorAction SilentlyContinue)
+			if ($runSaves.Count) {
 				$keep = Join-Path $outDir 'saves'
 				New-Item -ItemType Directory -Force $keep | Out-Null
-				foreach ($f in $newSaves) { Move-Item $f.FullName $keep -Force -ErrorAction SilentlyContinue }
-				Note "$($newSaves.Count) save file(s) made during the run moved to $keep"
+				foreach ($f in $runSaves) { Move-Item $f.FullName $keep -Force -ErrorAction SilentlyContinue }
+				Note "$($runSaves.Count) save file(s) made during the run moved to $keep"
+			}
+			$bad = @()
+			foreach ($name in @($savesBefore.Keys)) {
+				$from = Join-Path $playerSaves $name
+				try { Move-Item $from $saves -ErrorAction Stop } catch { $bad += $name; continue }
+				if ((Get-FileHash (Join-Path $saves $name) -Algorithm SHA256).Hash -ne $savesBefore[$name]) { $bad += $name }
+			}
+			if ($savesBefore.Count) {
+				Check "the player's $($savesBefore.Count) save file(s) are back, byte for byte" ($bad.Count -eq 0) ($(if ($bad.Count) { "not back: $($bad -join ', ') (look in $playerSaves)" } else { '' }))
+				if ($bad.Count -eq 0) { Remove-Item $playerSaves -Force -ErrorAction SilentlyContinue }
 			}
 		}
 		Copy-Item $pluginLog (Join-Path $outDir 'F4Multiplayer.log') -ErrorAction SilentlyContinue
