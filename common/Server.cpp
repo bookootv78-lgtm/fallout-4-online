@@ -18,6 +18,7 @@
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
 #include "CompanionBook.h"
+#include "ServerCharacters.h"
 #include "LootTurns.h"
 #include "PvpRules.h"
 #include "OnlineServer.h"
@@ -1083,6 +1084,19 @@ void Server::Run()
 	};
 	// Fallout 4 Online (Options::companionFallAfter): when each claimed companion went down (and is still down).
 	std::unordered_map<std::uint32_t, Clock::time_point> companionDownSince;
+	// Fallout 4 Online: characters made for this server (Options::charactersFile, common/ServerCharacters.h).
+	ServerCharacters::Book characters;
+	if (!options.charactersFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.charactersFile)) {
+			characters.Parse(*text);
+		}
+		log(std::format("server: only characters made for this server join ({} known so far)", characters.Size()));
+	}
+	const auto saveCharacters = [&] {
+		if (!options.charactersFile.empty() && characters.Changed() && OnlineServer::WriteFile(options.charactersFile, characters.Format())) {
+			characters.Written();
+		}
+	};
 	// Once a second: the server's clock moves the session's time on, so a joiner (and the saved session) has it as it is now.
 	const auto tickPublic = [&](Clock::time_point a_now) {
 		if (!options.serverClock) {
@@ -1884,11 +1898,10 @@ void Server::Run()
 				log(std::format("server: {:08X} is player {}'s companion", change.refId, change.playerId));
 				break;
 			case Protocol::CompanionState::kHeld:
-				if (change.playerId == 0) {
-					log(std::format("server: {:08X} fell: nobody's companion until the daily reset", change.refId));
-				} else {
-					log(std::format("server: {:08X} is held for player {}, who left, for {} min", change.refId, change.playerId, std::chrono::duration_cast<std::chrono::minutes>(CompanionBook::HOLD).count()));
-				}
+				log(std::format("server: {:08X} is held for player {}, who left, for {} min", change.refId, change.playerId, std::chrono::duration_cast<std::chrono::minutes>(CompanionBook::HOLD).count()));
+				break;
+			case Protocol::CompanionState::kFallen:
+				log(std::format("server: {:08X} fell: nobody's companion until the daily reset", change.refId));
 				break;
 			case Protocol::CompanionState::kFree:
 				log(std::format("server: {:08X} is nobody's companion now", change.refId));
@@ -2388,6 +2401,14 @@ void Server::Run()
 				tellHost(Protocol::HostResult::kNone, Protocol::HostAction::kKick);
 			}
 			return;
+		}
+		// Fallout 4 Online (Options::modRules): the mods this server lets in.
+		if (!local && !options.modRules.Empty()) {
+			if (const auto blocked = ModRules::Check(options.modRules, hello->plugins, hello->dlls, hello->dllsSent, Protocol::LIGHT_PLUGINS)) {
+				log(std::format("server: a joiner is blocked ({}): {}", describe(a_player.key), *blocked));
+				reject(a_player, *blocked);
+				return;
+			}
 		}
 		if (welcomedCount() == 0) {
 			// A server in a host's game waits for that game: the first arrival decides the session's load
@@ -4793,7 +4814,7 @@ void Server::Run()
 			const auto answer = companionBook.Recruit(report->refId, a_player.id, a_player.helloId, Clock::now(), changes);
 			if (answer.state == Protocol::CompanionState::kFull) {
 				log(std::format("server: player {} recruited {:08X}: refused, they have {} companions already", a_player.id, report->refId, CompanionBook::MAX_PER_PLAYER));
-			} else if (answer.playerId == 0 && answer.state == Protocol::CompanionState::kHeld) {
+			} else if (answer.state == Protocol::CompanionState::kFallen) {
 				log(std::format("server: player {} recruited {:08X}: refused, {}", a_player.id, report->refId,
 					companionBook.LostBy(a_player.helloId, report->refId) ? "they lost them for good" : "they fell and are nobody's until the daily reset"));
 			} else if (answer.playerId != a_player.id) {
@@ -5345,6 +5366,32 @@ void Server::Run()
 			return;
 		}
 		status->playerId = a_player.id;
+		// Fallout 4 Online: only characters made for this server (ServerCharacters), judged when the character or its level
+		// changes. The host's own game is never refused.
+		if (!options.charactersFile.empty() && !a_player.local &&
+			(!a_player.status || a_player.status->character != status->character || a_player.status->level != status->level)) {
+			const auto verdict = characters.Check(status->character, status->level, a_player.helloId,
+				std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+			if (verdict == ServerCharacters::Verdict::kNew) {
+				log(std::format("server: player {} started a new character for this server ({} characters)", a_player.id, characters.Size()));
+			}
+			// Its own starter pack (the game gives it once, and ignores this after).
+			if (verdict == ServerCharacters::Verdict::kNew || verdict == ServerCharacters::Verdict::kOk) {
+				if (const auto pack = characters.PackOf(status->character); pack != ServerCharacters::NO_PACK && pack <= Protocol::MAX_STARTER_PACK) {
+					send(a_player.key, Protocol::Encode(Protocol::StarterPack{ pack }), true);
+				}
+			}
+			saveCharacters();
+			if (const auto refusal = ServerCharacters::RefusalFor(verdict); !refusal.empty()) {
+				log(std::format("server: player {} refused: {} (level {})", a_player.id,
+					verdict == ServerCharacters::Verdict::kRefusedOld        ? "a character not made for this server" :
+					verdict == ServerCharacters::Verdict::kRefusedElsewhere ? "their character gained levels away from this server" :
+																			  "their game sends no character (too old)",
+					status->level));
+				reject(a_player, refusal);
+				return;
+			}
+		}
 		// The session's NPC level and legendary chance follow the players' levels and difficulties: looked at again only
 		// when this status brings a new one (a status comes several times a second from each player).
 		const bool levelled = !a_player.status || a_player.status->level != status->level || a_player.status->legendaryMult != status->legendaryMult;

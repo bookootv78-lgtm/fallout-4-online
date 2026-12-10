@@ -599,6 +599,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kChat:
 		case MessageType::kChatRelay:
+		case MessageType::kStarterPack:
 			break;  // Fallout 4 Online: text only
 		case MessageType::kTrade:
 		case MessageType::kTradeUpdate:

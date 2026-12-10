@@ -28,6 +28,7 @@
 // "daily 20:00", "sat 21:00", or "off"), --no-events (neither), --no-spawn-shield (no spawn protection: on by default here).
 // --web-port N (TCP, off unless given; common/WebPort.h): GET /status answers the status file, POST /crash keeps a crash report
 // the launcher sends in --reports-dir PATH (default: "crash-reports" beside where the server runs).
+// --characters-file PATH (Fallout 4 Online, common/ServerCharacters.h): only characters made for this server join, kept in PATH.
 // --ban-file: where the bans are kept, so they outlive the server; without it they last until it stops.
 // While it runs, the console takes the host controls (Server::Console): help, players, kick <n>, ban <n>, bans,
 // unban <n | ~alias | all>, password <text> (password - removes it), lock, unlock, allowed, allow <address | range | all> and
@@ -314,8 +315,18 @@ int main(int argc, char* argv[])
 			options.lootTurns = true;
 		} else if (arg == "--reset-dead") {
 			options.resetDeadOnStart = true;
+		} else if (arg == "--mod-rules" && hasValue) {
+			const std::string path = argv[++i];
+			options.modRules = ModRules::Parse(OnlineServer::ReadFile(path).value_or(""));
+			if (options.modRules.Empty()) {
+				std::cerr << "--mod-rules: no rules read from " << path << "\n";
+				return 1;
+			}
 		} else if (arg == "--companions-file" && hasValue) {
 			options.companionsFile = argv[++i];
+		} else if (arg == "--characters-file" && hasValue) {
+			// Fallout 4 Online: only characters made for this server join (common/ServerCharacters.h).
+			options.charactersFile = argv[++i];
 		} else if (std::uint32_t seconds = 0; arg == "--companion-fall" && hasValue && ParseNumber(argv[i + 1], seconds)) {
 			options.companionFallAfter = std::chrono::seconds(seconds);  // Fallout 4 Online: a follower down this long is lost
 			++i;
@@ -350,7 +361,8 @@ int main(int argc, char* argv[])
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
 						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n"
 						 "                  [--leaderboard-file PATH] [--status-file PATH] [--boss-time WHEN] [--raid-time WHEN] [--no-events] [--no-spawn-shield] [--web-port N] [--reports-dir PATH]\n"
-						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--companion-fall SECONDS] [--events-file PATH]\n"
+						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--companion-fall SECONDS] [--mod-rules PATH] [--events-file PATH]\n"
+						 "                  [--characters-file PATH]\n"
 						 "                  [--admin-password-file PATH] [--admins-file PATH] [--restart-at HH:MM] [--backup-dir DIR] [--backups N]\n";
 			return 2;
 		}
@@ -377,6 +389,9 @@ int main(int argc, char* argv[])
 		BackUp(options.sessionFile, backupDir, backupsKept);
 		if (!options.banFile.empty()) {
 			BackUp(options.banFile, backupDir, backupsKept);
+		}
+		if (!options.charactersFile.empty()) {
+			BackUp(options.charactersFile, backupDir, backupsKept);
 		}
 		if (!options.companionsFile.empty()) {
 			BackUp(options.companionsFile, backupDir, backupsKept);

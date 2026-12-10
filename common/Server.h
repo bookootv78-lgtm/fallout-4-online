@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ModRules.h"
 #include "OnlineExtras.h"
 #include "Protocol.h"
 #include "Transport.h"
@@ -166,6 +167,8 @@ public:
 		// restarts, until they let them go (or the companion died and a reset came). Kept in this file. Empty = upstream's
 		// rule (held 5 minutes for a player who left).
 		std::string companionsFile;
+		// Mods a joiner must have and may have (common/ModRules.h; --mod-rules FILE). Empty = any, as upstream.
+		ModRules::Rules modRules;
 		// A companion that dies, or lies down this long (not helped up), while someone's is lost to them for good: they can
 		// never recruit them again, and nobody can until the daily reset. 0 = off (a death alone does nothing special).
 		// Needs companionsFile.
@@ -184,6 +187,9 @@ public:
 		// the other fights back, and a knock-down of someone who never did makes the attacker wanted. Games are told friendly
 		// fire is on (so they report hits on players); the server judges each one.
 		bool pvp = false;
+		// Characters made for this server (common/ServerCharacters.h): every player plays a character that was new when it
+		// first came here, and one played somewhere else since is refused. Kept in this file. Empty = any character joins.
+		std::string charactersFile;
 	};
 
 	// The refusal of a hello with Options::hostIdentity that isn't the host's own game (no host token, or not from this

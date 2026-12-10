@@ -39,6 +39,8 @@ if (Test-Path "$here\server-console.cmd") { Copy-Item "$here\server-console.cmd"
 # holds the password for "!login" in chat (made here at random the first time); discord-webhook.txt (made by the owner, from
 # Discord: Server Settings > Integrations > Webhooks > Copy Webhook URL) turns the Discord bridge on.
 if (Test-Path "$here\discord-bridge.ps1") { Copy-Item "$here\discord-bridge.ps1" "$Dir\discord-bridge.ps1" -Force }
+# mod-rules.txt: the mods a player needs and may have (anything else is blocked at join).
+if (Test-Path "$here\mod-rules.txt") { Copy-Item "$here\mod-rules.txt" "$Dir\mod-rules.txt" -Force }
 if (-not (Test-Path "$Dir\welcome.txt")) {
 	@(
 		"Welcome to Fallout 4 Online! Be kind: no griefing, no cheating, no spam.",
@@ -53,23 +55,27 @@ if (-not (Test-Path "$Dir\admin-password.txt")) {
 }
 New-Item -ItemType Directory -Force -Path "$Dir\backups" | Out-Null
 
-# The server's command line, kept in one file so the task and the console window start it the same way.
-$publicArgs = "--welcome-file `"$Dir\welcome.txt`" --companions-file `"$Dir\companions.txt`" --events-file `"$Dir\events.txt`" " +
-	"--admin-password-file `"$Dir\admin-password.txt`" --admins-file `"$Dir\admins.txt`" --backup-dir `"$Dir\backups`" --backups 7"
+# The server's command line, kept in one file so the task and the console window start it the same way. Paths are
+# relative to the server folder (run-server.cmd runs there): cmd's set /p reads only 1023 characters of it.
+$publicArgs = "--welcome-file welcome.txt --companions-file companions.txt --characters-file characters.txt --events-file events.txt " +
+	"--admin-password-file admin-password.txt --admins-file admins.txt --backup-dir backups --backups 7"
 if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
+if (Test-Path "$Dir\mod-rules.txt") { $publicArgs += " --mod-rules mod-rules.txt" }
 # Fallout 4 Online extras: the leaderboard, the status file and the web port (TCP, same number: status page, crash reports).
-$extrasArgs = "--leaderboard-file `"$Dir\leaderboard.txt`" --status-file `"$Dir\status.json`" --web-port $Port --reports-dir `"$Dir\crash-reports`""
-$serverArgs = "--port $Port --max-players $MaxPlayers --session-file `"$Dir\session.dat`" --ban-file `"$Dir\bans.txt`" $Rules $publicArgs $extrasArgs $ExtraArgs".Trim()
+$extrasArgs = "--leaderboard-file leaderboard.txt --status-file status.json --web-port $Port --reports-dir crash-reports"
+$serverArgs = "--port $Port --max-players $MaxPlayers --session-file session.dat --ban-file bans.txt $Rules $publicArgs $extrasArgs $ExtraArgs".Trim()
 Set-Content -Path "$Dir\server-args.txt" -Value $serverArgs -Encoding ASCII
 # Restarts the server if it stops; its output goes to server.log (the last run's to server-old.log).
 @"
 @echo off
 cd /d "$Dir"
-set /p ARGS=<server-args.txt
 rem Keeps the router's port open (UPnP), and posts joins and leaves to Discord when discord-webhook.txt is there.
 if exist "$Dir\kit\upnp-keep.ps1" start "" /min powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$Dir\kit\upnp-keep.ps1"
 if exist "$Dir\discord-bridge.ps1" start "" /min powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$Dir\discord-bridge.ps1" -Dir "$Dir"
 :again
+rem Read each time round (a hand edit takes effect at the next restart). Paths are relative to this folder:
+rem set /p reads at most 1023 characters.
+set /p ARGS=<server-args.txt
 if exist server.log move /y server.log server-old.log >nul
 F4MPServer.exe %ARGS% > server.log 2>&1 < nul
 timeout /t 5 /nobreak >nul

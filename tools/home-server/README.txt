@@ -31,6 +31,10 @@ PUBLIC SERVER (Fallout 4 Online 0.4.7): the install sets these up by itself.
   (or the companion fell and a daily reset came). A companion who dies, or lies down 60 seconds without a stimpak
   (--companion-fall 60), is lost for good to the player who had them; others can recruit them after the reset.
   Kept in companions.txt.
+- Server characters: everyone plays a character made for this server. A character from single player or from
+  before (above level 2 the first time it joins) is refused, and so is one that gained levels away from the server;
+  the game then offers to start a new character. Kept in characters.txt (delete a line to let that character be
+  judged again, delete the file to start over). Saved to backups\ with the world.
 - welcome.txt: said in chat to everyone who joins. Edit it in Notepad; the next restart uses it.
 - Admins: admin-password.txt holds the admin password (made at random by the install, printed at its end). In the
   game's chat type !login <password> once; from then on that PC is an admin. Admins: !players, !kick <n>, !ban <n>,
