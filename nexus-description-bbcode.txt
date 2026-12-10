@@ -1,0 +1,396 @@
+[center][size=6][b]FALLOUT 4 ONLINE[/b][/size]
+[size=4][i]Co-op Fallout 4 on one 24/7 server that everyone plays on[/i][/size]
+
+[b]Version 0.4.6[/b]  |  [b]Alpha[/b]  |  Fallout 4 [b]1.11.240[/b]  |  F4SE [b]0.7.9[/b]  |  Free and open source (GPL v3)[/center]
+
+[line]
+
+[size=5][b]Contents[/b][/size]
+[list=1]
+[*]All credit to the original authors
+[*]Testers wanted
+[*]Overview
+[*]Features
+[*]Requirements
+[*]Installation (Vortex, Mod Organizer 2, manual)
+[*]Connecting to the server
+[*]Controls
+[*]Settings
+[*]Compatibility
+[*]Known issues
+[*]FAQ
+[*]Troubleshooting
+[*]Reporting bugs and suggesting ideas
+[*]Changelog
+[*]Mods and tools used
+[*]Credits
+[*]License and source code
+[/list]
+
+[line]
+
+[size=5][b]1. All credit to the original authors[/b][/size]
+[b]Fallout 4 Online is built on [url=https://github.com/Jolley71717/F4Multiplayer]F4Multiplayer[/url] by Jolley71717.[/b]
+
+Nearly everything that makes co-op work in this mod is their work: the networking, the shared world, synced NPCs, quests and loot, voice chat, and seeing other players with their own face and gear. It was built over dozens of releases. Please go give the original project your thanks and support.
+
+I'm not trying to take anything away from them. I'm a fan who wants to help push Fallout 4 online play forward: a 24/7 server people can just drop into, an easier start for new players, and more people testing so the whole thing gets better. Everything here is open source under the same license, so anything good can flow back to everyone.
+
+[line]
+
+[size=5][b]2. Testers wanted![/b][/size]
+I'm looking for testers! There is a [b]24/7 dedicated server[/b] that [b]anyone can join[/b], any time, with no invite needed.
+
+[b]Requests, ideas, help and bug reports are highly welcome.[/b] Post them in the [b]Posts[/b] or [b]Bugs[/b] tab on this page, or on [url=https://github.com/bookootv78-lgtm/fallout-4-online/issues]GitHub[/url]. This is an alpha, so every report, big or small, helps make it better for everyone.
+
+[line]
+
+[size=5][b]3. Overview[/b][/size]
+Fallout 4 Online lets you play Fallout 4 together. Fight the same raiders, share loot and quests, revive each other, chat and trade.
+
+[list]
+[*][b]Your character stays yours.[/b] Your character, inventory, perks and save stay on your own PC.
+[*][b]The world is shared.[/b] The server keeps the shared world: what's been killed, looted, opened and completed.
+[*][b]One server for everyone:[/b] there is exactly one Fallout 4 Online server, running 24/7, and everybody plays on it together. There is no hosting your own game and no server list: your game connects to the server by itself when it starts.
+[/list]
+
+[line]
+
+[size=5][b]4. Features[/b][/size]
+[size=4][b]From F4Multiplayer (the original mod)[/b][/size]
+[list]
+[*]Every NPC is the same in every player's game: same place, same health, same target.
+[*]Shared kill XP and a shared map.
+[*]See other players with their own face, body, armor and weapons, with their names and health shown overhead.
+[*]Steam voice chat that fades with distance, pings and emotes.
+[*]Downed instead of dead: another player can help you back up.
+[/list]
+
+[size=4][b]Added by Fallout 4 Online[/b][/size]
+[list]
+[*][b]One 24/7 server:[/b] an always-on server that everybody plays on. Your game connects to it by itself, with no passwords and no join codes. Players never open ports. Admins can kick, ban and mute.
+[*][b]Text chat:[/b] press [b]Y[/b] to chat with everyone on the server. Chat has spam limits.
+[*][b]Trading:[/b] F1, Trade, with a player standing near you. Trade aid, ammo, junk and caps safely: the server makes sure nothing gets duplicated or lost.
+[*][b]Fast start:[/b] a new character skips the pre-war opening and Vault 111 and starts safely in Diamond City, with 30 seconds of protection. Make your character, then pick [b]one of five starter packs[/b]:
+[list]
+[*][b]Gunslinger:[/b] 10mm pistol, 120 rounds, 50 caps
+[*][b]Ranger:[/b] hunting rifle, 40 .308 rounds, 25 caps
+[*][b]Scavenger:[/b] baseball bat, 150 caps and useful junk
+[*][b]Medic:[/b] pipe gun, 60 .38 rounds, extra stimpaks, RadAway, Rad-X and Med-X
+[*][b]Settler:[/b] lead pipe, building materials, food and water, 50 caps
+[/list]
+Every pack also has a leather chest piece, 3 stimpaks and 2 purified water. The nearest settlement is marked on your map, and the main quest carries on as normal.
+[*][b]No reloading on death:[/b] online, dying never loads a save. A lethal hit knocks you down, and if nobody helps you up, you get back up in Diamond City a few seconds later.
+[*][b]Stimpak revive:[/b] helping a downed player up uses one of [i]your[/i] stimpaks. You have 30 seconds to reach them.
+[*][b]Group difficulty:[/b] enemies get 25% tougher for each extra player.
+[*][b]No fast travel (coming in the next update):[/b] on the server you cross the Commonwealth on foot. Map fast travel and teleporting to other players will be off while you are connected.
+[*][b]Chat commands:[/b] see Controls below.
+[*][b]Photo mode:[/b] hides the HUD and frees the camera.
+[/list]
+
+[size=4][b]Only in the full installer[/b][/size]
+The [url=https://www.shaunata.com/fallout-4-online.html]Fallout 4 Online website[/url] also has a one-click installer with a launcher. It sets everything up, connects to the server with a single double-click, and can import a character from your normal game. The installer keeps its own separate copy of the game, so your normal Fallout 4 and its saves are never touched. The Nexus download is the mod only, for Vortex and Mod Organizer 2 users.
+
+[line]
+
+[size=5][b]5. Requirements[/b][/size]
+[color=#ffcc66][b]Use these exact versions. The mod checks them when the game starts and turns itself off if they don't match.[/b][/color]
+
+[list]
+[*][b]Fallout 4: version 1.11.240[/b] (the current Steam "next-gen" version)
+To check: right-click [i]Fallout4.exe[/i], Properties, Details. "File version" must start with [b]1.11.240[/b].
+[color=#ff6666]Not supported:[/color] old-gen 1.10.163, downgraded games, and the Microsoft Store / Game Pass version.
+[*][b][url=https://www.nexusmods.com/fallout4/mods/42147]Fallout 4 Script Extender (F4SE)[/url]: version 0.7.9[/b], the build for runtime 1.11.240 (file [i]f4se_1_11_240.dll[/i])
+[*][b][url=https://www.nexusmods.com/fallout4/mods/47327]Address Library for F4SE Plugins[/url][/b]: the file for [b]1.11.240[/b] ([i]version-1-11-240-0.bin[/i])
+[*][b]For the 24/7 server, everyone also needs these two content mods[/b] (without them, their fixes and content are left out of your game):
+[list]
+[*][url=https://www.nexusmods.com/fallout4/mods/4598][b]Unofficial Fallout 4 Patch[/b][/url]: needs all of the DLC and Creation Club content that comes with 1.11.240.
+[*][url=https://www.nexusmods.com/fallout4/mods/74945][b]Community Fixes Merged[/b][/url]: more community bug fixes in one plugin.
+[*][url=https://www.nexusmods.com/fallout4/mods/46403][b]Previsibines Repair Pack (PRP)[/b][/url]: the [b]Full 1.11.240[/b] file.
+[/list]
+[*][b]Strongly recommended[/b] (only affects your own PC, safe to have or not):
+[list]
+[*][url=https://github.com/Dear-Modding-FO4/Addictol][b]Addictol v1.8.0[/b][/url]: crash and memory fixes. It replaces Buffout 4, which doesn't run on 1.11.240.
+[*][url=https://www.nexusmods.com/fallout4/mods/44798][b]High FPS Physics Fix 0.8.23[/b][/url]: fixes physics and loading screens at high frame rates.
+[*][url=https://www.nexusmods.com/fallout4/mods/48078][b]Weapon Debris Crash Fix[/b][/url]: stops a common crash on some graphics cards.
+[*][url=https://www.nexusmods.com/fallout4/mods/83252][b]Empty Vendor List Fix[/b][/url]: fixes vendors with nothing to sell.
+[*][url=https://www.nexusmods.com/fallout4/mods/29119][b]FallSouls Unpaused Game Menus[/b][/url]: keeps your world running while menus are open, which suits online play.
+[/list]
+[*][b]Steam[/b], running and signed in. This is recommended, and needed for voice chat.
+[*][b]Windows 10 or 11.[/b] Linux and Steam Deck may work through Proton 9 or newer, but they are untested.
+[*][b]The same Fallout 4 Online version as the server.[/b]
+[/list]
+
+[line]
+
+[size=5][b]6. Installation[/b][/size]
+[size=4][b]Step 1: install F4SE 0.7.9[/b][/size]
+[list]
+[*][b]Vortex:[/b] click [i]Mod Manager Download[/i] on the F4SE page. Vortex puts it in the game folder and adds an F4SE launch button.
+[*][b]Mod Organizer 2 or manual:[/b] download it, open the archive, and copy [i]f4se_loader.exe[/i] and [i]f4se_1_11_240.dll[/i] into the folder with [i]Fallout4.exe[/i].
+[/list]
+
+[size=4][b]Step 2: install the Address Library[/b][/size]
+Install the 1.11.240 file with your mod manager, like any other mod.
+
+[size=4][b]Step 3: install the server mods[/b][/size]
+Install the [b]Unofficial Fallout 4 Patch[/b], [b]Community Fixes Merged[/b] and [b]PRP (Full 1.11.240)[/b] with your mod manager, plus the recommended mods if you like. Load order, after the DLC and Creation Club files:
+[list=1]
+[*]Unofficial Fallout 4 Patch.esp
+[*]Community Fixes Merged
+[*]PPF.esm
+[*]PRP.esp
+[/list]
+Vortex and LOOT sort this for you.
+
+[size=4][b]Step 4: install Fallout 4 Online[/b][/size]
+[b]Vortex[/b]
+[list=1]
+[*]On this page's [b]Files[/b] tab, click [b]Mod Manager Download[/b].
+[*]In Vortex, click [b]Install[/b], then [b]Enable[/b]. Vortex deploys it automatically.
+[*]On the Vortex Dashboard, start the game with the [b]F4SE[/b] button.
+[/list]
+[b]Mod Organizer 2[/b]
+[list=1]
+[*]Click [b]Mod Manager Download[/b], then double-click the download in MO2 and install it.
+[*]Tick [b]Fallout 4 Online[/b] in the left pane, and make sure the Address Library is ticked too.
+[*]Pick [b]F4SE[/b] in the run box at the top right and click [b]Run[/b].
+[/list]
+[b]Manual[/b]
+Extract the zip into [i]Fallout 4\Data[/i]. It adds the [i]F4SE[/i] and [i]Interface[/i] folders. Start the game with [i]f4se_loader.exe[/i].
+
+[color=#ffcc66][b]Always start the game through F4SE.[/b][/color] Steam's Play button and the normal Fallout 4 launcher start the game [u]without[/u] the mod.
+
+[size=4][b]Updating[/b][/size]
+Install the new version over the old one in your mod manager. Your settings are kept.
+
+[size=4][b]Uninstalling[/b][/size]
+Disable or remove the mod in your mod manager, or delete [i]Data\F4SE\Plugins\F4Multiplayer.dll[/i], the [i]Data\F4SE\Plugins\F4Multiplayer[/i] folder and [i]Data\Interface\F4Multiplayer[/i].
+
+[line]
+
+[size=5][b]7. Connecting to the server[/b][/size]
+There is [b]one[/b] Fallout 4 Online server, and everybody plays on it. There is no hosting your own game, no server list and no joining someone else's game.
+
+[b]With the installer from the website:[/b] nothing to do. The desktop shortcut starts the game and puts you on the server by itself, every time.
+
+[b]With this Nexus file:[/b] tell the mod where the server is, once:
+[list=1]
+[*]Start the game through F4SE once, so it writes its settings file, then quit.
+[*]Open [i]F4Multiplayer.ini[/i] (where it is: see Settings below) and set [b]sServerAddress = 38.194.168.112:7779[/b]. Save it.
+[*]From then on, start the game through F4SE and load a save or start a new game: the mod connects to the server by itself. If you ever lose the connection, press [b]F1[/b] and pick [b]Join[/b] the server.
+[/list]
+If the server's address ever changes, the new one will be posted here.
+[color=#ff6666]Don't use "Join Game" in the Steam friends list.[/color] It starts Fallout 4 without F4SE.
+
+[line]
+
+[size=5][b]8. Controls[/b][/size]
+[list]
+[*][b]F1:[/b] multiplayer menu (join the server, trade, players, settings)
+[*][b]Y:[/b] text chat (Enter sends, Esc closes)
+[*][b]F6:[/b] player list (where everyone is, their health and level)
+[*][b]F8:[/b] ping what you're aiming at for everyone
+[*][b]F10:[/b] where other players are (distance and direction)
+[*][b]F2 / F3 / F4:[/b] emotes (point, cheer, clap)
+[*][b]Mouse back button:[/b] push to talk (Steam voice chat)
+[*][b]F11:[/b] photo mode (hides the HUD, free camera)
+[/list]
+[b]Chat commands[/b] (press Y, type, Enter)
+[list]
+[*][b]/stats:[/b] post your level, caps, kills and play time
+[*][b]/quests:[/b] post your active quests
+[*][b]/bounty:[/b] mark the nearest enemy, get caps when it dies
+[*][b]/need, /greed, /pass:[/b] loot rolls (need 1-100 beats greed 1-50)
+[*][b]/challenge:[/b] this week's co-op challenge (caps reward, once a week)
+[*][b]/photo:[/b] photo mode on or off
+[/list]
+
+[line]
+
+[size=5][b]9. Settings[/b][/size]
+Most settings are in the game: [b]F1, Settings[/b]. Everything is also in [i]Data\F4SE\Plugins\F4Multiplayer.ini[/i], which the game writes the first time it starts with the mod. For Vortex, it's in the game's Data folder. For MO2, it's in MO2's [i]overwrite[/i] folder. Updates never replace it.
+[list]
+[*][b]bAltStart = false:[/b] play the game's own opening instead of the fast start
+[*][b]bRespawn = false:[/b] normal death (load a save)
+[*][b]sPlayerName:[/b] the name others see (your Steam name by default)
+[*]Hotkeys use Windows key codes in hex: 70 = F1 up to 7B = F12, and 0 turns a key off.
+[/list]
+
+[line]
+
+[size=5][b]10. Compatibility[/b][/size]
+[list]
+[*][b]Server mods:[/b] the 24/7 server expects the Unofficial Fallout 4 Patch, Community Fixes Merged and PRP (see Requirements). Buffout 4 doesn't run on 1.11.240: use Addictol instead.
+[*][b]Other mods:[/b] fine. Players can even have different mods. Anything from a mod only one player has is simply left out of the other players' games. For the smoothest play, use the same mods (in any order).
+[*][b]Alternate start mods:[/b] not needed (the fast start is built in) and untested. Turn off bAltStart if you use one.
+[*][b]ENB, ReShade, texture and graphics mods:[/b] fine.
+[*][b]Your normal saves:[/b] the mod is active in any game you start through F4SE. Use a new save, or a separate profile in Vortex or MO2, for online play, and back up saves you care about.
+[*][b]Survival mode:[/b] untested.
+[/list]
+
+[line]
+
+[size=5][b]11. Known issues (alpha)[/b][/size]
+[list]
+[*][b]Version 0.4.8 needed:[/b] the server now only takes characters made for it, which needs Fallout 4 Online 0.4.8. It's coming very soon; until it's out, older versions can't join.
+[*]On the server, settlement building and settlement attacks aren't shared yet.
+[*]A Steam update to Fallout 4 newer than 1.11.240 switches the mod off until a new version is out.
+[*]It's an alpha: expect bugs, and please report them!
+[/list]
+
+[line]
+
+[size=5][b]12. FAQ[/b][/size]
+[spoiler]
+[b]Is it free?[/b]
+Yes. It's free and open source, now and always.
+
+[b]Do I need to open ports or forward my router?[/b]
+No. Players never open ports. Only the server does.
+
+[b]Will it mess up my normal game?[/b]
+Your saves aren't changed, but the mod loads in any game you start through F4SE. Use a separate save or profile for online play.
+
+[b]Can I play my existing character?[/b]
+Each player keeps their own character, inventory and progress on their own PC. On the server you play a new character made for it: the server doesn't take characters from single player.
+
+[b]How many players can be on the server?[/b]
+Up to 6 at once for now.
+
+[b]Can I host my own game, or play on another server?[/b]
+No. There is one Fallout 4 Online server and everybody plays on it together.
+
+[b]Does it work with the Microsoft Store / Game Pass version?[/b]
+No. F4SE doesn't support that version.
+
+[b]I'm on the old-gen version (1.10.163). Can I play?[/b]
+No. Update to 1.11.240 through Steam.
+
+[b]Is this the same as F4Multiplayer?[/b]
+It's a fork of it, with the extra features listed above and one shared server. Both are by fans, and all the core credit goes to Jolley71717.
+[/spoiler]
+
+[line]
+
+[size=5][b]13. Troubleshooting[/b][/size]
+[spoiler]
+[b]F1 does nothing / the mod isn't loading[/b]
+You probably started the game without F4SE. Start it with the F4SE button in Vortex, F4SE in MO2, or [i]f4se_loader.exe[/i]. Check [i]Documents\My Games\Fallout4\F4SE\f4se.log[/i]: it should say F4Multiplayer.dll loaded.
+
+[b]"Address library needs to be updated"[/b]
+Install the Address Library file for [b]1.11.240[/b] and make sure it is enabled.
+
+[b]A box says the game version is wrong[/b]
+Your game isn't 1.11.240. Update Fallout 4 in Steam. Downgraded and old-gen games aren't supported.
+
+[b]The F1 menu is a plain message box[/b]
+The Interface folder wasn't installed. Reinstall the mod, or check that [i]Data\Interface\F4Multiplayer\MPMenu.swf[/i] exists.
+
+[b]Can't connect to the server[/b]
+With the Nexus file, check sServerAddress in F4Multiplayer.ini (38.194.168.112:7779). Make sure you have the latest Fallout 4 Online, and check this page in case the server is down for maintenance (it also restarts every day at 5 AM, server time).
+
+[b]Steam started the game from an invite and the mod isn't there[/b]
+Steam starts the game without F4SE. Close it and start through F4SE: the mod connects to the server by itself.
+
+[b]The game crashes[/b]
+Please report it with your logs (see below).
+[/spoiler]
+
+[line]
+
+[size=5][b]14. Reporting bugs and suggesting ideas[/b][/size]
+Bug reports, requests and ideas are [b]highly welcome[/b]. Use the [b]Bugs[/b] tab for bugs, [b]Posts[/b] for ideas and questions, or [url=https://github.com/bookootv78-lgtm/fallout-4-online/issues]GitHub Issues[/url].
+A good bug report includes:
+[list]
+[*]Your Fallout 4 Online version
+[*]Your other mods
+[*]What you did just before the problem
+[*]Your logs from [i]Documents\My Games\Fallout4\F4SE\[/i]: [i]F4Multiplayer.log[/i] and any [i]F4Multiplayer-crash-*.txt[/i]
+[/list]
+
+[line]
+
+[size=5][b]15. Changelog[/b][/size]
+[spoiler]
+[b]0.4.6[/b]
+[list]
+[*]Photo mode moved from F9 to [b]F11[/b] (F9 is the game's Quickload key).
+[*]Fast start: a save made during the fast start no longer leaves your character without a starter pack or Pip-Boy.
+[*]A short protection period after you respawn, and until you've picked your starter pack.
+[*]Code cleanup: faster, safer menu checks.
+[*]Installer: sets up the recommended mods and Addictol for you.
+[/list]
+[b]0.4.5[/b]
+[list]
+[*]Fixed a crash when joining a game where an NPC had already been killed.
+[*]No reloading on death online: you get back up in Diamond City.
+[*]You always keep your Pip-Boy after the fast start.
+[*]Installer: one-click launch straight into the server.
+[/list]
+[b]0.4.4[/b]: new launcher look with a single Connect to Server button (installer).
+[b]0.4.3[/b]: 24/7 dedicated server support.
+[b]0.4.2[/b]: every new character starts in Diamond City, and the one-click installer arrived.
+[b]0.4.1[/b]: fixed a stuck fade, screen effects and controls after skipping the opening.
+[b]0.4.0[/b]: co-op tuning (stimpak revive, group difficulty, shared map), chat commands, the weekly challenge, photo mode and the host status file.
+[b]0.3.2[/b]: fast start with starter packs, and no main menu.
+[b]0.3.1[/b]: every game is open, with no passwords or join codes.
+[b]0.3.0[/b]: launcher and online-only start.
+[b]0.2.0[/b]: text chat, trading and the server browser.
+Based on F4Multiplayer 0.29.9.
+[/spoiler]
+
+[line]
+
+[size=5][b]16. Mods and tools used[/b][/size]
+The 24/7 server is played with the mods below. Please give their authors your thanks and endorsements too.
+[size=4][b]Required mods (both on Nexus)[/b][/size]
+[list]
+[*][url=https://www.nexusmods.com/fallout4/mods/42147][b]Fallout 4 Script Extender (F4SE) 0.7.9[/b][/url] by ianpatt, behippo and the F4SE team. It lets plugins like this one run inside the game.
+[*][url=https://www.nexusmods.com/fallout4/mods/47327][b]Address Library for F4SE Plugins[/b][/url] (1.11.240 file). It lets plugins find their way in each game version.
+[/list]
+[size=4][b]Used on the 24/7 server (everyone needs them)[/b][/size]
+[list]
+[*][url=https://www.nexusmods.com/fallout4/mods/4598][b]Unofficial Fallout 4 Patch[/b][/url] by the Unofficial Patch Project team: thousands of bug fixes.
+[*][url=https://www.nexusmods.com/fallout4/mods/74945][b]Community Fixes Merged[/b][/url]: a bundle of community bug fixes.
+[*][url=https://www.nexusmods.com/fallout4/mods/46403][b]Previsibines Repair Pack (PRP)[/b][/url], Full 1.11.240: fixes performance and visual glitches in the world.
+[/list]
+[size=4][b]Recommended for everyone (your own PC only)[/b][/size]
+[list]
+[*][url=https://github.com/Dear-Modding-FO4/Addictol][b]Addictol[/b][/url] v1.8.0 by Dear Modding FO4 (GPL): crash and memory fixes for 1.11.240.
+[*][url=https://www.nexusmods.com/fallout4/mods/44798][b]High FPS Physics Fix[/b][/url] 0.8.23: physics and loading-screen fixes.
+[*][url=https://www.nexusmods.com/fallout4/mods/48078][b]Weapon Debris Crash Fix[/b][/url]: stops a common crash on some graphics cards.
+[*][url=https://www.nexusmods.com/fallout4/mods/83252][b]Empty Vendor List Fix[/b][/url]: fixes vendors with nothing to sell.
+[*][url=https://www.nexusmods.com/fallout4/mods/29119][b]FallSouls Unpaused Game Menus[/b][/url]: keeps your world running while menus are open, which suits online play.
+[/list]
+[size=4][b]Built on[/b][/size]
+[list]
+[*][url=https://github.com/Jolley71717/F4Multiplayer][b]F4Multiplayer[/b][/url] 0.29.9 by Jolley71717: the co-op mod this is a fork of.
+[*][b]CommonLibF4[/b]: the library plugins use to talk to Fallout 4.
+[*][b]ENet[/b]: the networking library behind the server.
+[*][b]Steamworks[/b] by Valve: lobbies, invites and voice chat.
+[/list]
+[size=4][b]Bundled in the full installer only (website, not this download)[/b][/size]
+[list]
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/6194][b]Mod Organizer 2[/b][/url] by the MO2 team (GPL v3): the installer's own portable copy runs the game separately from your normal install.
+[*][b]7-Zip[/b] (7za.exe) by Igor Pavlov (LGPL): the installer uses it to unpack the F4SE and Address Library downloads.
+[*][b]NSIS[/b] (Nullsoft Scriptable Install System): builds the installer.
+[/list]
+
+[line]
+
+[size=5][b]17. Credits[/b][/size]
+[list]
+[*][b]Jolley71717[/b], creator of [url=https://github.com/Jolley71717/F4Multiplayer]F4Multiplayer[/url]: the co-op engine, networking, world sync, the F1 menu, the dedicated server and almost all of the code in this mod. Without their work, Fallout 4 Online would not exist. [b]Thank you![/b]
+[*]Everyone who helped F4Multiplayer: its testers, bug reporters, translators (the mod's 13 languages are theirs), and Clentonium for its trailer.
+[*][url=https://www.nexusmods.com/fallout4/mods/42147]F4SE[/url] by ianpatt and the F4SE team, the [url=https://www.nexusmods.com/fallout4/mods/47327]Address Library for F4SE Plugins[/url], CommonLibF4 and ENet.
+[*]Everyone testing on the 24/7 server. You make this better!
+[/list]
+
+[line]
+
+[size=5][b]18. License and source code[/b][/size]
+Fallout 4 Online is free software under the [b]GNU GPL v3[/b], the same license as F4Multiplayer.
+Source code: [url=https://github.com/bookootv78-lgtm/fallout-4-online]github.com/bookootv78-lgtm/fallout-4-online[/url]. NOTICE.md in the download lists every change from the original.
+No Bethesda game files, F4SE or Address Library files are included.
+[i]Fallout 4 is a trademark of Bethesda Softworks. This is a fan-made mod, not made, approved or supported by Bethesda.[/i]
