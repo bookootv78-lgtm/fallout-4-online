@@ -27,6 +27,7 @@
 // unban <n | ~alias | all>, password <text> (password - removes it), lock, unlock, allowed, allow <address | range | all> and
 // disallow <n | address | range>. The answers go to the output, which names no player and masks addresses.
 
+#include "OnlineServer.h"
 #include "Protocol.h"
 #include "Server.h"
 #include "SessionLevel.h"
@@ -37,7 +38,14 @@
 #	include <csignal>
 #endif
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <ctime>
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <vector>
 #include <charconv>
 #include <chrono>
 #include <cstdio>
@@ -71,6 +79,109 @@ namespace
 	}
 #endif
 
+	// "HH:MM" (24-hour) as minutes after midnight.
+	bool ParseClock(std::string_view a_str, std::optional<int>& a_out)
+	{
+		unsigned hours = 0, minutes = 0;
+		const auto colon = a_str.find(':');
+		if (colon == std::string_view::npos) {
+			return false;
+		}
+		const auto h = a_str.substr(0, colon), m = a_str.substr(colon + 1);
+		if (std::from_chars(h.data(), h.data() + h.size(), hours).ec != std::errc{} || std::from_chars(m.data(), m.data() + m.size(), minutes).ec != std::errc{} ||
+			hours > 23 || minutes > 59 || m.size() != 2) {
+			return false;
+		}
+		a_out = static_cast<int>(hours * 60 + minutes);
+		return true;
+	}
+
+	// The next time the local clock reads a_minutes after midnight (at least a minute from now).
+	std::chrono::system_clock::time_point NextLocal(int a_minutes)
+	{
+		const auto now = std::chrono::system_clock::now();
+		const std::time_t t = std::chrono::system_clock::to_time_t(now);
+		std::tm local{};
+#ifdef _WIN32
+		localtime_s(&local, &t);
+#else
+		localtime_r(&t, &local);
+#endif
+		local.tm_hour = a_minutes / 60;
+		local.tm_min = a_minutes % 60;
+		local.tm_sec = 0;
+		local.tm_isdst = -1;
+		auto at = std::chrono::system_clock::from_time_t(std::mktime(&local));
+		if (at <= now + std::chrono::minutes(1)) {
+			local.tm_mday += 1;
+			local.tm_isdst = -1;
+			at = std::chrono::system_clock::from_time_t(std::mktime(&local));
+		}
+		return at;
+	}
+
+	std::string FirstLine(std::string_view a_text)
+	{
+		auto line = a_text.substr(0, a_text.find('\n'));
+		while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+			line.remove_suffix(1);
+		}
+		if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF && static_cast<unsigned char>(line[1]) == 0xBB && static_cast<unsigned char>(line[2]) == 0xBF) {
+			line.remove_prefix(3);  // Notepad's byte order mark
+		}
+		return std::string{ line };
+	}
+
+	// The welcome file's lines, blank and "#" lines left out, at most 8.
+	std::vector<std::string> WelcomeLines(std::string_view a_text)
+	{
+		std::vector<std::string> out;
+		while (!a_text.empty() && out.size() < 8) {
+			const auto end = a_text.find('\n');
+			auto       line = FirstLine(a_text.substr(0, end));
+			a_text = end == std::string_view::npos ? std::string_view{} : a_text.substr(end + 1);
+			if (!line.empty() && line[0] != '#') {
+				out.push_back(line.substr(0, Protocol::MAX_CHAT_LENGTH));
+			}
+		}
+		return out;
+	}
+
+	// A copy of a_file in a_dir named by today's local date and time; only the newest a_kept of that file's copies stay.
+	void BackUp(const std::string& a_file, const std::string& a_dir, unsigned a_kept)
+	{
+		namespace fs = std::filesystem;
+		std::error_code error;
+		const fs::path file{ a_file };
+		if (!fs::exists(file, error)) {
+			return;
+		}
+		fs::create_directories(a_dir, error);
+		const std::time_t t = std::time(nullptr);
+		std::tm           local{};
+#ifdef _WIN32
+		localtime_s(&local, &t);
+#else
+		localtime_r(&t, &local);
+#endif
+		char stamp[32]{};
+		std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M", &local);
+		const auto copy = fs::path{ a_dir } / (file.stem().string() + "-" + stamp + file.extension().string());
+		fs::copy_file(file, copy, fs::copy_options::overwrite_existing, error);
+		std::cout << (error ? "server: could not back up " : "server: backed up ") << file.filename().string() << std::endl;
+		std::vector<fs::path> copies;
+		for (const auto& entry : fs::directory_iterator{ a_dir, error }) {
+			const auto name = entry.path().filename().string();
+			if (name.starts_with(file.stem().string() + "-") && name.ends_with(file.extension().string())) {
+				copies.push_back(entry.path());
+			}
+		}
+		std::ranges::sort(copies);  // the stamp sorts by time
+		for (std::size_t i = 0; i + a_kept < copies.size(); ++i) {
+			fs::remove(copies[i], error);
+		}
+	}
+
 	template <class T>
 	bool ParseNumber(std::string_view a_str, T& a_out)
 	{
@@ -82,6 +193,9 @@ namespace
 int main(int argc, char* argv[])
 {
 	Server::Options options;
+	std::string     welcomeFile, adminPasswordFile, backupDir;
+	std::optional<int> restartAt;  // minutes after local midnight
+	unsigned        backupsKept = 7;
 	options.sharedStory = true;  // as the game's own hosting (sStory = shared); --own-story for each player's own
 	options.port = Protocol::DEFAULT_PORT;
 
@@ -151,6 +265,43 @@ int main(int argc, char* argv[])
 		} else if (unsigned percent = 0; arg == "--group-difficulty" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_GROUP_DIFFICULTY) {
 			options.rules.groupDifficulty = static_cast<std::uint8_t>(percent);
 			++i;
+		} else if (arg == "--welcome-file" && hasValue) {
+			// Fallout 4 Online: a public 24/7 server (common/OnlineServer.h). Each line of the file is said to a joiner.
+			welcomeFile = argv[++i];
+		} else if (arg == "--server-clock") {
+			options.serverClock = true;
+		} else if (arg == "--time-scale" && hasValue && ParseNumber(argv[i + 1], options.timeScale)) {
+			++i;
+		} else if (arg == "--pvp") {
+			options.pvp = true;
+		} else if (arg == "--loot-turns") {
+			options.lootTurns = true;
+		} else if (arg == "--reset-dead") {
+			options.resetDeadOnStart = true;
+		} else if (arg == "--mod-rules" && hasValue) {
+			const std::string path = argv[++i];
+			options.modRules = ModRules::Parse(OnlineServer::ReadFile(path).value_or(""));
+			if (options.modRules.Empty()) {
+				std::cerr << "--mod-rules: no rules read from " << path << "\n";
+				return 1;
+			}
+		} else if (arg == "--companions-file" && hasValue) {
+			options.companionsFile = argv[++i];
+		} else if (std::uint32_t seconds = 0; arg == "--companion-fall" && hasValue && ParseNumber(argv[i + 1], seconds)) {
+			options.companionFallAfter = std::chrono::seconds(seconds);  // Fallout 4 Online: a follower down this long is lost
+			++i;
+		} else if (arg == "--events-file" && hasValue) {
+			options.eventsFile = argv[++i];
+		} else if (arg == "--admin-password-file" && hasValue) {
+			adminPasswordFile = argv[++i];
+		} else if (arg == "--admins-file" && hasValue) {
+			options.adminsFile = argv[++i];
+		} else if (arg == "--restart-at" && hasValue && ParseClock(argv[i + 1], restartAt)) {
+			++i;
+		} else if (arg == "--backup-dir" && hasValue) {
+			backupDir = argv[++i];
+		} else if (arg == "--backups" && hasValue && ParseNumber(argv[i + 1], backupsKept) && backupsKept > 0) {
+			++i;
 		} else if (arg == "--ban-file" && hasValue) {
 			options.banFile = argv[++i];
 		} else if (arg == "--session-file" && hasValue) {
@@ -168,8 +319,37 @@ int main(int argc, char* argv[])
 						 "                  [--no-revive] [--bleed-out SECONDS] [--revive-seconds SECONDS] [--revive-health PERCENT] [--max-revives N]\n"
 						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--slow-vats] [--group-vats SPEED]\n"
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
-						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n";
+						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n"
+						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--companion-fall SECONDS] [--mod-rules PATH] [--events-file PATH]\n"
+						 "                  [--admin-password-file PATH] [--admins-file PATH] [--restart-at HH:MM] [--backup-dir DIR] [--backups N]\n";
 			return 2;
+		}
+	}
+
+	// Fallout 4 Online: the welcome's lines and the admin password, read once; the session backed up before it is loaded.
+	if (!welcomeFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(welcomeFile)) {
+			options.welcomeLines = WelcomeLines(*text);
+		} else {
+			std::cout << "server: no welcome file to read; nobody is welcomed in chat" << std::endl;
+		}
+	}
+	if (!adminPasswordFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(adminPasswordFile)) {
+			options.adminPassword = FirstLine(*text);
+		}
+		if (options.adminPassword.size() < 6) {
+			options.adminPassword.clear();
+			std::cout << "server: the admin password file has no password of 6 or more characters; nobody can log in as an admin" << std::endl;
+		}
+	}
+	if (!backupDir.empty() && !options.sessionFile.empty()) {
+		BackUp(options.sessionFile, backupDir, backupsKept);
+		if (!options.banFile.empty()) {
+			BackUp(options.banFile, backupDir, backupsKept);
+		}
+		if (!options.companionsFile.empty()) {
+			BackUp(options.companionsFile, backupDir, backupsKept);
 		}
 	}
 
@@ -197,8 +377,33 @@ int main(int argc, char* argv[])
 		}
 	} }.detach();
 
+	// Fallout 4 Online (--restart-at): once a day at that local time the server warns everyone in chat, then stops; the script
+	// that runs it starts it again (and with --reset-dead, the dead are back).
+	std::optional<std::chrono::system_clock::time_point> restartTime;
+	if (restartAt) {
+		restartTime = NextLocal(*restartAt);
+		std::cout << "server: a daily restart is set" << std::endl;
+	}
+	int warned = 0;  // the warnings said so far (10, 5 and 1 minutes)
 	while (!quit) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		if (!restartTime) {
+			continue;
+		}
+		const auto left = *restartTime - std::chrono::system_clock::now();
+		constexpr std::array WARN_AT{ 10, 5, 1 };
+		while (warned < static_cast<int>(WARN_AT.size()) && left <= std::chrono::minutes(WARN_AT[warned])) {
+			const int minutes = WARN_AT[warned++];
+			if (left > std::chrono::minutes(minutes) - std::chrono::seconds(30)) {
+				server.Console(std::format("say The server restarts in {} minute{} (the daily reset: dead enemies come back). You'll be reconnected.", minutes, minutes == 1 ? "" : "s"));
+			}
+		}
+		if (left <= std::chrono::seconds(0)) {
+			server.Console("say The server is restarting now. Back in a moment.");
+			std::this_thread::sleep_for(std::chrono::seconds(2));
+			std::cout << "server: the daily restart" << std::endl;
+			break;
+		}
 	}
 
 	server.Stop();

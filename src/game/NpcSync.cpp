@@ -2875,6 +2875,11 @@ namespace NpcSync
 		return talkFirm ? talkingTo : 0;
 	}
 
+	std::uint32_t PeerTalksTo(std::uint32_t a_player)
+	{
+		return peerTalks.NpcOf(a_player, Clock::now());
+	}
+
 	void OnPeerTalk(std::uint32_t a_player, std::uint32_t a_talkingTo)
 	{
 		peerTalks.Heard(a_player, a_talkingTo, Clock::now());

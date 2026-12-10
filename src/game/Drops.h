@@ -55,6 +55,17 @@ namespace Drops
 	// (the console's drop runs with no menu open).
 	void DevDropNext();
 
+	// Fallout 4 Online (a public server's death rule, DeathPenalty): drops up to a_max more stacks of what our player
+	// carries where they stand, each as a drop anyone in the session may take (an item a drop never gives stays with
+	// them: keys, notes, holotapes, books, bobbleheads, magazines, quest items, the Pip-Boy, items only our game has).
+	// A few at a time, as the drops' own queue has room. left: stacks still to drop after these. Main thread.
+	struct DropAllStep
+	{
+		std::uint32_t dropped = 0;
+		bool          left = false;
+	};
+	DropAllStep DropSome(std::uint32_t a_max);
+
 	// Dev only (`drops loseplaced`): our next swap's kPlaced isn't sent, as one lost with the link (then `net drop`: the item
 	// must come back to our world as we leave).
 	void DevLoseNextPlaced();

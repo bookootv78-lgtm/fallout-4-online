@@ -6,7 +6,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // Whose companion each NPC is: the server's book (protocol 65). Two games can recruit the same companion, Dogmeat
@@ -46,6 +48,10 @@ namespace CompanionBook
 		// another's, held for one who left, or full); a change for everyone else, if any, is appended to a_changes.
 		[[nodiscard]] Change Recruit(std::uint32_t a_refId, std::uint32_t a_playerId, std::uint64_t a_identity, [[maybe_unused]] Clock::time_point a_now, std::vector<Change>& a_changes)
 		{
+			// Fallout 4 Online: fallen (Lose): nobody's until the daily reset, and never again the one who lost them.
+			if (locked.contains(a_refId) || (a_identity != 0 && lost.contains({ a_identity, a_refId }))) {
+				return { a_refId, 0, State::kFallen };
+			}
 			if (const auto it = holders.find(a_refId); it != holders.end()) {
 				auto& holder = it->second;
 				const bool theirs = holder.playerId == a_playerId || (holder.gone && a_identity != 0 && holder.identity == a_identity);
@@ -114,9 +120,12 @@ namespace CompanionBook
 			}
 		}
 
-		// Companions held for players who have been gone HOLD are free.
+		// Companions held for players who have been gone HOLD (or the book's own hold, SetHold) are free.
 		void Expire(Clock::time_point a_now, std::vector<Change>& a_changes)
 		{
+			if (keepForever) {
+				return;
+			}
 			for (auto it = holders.begin(); it != holders.end();) {
 				if (it->second.gone && a_now - it->second.goneAt >= HOLD) {
 					a_changes.push_back({ it->first, 0, State::kFree });
@@ -148,6 +157,9 @@ namespace CompanionBook
 			for (const auto& [refId, holder] : holders) {
 				out.push_back({ refId, holder.playerId, holder.gone ? State::kHeld : State::kOwner });
 			}
+			for (const auto refId : locked) {
+				out.push_back({ refId, 0, State::kFallen });  // fallen: nobody's till the reset
+			}
 			return out;
 		}
 
@@ -160,7 +172,93 @@ namespace CompanionBook
 
 		void Clear() { holders.clear(); }
 
+		// Fallout 4 Online (a public server, Server::Options::companionsFile): a companion stays with the first player to
+		// recruit them however long they are away, until they let them go (Dismiss) or the server frees it (Free).
+		void KeepForever(bool a_on) { keepForever = a_on; }
+
+		// A companion kept for a player who isn't here (from the companions file at start): theirs when they come back.
+		void Restore(std::uint32_t a_refId, std::uint64_t a_identity)
+		{
+			if (a_refId != 0 && a_identity != 0 && !holders.contains(a_refId)) {
+				holders[a_refId] = { 0, a_identity, true, Clock::time_point{} };
+			}
+		}
+
+		// Free again for anyone, whoever had them.
+		bool Free(std::uint32_t a_refId, std::vector<Change>& a_changes)
+		{
+			if (holders.erase(a_refId) == 0) {
+				return false;
+			}
+			a_changes.push_back({ a_refId, 0, State::kFree });
+			return true;
+		}
+
+		// Every companion with a player identity to keep them for (the companions file).
+		[[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint64_t>> Kept() const
+		{
+			std::vector<std::pair<std::uint32_t, std::uint64_t>> out;
+			for (const auto& [refId, holder] : holders) {
+				if (holder.identity != 0) {
+					out.emplace_back(refId, holder.identity);
+				}
+			}
+			std::ranges::sort(out);
+			return out;
+		}
+
+		// Fallout 4 Online (a public server): a_refId fell while someone's companion (died, or lay down too long). Their
+		// owner can never recruit them again, and nobody can until the daily reset (Unlock). Everyone hears they are
+		// nobody's (kFallen): the owner's game dismisses its copy as it does a refused one. The
+		// owner's identity, if any, is returned (0: they had none, or a_refId was nobody's).
+		std::uint64_t Lose(std::uint32_t a_refId, std::vector<Change>& a_changes)
+		{
+			const auto it = holders.find(a_refId);
+			if (it == holders.end()) {
+				return 0;
+			}
+			const auto identity = it->second.identity;
+			holders.erase(it);
+			if (identity != 0) {
+				lost.insert({ identity, a_refId });
+			}
+			locked.insert(a_refId);
+			a_changes.push_back({ a_refId, 0, State::kFallen });
+			return identity;
+		}
+
+		// From the companions file at start: a_identity lost a_refId for good; a_refId is locked till the reset.
+		void RestoreLost(std::uint64_t a_identity, std::uint32_t a_refId)
+		{
+			if (a_identity != 0 && a_refId != 0) {
+				lost.insert({ a_identity, a_refId });
+			}
+		}
+		void RestoreLocked(std::uint32_t a_refId)
+		{
+			if (a_refId != 0) {
+				locked.insert(a_refId);
+			}
+		}
+
+		// The daily reset: every fallen companion can be recruited again (by anyone but who lost them).
+		std::size_t Unlock(std::vector<Change>& a_changes)
+		{
+			for (const auto refId : locked) {
+				a_changes.push_back({ refId, 0, State::kFree });
+			}
+			return std::exchange(locked, {}).size();
+		}
+
+		[[nodiscard]] bool Locked(std::uint32_t a_refId) const { return locked.contains(a_refId); }
+		[[nodiscard]] bool LostBy(std::uint64_t a_identity, std::uint32_t a_refId) const { return lost.contains({ a_identity, a_refId }); }
+		[[nodiscard]] const std::set<std::pair<std::uint64_t, std::uint32_t>>& AllLost() const { return lost; }
+		[[nodiscard]] const std::set<std::uint32_t>&                          AllLocked() const { return locked; }
+
 	private:
 		std::unordered_map<std::uint32_t, Holder> holders;
+		std::set<std::pair<std::uint64_t, std::uint32_t>> lost;    // identity, companion: never theirs again
+		std::set<std::uint32_t>                           locked;  // fallen: nobody's until the reset
+		bool                                      keepForever = false;
 	};
 }

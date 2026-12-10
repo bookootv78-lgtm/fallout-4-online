@@ -22,6 +22,7 @@
 #include "game/Hud.h"
 #include "game/KillFeed.h"
 #include "game/MapShare.h"
+#include "game/NoTravel.h"
 #include "game/UiKeyNames.h"
 #include "game/UiPages.h"
 #include "game/MenuKinds.h"
@@ -1061,6 +1062,11 @@ namespace Party
 				// While down, holding the teleport key gives up instead.
 				if (action == Hotkeys::Action::kTeleportGo && Downed::IsDown()) {
 					Downed::GiveUp();
+					continue;
+				}
+				// Fallout 4 Online: no teleporting to friends on a dedicated server (no fast travel there either).
+				if ((action == Hotkeys::Action::kTeleportGo || action == Hotkeys::Action::kTeleportPick) && NoTravel::Active()) {
+					Hud::Notify(Text::Get("online.no_travel"));
 					continue;
 				}
 				switch (action) {

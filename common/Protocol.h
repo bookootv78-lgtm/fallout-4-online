@@ -468,6 +468,9 @@ namespace Protocol
 		kPinged = 156,            // another player pinged something
 		kChatRelay = 203,         // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
 		kTradeUpdate = 204,       // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
+		kReportPartyStage = 206,  // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
+		kPartyStage = 207,        // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
+		kPartyMembers = 208,      // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -610,6 +613,10 @@ namespace Protocol
 		// The answer to a server's kChallenge (protocol 85), PROOF_SIZE bytes; empty in a hello that answers none. With it the
 		// password field is empty (a join over UDP never sends the password).
 		std::vector<std::uint8_t> proof;
+		// Fallout 4 Online: the F4SE plugin DLLs the game loaded (file names), for a server's mod rules (common/ModRules.h).
+		// After everything else, so an older server reads the hello as before; dllsSent says a newer game sent the list.
+		std::vector<std::string> dlls;
+		bool                     dllsSent = false;
 	};
 
 	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce under
@@ -1309,6 +1316,7 @@ namespace Protocol
 		kCantHold = 3,    // a put of an item the game that keeps it doesn't have (a mod it lacks), or the container is full
 		kShort = 4,       // a numbered take the keeper's container held less of than taken (index: that change)
 		kNotViewing = 5,  // a move at a container the sender isn't viewing (an old copy's contents are their own)
+		kTurn = 6,        // Fallout 4 Online: a take from a body while another player near it still has a turn first (LootTurns.h)
 	};
 
 	// kStorageRefused: the sender's move (container, item, count as reported) didn't go through, all of it, or for kShort
@@ -3175,6 +3183,9 @@ namespace Protocol
 		w.U8(0);
 		WritePlugins(w, a_msg.plugins);
 		w.Bytes(a_msg.proof);
+		if (a_msg.dllsSent) {
+			WritePlugins(w, a_msg.dlls);  // Fallout 4 Online
+		}
 		return w.Data();
 	}
 
@@ -3258,6 +3269,14 @@ namespace Protocol
 			return std::nullopt;
 		}
 		msg.plugins = std::move(*plugins);
+		// Fallout 4 Online: the DLLs, from a game that sends them (bytes after the hello that aren't a list are left alone,
+		// as a newer version's would be).
+		if (!r.AtEnd()) {
+			if (auto dlls = ReadPlugins(r); dlls && r.Ok()) {
+				msg.dlls = std::move(*dlls);
+				msg.dllsSent = true;
+			}
+		}
 		return msg;
 	}
 
@@ -4655,7 +4674,7 @@ namespace Protocol
 		// A built holder's: one move of the sender's that was never numbered (never a view's end, nor an emptying).
 		const bool built = msg.builder != 0 && IsValid(ContainerChange{ msg.container, msg.item, msg.count, msg.builder }) && msg.item != CONTAINER_EMPTIED &&
 		                   msg.index == STORAGE_NOT_NUMBERED;
-		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kNotViewing) ||
+		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kTurn) ||
 			msg.count < -MAX_ITEM_COUNT || msg.count > MAX_ITEM_COUNT || ((msg.item == 0) != (msg.count == 0))) {
 			return std::nullopt;
 		}
@@ -6051,6 +6070,10 @@ namespace Protocol
 		kOwner = 1,  // playerId's companion, and they are here
 		kHeld = 2,   // playerId's, and they left: kept for them until the hold is up, then free
 		kFull = 3,   // to the reporter alone: refused, they have as many companions as the server keeps for one player
+		// Fallout 4 Online (a public server, Server::Options::companionFallAfter): they fell while someone's companion:
+		// nobody's (playerId 0) until the daily reset, and never again the one who lost them. A game that holds them
+		// dismisses its copy, as a refused recruit's.
+		kFallen = 4,
 	};
 
 	struct CompanionOwner
@@ -6082,6 +6105,45 @@ namespace Protocol
 		return msg;
 	}
 
+	// Fallout 4 Online: kPartyMembers (common/PartyBook.h).
+	inline constexpr std::size_t MAX_PARTY_MEMBERS = 8;
+
+	struct PartyMembers
+	{
+		std::vector<std::uint32_t> playerIds;
+
+		bool operator==(const PartyMembers&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const PartyMembers& a_msg)
+	{
+		Writer     w{ MessageType::kPartyMembers };
+		const auto count = (std::min)(a_msg.playerIds.size(), MAX_PARTY_MEMBERS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.playerIds[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<PartyMembers> DecodePartyMembers(std::span<const std::uint8_t> a_data)
+	{
+		Reader       r{ a_data };
+		PartyMembers msg;
+		r.U8();
+		const auto count = r.U8();
+		if (count > MAX_PARTY_MEMBERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			msg.playerIds.push_back(r.U32());
+		}
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const CompanionOwner& a_msg, MessageType a_type = MessageType::kCompanionOwner)
 	{
 		Writer w{ a_type };
@@ -6099,12 +6161,12 @@ namespace Protocol
 		msg.refId = r.U32();
 		msg.playerId = r.U32();
 		const auto state = r.U8();
-		if (!r.Ok() || !r.AtEnd() || state > std::to_underlying(CompanionState::kFull) || !IsActorRef(msg.refId)) {
+		if (!r.Ok() || !r.AtEnd() || state > std::to_underlying(CompanionState::kFallen) || !IsActorRef(msg.refId)) {
 			return std::nullopt;
 		}
 		msg.state = static_cast<CompanionState>(state);
 		// Nobody's and a full reporter's name no owner; an owner's and a held one's name one.
-		if ((msg.state == CompanionState::kFree || msg.state == CompanionState::kFull) != (msg.playerId == 0)) {
+		if ((msg.state == CompanionState::kFree || msg.state == CompanionState::kFull || msg.state == CompanionState::kFallen) != (msg.playerId == 0)) {
 			return std::nullopt;
 		}
 		return msg;

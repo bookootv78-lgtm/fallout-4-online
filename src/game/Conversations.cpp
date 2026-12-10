@@ -10,6 +10,7 @@
 #include "game/LineSounds.h"
 #include "game/NpcSync.h"
 #include "game/QuestActors.h"
+#include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
@@ -845,22 +846,49 @@ namespace Conversations
 			REX::DEBUG("Conversations: a line from player {} (speaker {:08X}, info {:08X}) is not said: {}", a_line.playerId, a_line.speaker, a_line.info, a_why);
 		};
 		const auto [actor, name] = FindSpeaker(a_line);
+		// Fallout 4 Online: a party member's conversation (their own lines and those of the NPC they talk to) reaches the
+		// rest of the party wherever they are: one out of hearing reads it as a notice, so the party follows the scene.
+		const auto talkNpc = QuestSync::InParty(a_line.playerId) ? NpcSync::PeerTalksTo(a_line.playerId) : 0u;
+		const bool partyScene = talkNpc != 0 && (a_line.speaker == 0 || a_line.speaker == talkNpc);
+		const auto partyLine = [&](std::string_view a_why) {
+			if (!partyScene || SubtitleTime::Blank(a_line.text)) {
+				unsaid(a_why);
+				return;
+			}
+			const auto key = (static_cast<std::uint64_t>(a_line.playerId) << 32) | a_line.speaker;
+			const auto now = Clock::now();
+			if (Throttled(key, a_line.text, now)) {
+				unsaid("the same line again, or too many lately");
+				return;
+			}
+			shown.push_back({ key, a_line.text, now });
+			++displayed;
+			++noticed;
+			std::string who = name;
+			if (who.empty()) {
+				const auto local = Protocol::IsSpawnRef(a_line.speaker) ? Spawns::LocalOf(a_line.speaker) : a_line.speaker;
+				const auto ref = local != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(local) : nullptr;
+				const char* full = ref ? ref->GetDisplayFullName() : nullptr;
+				who = full && *full ? std::string{ full } : Text::Get("conversation.someone");
+			}
+			Hud::Notify(Text::Format("conversation.line", { { "speaker", who }, { "line", a_line.text } }));
+		};
 		if (!player || !actor) {
 			if (a_line.speaker == 0) {
-				unsaid("their stand-in is not here");
+				partyLine("their stand-in is not here");
 			} else {
 				const auto local = Protocol::IsSpawnRef(a_line.speaker) ? Spawns::LocalOf(a_line.speaker) : a_line.speaker;
 				const auto here = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
-				unsaid(!here ? "no copy of the speaker here" : here->IsDead(false) ? "the speaker is dead here" : "the speaker's copy has no 3D");
+				partyLine(!here ? "no copy of the speaker here" : here->IsDead(false) ? "the speaker is dead here" : "the speaker's copy has no 3D");
 			}
 			return;
 		}
 		if (!SameSpace(player, actor)) {
-			unsaid("the speaker is in another space");
+			partyLine("the speaker is in another space");
 			return;
 		}
 		if (const float distance = actor->data.location.GetDistance(player->data.location); distance > HEAR_RANGE) {
-			unsaid(std::format("the speaker is {:.0f} units away, out of hearing", distance));
+			partyLine(std::format("the speaker is {:.0f} units away, out of hearing", distance));
 			return;
 		}
 		// Our own copy is saying it too (or we're in this conversation ourselves): we hear it already.

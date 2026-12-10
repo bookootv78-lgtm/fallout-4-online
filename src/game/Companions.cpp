@@ -347,7 +347,9 @@ namespace Companions
 			break;
 		case CompanionRules::Verdict::kRefused:
 			REX::INFO("Companions: {:08X} ({}) is player {}'s{}; our recruit is refused: dismissing our copy", a_owner.refId, name, word.playerId, word.held ? ", held while they are away" : "");
-			Hud::Notify(Text::Format("companion.theirs", { { "player", PlayerName(word.playerId) }, { "npc", name } }));
+			// Fallout 4 Online: nobody's and held (player 0): they fell (a public server's CompanionBook::Lose).
+			Hud::Notify(word.playerId == 0 ? Text::Format("online.companion_fell", { { "npc", name } }) :
+			                                 Text::Format("companion.theirs", { { "player", PlayerName(word.playerId) }, { "npc", name } }));
 			break;
 		case CompanionRules::Verdict::kKept:
 			REX::INFO("Companions: {:08X} ({}) is player {}'s{}; its own quest keeps it ours here and no alias of ours holds it: nothing to dismiss, reported again once they let it go",
@@ -397,6 +399,23 @@ namespace Companions
 		outgoing.clear();
 		(void)TakeAnswers();
 		lastLook = {};
+	}
+
+	std::size_t LetAllGo()
+	{
+		const auto quest = FindAliases() ? FollowersQuest() : nullptr;
+		if (!quest) {
+			return 0;
+		}
+		std::size_t queued = 0;
+		for (const auto& [alias, slot] : { std::pair{ aliasIds.companion, Slot::kCompanion }, std::pair{ aliasIds.dogmeat, Slot::kDogmeat } }) {
+			const auto actor = Aliased(quest, alias);
+			if (actor && Protocol::IsShareableRef(actor->GetFormID()) && !actor->IsDeleted() && Dismiss(quest, actor, slot)) {
+				++queued;
+				REX::INFO("Companions: {:08X} let go: our player died", actor->GetFormID());
+			}
+		}
+		return queued;
 	}
 
 	bool Follows(std::uint32_t a_refId)

@@ -184,6 +184,7 @@ namespace QuestSync
 		std::unordered_map<std::uint32_t, StageLog::Wait> waitLogged;  // why each quest's stages wait, as last logged
 		StageLog::Unstarted                              unstarted;  // stages done here just before their quest was started
 		std::unordered_set<std::uint32_t>                startedHere;  // quests not started here that a friend's stage started for the session
+		std::vector<std::uint32_t>                       party;        // Fallout 4 Online: who is in our party (us too; empty: none)
 		std::unordered_set<std::uint32_t>                friendMoved;  // quests a friend's stage was set in here this session (QuestRewards: not finished on our own)
 		std::unordered_set<std::uint32_t>                catchingUp;   // ... with friends' stages still to set (logged once they are)
 		std::unordered_map<std::uint64_t, Clock::duration> startHolds;  // a stage that started its quest: the start-up stage's hold too
@@ -910,12 +911,21 @@ namespace QuestSync
 			return Official::IsOfficialForm(a_quest) && Watched(a_quest) && !RadiantSync::IsRadiant(a_quest) && !PerGame(a_quest);
 		}
 
+		// Fallout 4 Online: on a server where each player has their own story, a story quest our player has started here
+		// is shared with their party (its stages go to the party alone: kReportPartyStage), and a party member's stage of
+		// it is followed here. One not started here stays theirs alone: only those on the quest move it along together.
+		bool PartyShares(const RE::TESQuest* a_quest)
+		{
+			return party.size() > 1 && !Story::Shared() && IsStory(a_quest) && Shareable(a_quest) &&
+			       (SessionStarted(a_quest) || startedHere.contains(a_quest->GetFormID())) && !StageLog::Finished(a_quest->data.flags);
+		}
+
 		// Quests this session shares now: the story's only if the host chose a shared story, the safe ones only if they chose
 		// those too (sQuests = safe). A radiant's while its run here is shared (RadiantSync).
 		bool Shared(const RE::TESQuest* a_quest)
 		{
 			return (Shareable(a_quest) && (Story::Shared() || !IsStory(a_quest)) && (SafeShared() || !SafeOnly(a_quest))) || RadiantSync::Shares(a_quest->GetFormID()) ||
-			       EncounterRuns::Shares(a_quest->GetFormID());
+			       EncounterRuns::Shares(a_quest->GetFormID()) || PartyShares(a_quest);
 		}
 
 		const StageRules::Rule* RuleFor(std::uint32_t a_quest, std::uint16_t a_stage)
@@ -3555,6 +3565,28 @@ namespace QuestSync
 		Queue(a_stage, a_live);
 	}
 
+	void SetParty(std::vector<std::uint32_t> a_members)
+	{
+		if (a_members != party) {
+			REX::INFO("QuestSync: our party is now {} player(s){}", a_members.size(), a_members.size() > 1 ? ": story quests we're on move along with theirs" : "");
+		}
+		party = std::move(a_members);
+	}
+
+	bool InParty(std::uint32_t a_player)
+	{
+		return party.size() > 1 && std::ranges::find(party, a_player) != party.end();
+	}
+
+	void ApplyParty(const Protocol::QuestStage& a_stage)
+	{
+		const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_stage.quest);
+		if (!quest || !PartyShares(quest)) {
+			return;  // not on that quest here (or no party now): it stays theirs
+		}
+		Queue(a_stage, true);
+	}
+
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live)
 	{
 		Queue(Protocol::QuestStage{ a_quest, a_stage, a_playerId }, a_live);
@@ -3884,6 +3916,11 @@ namespace QuestSync
 			}
 			const bool story = IsStory(quest);
 			const bool safe = SafeOnly(quest);
+			if (story && a_inSession && !Story::Shared() && PartyShares(quest)) {
+				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportPartyStage), false, false, true);  // Fallout 4 Online
+				++reported;
+				continue;
+			}
 			if ((story && a_inSession && !Story::Shared()) || (safe && a_inSession && !SafeShared())) {
 				continue;
 			}
@@ -4003,7 +4040,9 @@ namespace QuestSync
 				}
 				continue;
 			}
-			if (!report || reaction || (id >> 24) == 0xFF || !Shareable(quest) || (story && a_inSession && !Story::Shared()) || (safe && a_inSession && !SafeShared()) ||
+			// Fallout 4 Online: a story quest of an own-story server's goes to our party alone, if we have one (PartyShares).
+			const bool toParty = story && a_inSession && !Story::Shared() && PartyShares(quest);
+			if (!report || reaction || (id >> 24) == 0xFF || !Shareable(quest) || (story && a_inSession && !Story::Shared() && !toParty) || (safe && a_inSession && !SafeShared()) ||
 				Story::InOpening()) {
 				continue;
 			}
@@ -4053,7 +4092,11 @@ namespace QuestSync
 					}
 					continue;
 				}
-				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
+				if (toParty) {
+					outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportPartyStage), false, false, true);
+				} else {
+					outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
+				}
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards).
 				if (const auto rule = RuleFor(id, stage); rule && a_inSession) {
@@ -4099,6 +4142,7 @@ namespace QuestSync
 
 	void OnSessionEnded()
 	{
+		party.clear();  // Fallout 4 Online: a party is a session's
 		// Nothing of the session reaches a solo game: no stage still waiting is set, and what other players
 		// moved lately belongs to the session. A quest started later in solo play must not be caught up to
 		// the session's stage. Except a lock: a stage set here has the player's controls, and its quest goes

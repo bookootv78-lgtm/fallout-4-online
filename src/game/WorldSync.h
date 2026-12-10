@@ -138,6 +138,8 @@ namespace WorldSync
 	// gone, or the move was past a limit): it is undone, in the book of a copy and in our player's inventory, or in our own
 	// piece (LootSync's BuiltRefused). Main thread.
 	void OnBuiltRefused(const Protocol::StorageRefusal& a_refusal);
+	// Fallout 4 Online: a take of ours from a body refused as not our turn (StorageReason::kTurn): put back.
+	void OnTurnRefused(const Protocol::StorageRefusal& a_refusal);
 	// A packet we were to send that the session's numbering couldn't carry (FormTranslate dropped it): a move of ours at a
 	// container a player built among them is undone the same way, as it never went. Main thread.
 	void Unsent(std::span<const std::uint8_t> a_packet);
