@@ -998,6 +998,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "tips.last", {}, "Tip: More tips show as new things happen. Type /tips off in chat to stop them, or /tips to see them all again." },
 		{ "tips.off", {}, "Tips off. Type /tips in chat to see them again." },
 		{ "tips.on", {}, "Tips on: you'll see them all again, starting with the welcome." },
+		{ "tips.disabled", {}, "Tips are turned off in F4Multiplayer.ini (bTips = false)." },
 		{ "extras.no_bounty", {}, "No bounty around here right now: try again somewhere with enemies nearby" },
 		{ "extras.challenge", { { "target", "X" }, { "done", "X" }, { "caps", "X" } }, "Weekly challenge: kill X enemies in co-op (X / X), reward X caps" },
 		{ "extras.challenge_taken", { { "target", "X" }, { "done", "X" } }, "Weekly challenge: kill X enemies in co-op (X / X), done: reward taken" },

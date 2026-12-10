@@ -61,7 +61,17 @@ namespace Tips
 			// Inside the walls is a worldspace of its own, away from the market's map marker AtStart measures by.
 			const auto cell = a_player->GetParentCell();
 			const auto world = cell && !cell->IsInterior() ? cell->worldSpace : nullptr;
-			return world && std::string_view{ RE::TESFullName::GetFullName(*world) } == "Diamond City";
+			if (world && std::string_view{ RE::TESFullName::GetFullName(*world) } == "Diamond City") {
+				return true;
+			}
+			// Its shops and homes (Home Plate, the market's stalls) are interiors: their location sits under Diamond City's.
+			int depth = 0;
+			for (auto location = a_player->currentLocation; location && depth < 8; location = location->parentLoc, ++depth) {
+				if (std::string_view{ RE::TESFullName::GetFullName(*location) } == "Diamond City") {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		bool PlayerNear(const RE::PlayerCharacter* a_player)
@@ -189,6 +199,8 @@ namespace Tips
 		if (a_arg == "off") {
 			TipRules::TurnOff(book);
 			Hud::Notify(Text::Get("tips.off"));
+		} else if (!Config::Get().tips) {
+			Hud::Notify(Text::Get("tips.disabled"));  // bTips = false: nothing would show
 		} else {
 			TipRules::Replay(book, Level());
 			Hud::Notify(Text::Get("tips.on"));

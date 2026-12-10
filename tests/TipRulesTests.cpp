@@ -142,7 +142,7 @@ TEST("tips: every tip but the welcome box has its line, in the English table")
 		CHECK(!Text::GetEnglish(key).empty());
 		CHECK(Text::GetEnglish(key) != key);
 	}
-	for (const auto key : { "tips.welcome_title", "tips.welcome_body", "tips.welcome_ok", "tips.welcome_stop", "tips.off", "tips.on" }) {
+	for (const auto key : { "tips.welcome_title", "tips.welcome_body", "tips.welcome_ok", "tips.welcome_stop", "tips.off", "tips.on", "tips.disabled" }) {
 		CHECK(Text::GetEnglish(key) != key);
 	}
 }
