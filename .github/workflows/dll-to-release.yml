@@ -15,11 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: "48487326712"
-      TAG: build-online-extras-45a019e
+      RUN_ID: "48587560513"
+      TAG: build-next-049-eb06188
     steps:
       - name: Fetch the artifact
-        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-feature-online-extras -D out && ls -la out
+        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-next-0.4.9 -D out && ls -la out
       - name: Draft release with the plugin
         run: |
           gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y 2>/dev/null || true
