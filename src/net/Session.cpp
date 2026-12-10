@@ -45,6 +45,7 @@
 #include "game/MenuIcons.h"
 #include "game/MirrorFrames.h"
 #include "game/Companions.h"
+#include "game/Karma.h"
 #include "game/SettlementAttacks.h"
 #include "game/RealTime.h"
 #include "game/Conversations.h"
@@ -1456,6 +1457,7 @@ namespace Session
 			WorkshopSync::Reset();
 			Conversations::Reset();
 			Companions::Reset();
+			Karma::Reset();
 			SettlementAttacks::Reset();  // our mirrors of the host's attacks end, defused, while the world is still ours to change
 			RealTime::OnSessionEnded();  // friends in VATS and the group's slow motion are forgotten
 			MovedObjects::Reset();
@@ -2174,6 +2176,7 @@ namespace Session
 			ItemRollHook::Frame(hostedServer && hostedServer->Running());  // the respawn epoch leveled items are seeded with
 			Spawns::Frame();
 			Companions::Frame();  // what our Followers aliases hold, and a refused recruit's dismissal
+			Karma::Frame();       // Fallout 4 Online: who saw what our player did, our follower's affinity, how this place sees us
 		} else {
 			Spawns::IdleFrame();  // the hits on our player by our encounter actors, taken as they come
 		}
@@ -2471,6 +2474,7 @@ namespace Session
 		FrameLoans::OnGameLoaded();  // after Spawns: our frames' spawns are let go
 		TerminalSync::OnGameLoaded();
 		Companions::OnGameLoaded();
+		Karma::OnGameLoaded();
 		SettlementAttacks::OnGameLoaded();
 		LooksMenu::OnGameLoaded();
 		WorldClock::Rebaseline();

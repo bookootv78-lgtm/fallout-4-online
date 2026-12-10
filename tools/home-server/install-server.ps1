@@ -56,7 +56,7 @@ if (-not (Test-Path "$Dir\admin-password.txt")) {
 New-Item -ItemType Directory -Force -Path "$Dir\backups" | Out-Null
 
 # The server's command line, kept in one file so the task and the console window start it the same way.
-$publicArgs = "--welcome-file `"$Dir\welcome.txt`" --companions-file `"$Dir\companions.txt`" --events-file `"$Dir\events.txt`" " +
+$publicArgs = "--welcome-file `"$Dir\welcome.txt`" --companions-file `"$Dir\companions.txt`" --karma-file `"$Dir\karma.txt`" --events-file `"$Dir\events.txt`" " +
 	"--admin-password-file `"$Dir\admin-password.txt`" --admins-file `"$Dir\admins.txt`" --backup-dir `"$Dir\backups`" --backups 7"
 if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
 if (Test-Path "$Dir\mod-rules.txt") { $publicArgs += " --mod-rules `"$Dir\mod-rules.txt`"" }

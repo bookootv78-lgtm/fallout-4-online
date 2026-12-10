@@ -18,6 +18,7 @@
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
 #include "CompanionBook.h"
+#include "KarmaBook.h"
 #include "LootTurns.h"
 #include "PartyBook.h"
 #include "PvpRules.h"
@@ -393,6 +394,11 @@ namespace
 		bool                       local = false;  // the host's own game (Options::hostIdentity)
 		bool                       admin = false;  // Fallout 4 Online: logged in as an admin (!login), or their identity is in the admins file
 		Clock::time_point          turnToldAt{};   // Fallout 4 Online: when they were last told to take turns looting (LootTurns)
+		bool                       karmaClient = false;    // Fallout 4 Online: their game reports deeds and reads karma lines ("!kr hi")
+		std::uint32_t              karmaPlace = 0;         // the community their game says they are in ("!kr at"; Karma::Book)
+		std::uint8_t               karmaTierSent = 0xFF;   // the standing there they were last told
+		Clock::time_point          karmaDownAt{};          // when the server last saw them down: "!kr dead" counts only after one
+		std::uint32_t              karmaNamed = 0;         // places they named this run (Karma::Book::NameCommunity)
 		std::vector<std::string>   plugins;        // their game's plugins, from their hello: whether it can hold an item put in storage it keeps
 		// Their plugins against the session's table (sessionTableVersion), made once for storage they keep (handleContainer).
 		std::optional<FormIds::Mapper> storageMapper;
@@ -1059,6 +1065,22 @@ void Server::Run()
 		}
 		log(std::format("server: {} companion(s) kept for the players who recruited them first{}", kept, freed ? std::format(", {} freed by the reset", freed) : std::string{}));
 	}
+	// ---- Fallout 4 Online: karma (common/KarmaBook.h, Options::karmaFile): what people saw, what they told, and followers'
+	// loyalty. Off without the file.
+	const bool  karmaOn = !options.karmaFile.empty();
+	Karma::Book karma;
+	if (karmaOn) {
+		if (const auto text = OnlineServer::ReadFile(options.karmaFile)) {
+			karma.Load(*text);
+		}
+		if (options.resetDeadOnStart) {
+			karma.Reset();  // the dead are back, knowing nothing
+		}
+		log(std::format("server: karma on ({} stories still to be told)", karma.PendingCount()));
+	}
+	const auto karmaNow = [] {
+		return static_cast<Karma::Unix>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+	};
 	const auto companionsText = [&] {
 		std::vector<OnlineServer::HeldCompanion> held;
 		for (const auto& [refId, identity] : companionBook.Kept()) {
@@ -1194,6 +1216,9 @@ void Server::Run()
 
 	const auto resetWorld = [&] {
 		deadActors.clear();
+		if (karmaOn) {
+			karma.Reset();  // Fallout 4 Online: the dead are back, knowing nothing
+		}
 		healable.clear();
 		hostDeaths.clear();
 		containerChanges.clear();
@@ -3161,6 +3186,9 @@ void Server::Run()
 		}
 		deadActors.insert(death->refId);
 		loseCompanion(death->refId, "died");  // Fallout 4 Online
+		if (karmaOn) {
+			karma.Died(death->refId);  // Fallout 4 Online: a witness who died tells nobody
+		}
 		if (a_player.local && !friendNear(a_player, *death)) {
 			hostDeaths.insert(death->refId);  // the host's world's own, seen by no friend: never sent back to it (sendWorldState)
 		}
@@ -3212,6 +3240,152 @@ void Server::Run()
 		const auto key = keyOfPlayer(a_id);
 		const auto it = key != 0 ? players.find(key) : players.end();
 		return it != players.end() ? &it->second : nullptr;
+	};
+
+	// ---- Fallout 4 Online: karma's part of the session (common/KarmaBook.h) ----
+	// A line for the player's game alone (Karma::MARK first): a new game acts on it and never shows it; only sent to games
+	// that said they read them ("!kr hi"), so an old one never shows it either.
+	const auto karmaTell = [&](const Player& a_player, const std::string& a_text) {
+		if (a_player.karmaClient) {
+			serverLine(a_player.id, std::string{ Karma::MARK } + a_text);
+		}
+	};
+	// Their standing in the community they're in, told to their game when it changed (or always: a_force).
+	const auto karmaStanding = [&](Player& a_player, bool a_force) {
+		if (!karmaOn || a_player.helloId == 0 || a_player.karmaPlace == 0) {
+			return;
+		}
+		const auto tier = static_cast<std::uint8_t>(karma.Standing(a_player.helloId, a_player.karmaPlace, karmaNow()));
+		if (!a_force && tier == a_player.karmaTierSent) {
+			return;
+		}
+		a_player.karmaTierSent = tier;
+		karmaTell(a_player, std::format("s {:X} {}", a_player.karmaPlace, tier));
+	};
+	// Followers who had enough: free for anyone, let go by their player's game, and off home to talk.
+	const auto karmaQuits = [&](const std::vector<Karma::Quit>& a_quits) {
+		for (const auto& quit : a_quits) {
+			const auto holder = companionBook.HolderOf(quit.companion);
+			const auto owner = holder && !holder->gone && holder->identity == quit.identity ? playerById(holder->playerId) : nullptr;
+			std::vector<CompanionBook::Change> changes;
+			if (holder && holder->identity == quit.identity) {
+				companionBook.Free(quit.companion, changes);
+			}
+			const auto told = karma.Left(quit, karmaNow());
+			log(std::format("server: {:08X} ({}) quit on player identity {:016X}: free for anyone, won't follow them for {} days{}", quit.companion,
+				Karma::CompanionName(quit.companion), quit.identity, Karma::SPURNED_FOR / Karma::DAY,
+				told.empty() ? std::string{} : std::format(", told {:08X} ({}) {} thing(s) they saw", quit.home, karma.CommunityName(quit.home), told.size())));
+			tellCompanions(changes, 0);
+			if (owner) {
+				karmaTell(*owner, std::format("q {:X}", quit.companion));
+				// Their game lets them go as it does a fallen companion (kFallen).
+				send(owner->key, Protocol::Encode(Protocol::CompanionOwner{ quit.companion, 0, Protocol::CompanionState::kFallen }), true);
+				serverLine(owner->id, std::format("[Karma] {} has had enough of you and left.{}", Karma::CompanionName(quit.companion),
+										  told.empty() ? std::string{} : std::format(" They're going back to {}, and they'll talk.", karma.CommunityName(quit.home))));
+				karmaStanding(*owner, false);
+			}
+		}
+	};
+	// A follower down: did their player stay with them, or run? Judged from where the follower lay (npcSpots) and where
+	// their player is now (their state), each report and each second (a player who runs far enough stops having the
+	// follower loaded, so no report comes then).
+	struct KarmaDown
+	{
+		std::uint32_t     ownerId = 0;
+		bool              far = false;
+		bool              fled = false;
+		Clock::time_point farSince{};
+	};
+	std::unordered_map<std::uint32_t, KarmaDown> karmaDown;
+	const auto karmaNear = [&](const Player& a_owner, std::uint32_t a_refId, float a_range) {
+		const auto spot = npcSpots.find(a_refId);
+		if (spot == npcSpots.end() || !a_owner.hasState) {
+			return true;  // not known: no blame
+		}
+		const auto& state = a_owner.state;
+		if (state.cell != spot->second.cell || state.worldspace != spot->second.worldspace) {
+			return false;
+		}
+		const float dx = state.x - spot->second.x, dy = state.y - spot->second.y, dz = state.z - spot->second.z;
+		return dx * dx + dy * dy + dz * dz <= a_range * a_range;
+	};
+	const auto karmaJudgeDown = [&](std::uint32_t a_refId, KarmaDown& a_down, Clock::time_point a_now) {
+		const auto owner = playerById(a_down.ownerId);
+		if (a_down.fled || !owner || owner->helloId == 0) {
+			return;
+		}
+		if ((owner->status && owner->status->downed) || karmaNear(*owner, a_refId, Karma::ABANDON_RANGE)) {
+			a_down.far = false;  // close by, or down themselves: nobody blames them
+			return;
+		}
+		if (!a_down.far) {
+			a_down.far = true;
+			a_down.farSince = a_now;
+			return;
+		}
+		if (a_now - a_down.farSince < std::chrono::seconds(Karma::ABANDON_AFTER)) {
+			return;
+		}
+		a_down.fled = true;
+		log(std::format("server: player {} left their follower {:08X} ({}) down and ran: loyalty {} -> {}", owner->id, a_refId, Karma::CompanionName(a_refId),
+			karma.Loyalty(owner->helloId, a_refId), (std::max)(0, karma.Loyalty(owner->helloId, a_refId) - Karma::ABANDON_COST)));
+		serverLine(owner->id, std::format("[Karma] {} saw you leave them behind.", Karma::CompanionName(a_refId)));
+		karmaQuits(karma.Abandoned(owner->helloId, a_refId, karmaNow()));
+	};
+	const auto karmaCompanionState = [&](std::uint32_t a_refId, bool a_down) {
+		const auto holder = companionBook.HolderOf(a_refId);
+		auto       it = karmaDown.find(a_refId);
+		if (!holder || holder->gone) {
+			if (it != karmaDown.end()) {
+				karmaDown.erase(it);
+			}
+			return;
+		}
+		if (!a_down) {
+			if (it != karmaDown.end()) {
+				const auto owner = playerById(it->second.ownerId);
+				if (!it->second.fled && owner && owner->helloId != 0 && karmaNear(*owner, a_refId, Karma::STOOD_BY_RANGE)) {
+					karma.StoodBy(owner->helloId, a_refId);
+					log(std::format("server: player {} stayed with their follower {:08X} until they got up: loyalty {}", owner->id, a_refId, karma.Loyalty(owner->helloId, a_refId)));
+				}
+				karmaDown.erase(it);
+			}
+			return;
+		}
+		if (it == karmaDown.end()) {
+			it = karmaDown.emplace(a_refId, KarmaDown{ holder->playerId }).first;
+		}
+		karmaJudgeDown(a_refId, it->second, Clock::now());
+	};
+	Clock::time_point karmaSecond{};
+	Clock::time_point karmaSaved{};
+	const auto        karmaTick = [&](Clock::time_point a_now) {
+        if (!karmaOn || a_now - karmaSecond < std::chrono::seconds(1)) {
+            return;
+        }
+        karmaSecond = a_now;
+        if (const auto told = karma.Tick(karmaNow()); told != 0) {
+            log(std::format("server: karma: {} stor{} reached the people they were about", told, told == 1 ? "y" : "ies"));
+        }
+        for (auto it = karmaDown.begin(); it != karmaDown.end();) {
+            if (!companionBook.HolderOf(it->first)) {
+                it = karmaDown.erase(it);
+                continue;
+            }
+            karmaJudgeDown(it->first, it->second, a_now);
+            ++it;
+        }
+        for (auto& [key, player] : players) {
+            if (player.welcomed) {
+                karmaStanding(player, false);
+            }
+        }
+        if (a_now - karmaSaved >= std::chrono::seconds(30) && karma.TakeDirty()) {
+            karmaSaved = a_now;
+            if (!OnlineServer::WriteFile(options.karmaFile, karma.Save())) {
+                log("server: could not write the karma file");
+            }
+        }
 	};
 
 	// A health report (kReportHealth: its health now, passed on as kActorHealth), or what the sender took off an NPC
@@ -4816,8 +4990,27 @@ void Server::Run()
 			return;
 		}
 		std::vector<CompanionBook::Change> changes;
+		// Fallout 4 Online (karma): a follower who quit on this player, or a good-natured one where their name is bad, won't
+		// join. Their game is answered as for a fallen companion (it lets them go), and told why.
+		if (report->recruited && karmaOn && !companionBook.Owns(report->refId, a_player.id)) {
+			const auto refusal = karma.CanRecruit(a_player.helloId, report->refId, a_player.karmaPlace, karmaNow());
+			if (refusal != Karma::Refusal::kNone) {
+				const auto name = Karma::CompanionName(report->refId);
+				log(std::format("server: player {} recruited {:08X} ({}): refused, {}", a_player.id, report->refId, name,
+					refusal == Karma::Refusal::kSpurned ? "they quit on them not long ago" : "they've heard what this player did here"));
+				karmaTell(a_player, std::format("n {:X} {}", report->refId, refusal == Karma::Refusal::kSpurned ? "spurned" : "heard"));
+				send(a_player.key, Protocol::Encode(Protocol::CompanionOwner{ report->refId, 0, Protocol::CompanionState::kFallen }), true);
+				serverLine(a_player.id, refusal == Karma::Refusal::kSpurned ?
+											std::format("[Karma] {} wants nothing to do with you. Not yet.", name) :
+											std::format("[Karma] {} has heard what people in {} say about you, and won't come along.", name, karma.CommunityName(a_player.karmaPlace)));
+				return;
+			}
+		}
 		if (report->recruited) {
 			const auto answer = companionBook.Recruit(report->refId, a_player.id, a_player.helloId, Clock::now(), changes);
+			if (karmaOn && answer.playerId == a_player.id && answer.state == Protocol::CompanionState::kOwner) {
+				karma.Recruited(report->refId, a_player.karmaPlace);  // where they'd go back to
+			}
 			if (answer.state == Protocol::CompanionState::kFull) {
 				log(std::format("server: player {} recruited {:08X}: refused, they have {} companions already", a_player.id, report->refId, CompanionBook::MAX_PER_PLAYER));
 			} else if (answer.state == Protocol::CompanionState::kFallen) {
@@ -5231,6 +5424,9 @@ void Server::Run()
 			if (npcSpots.size() < MAX_NPC_SPOTS || npcSpots.contains(a_state.refId)) {
 				npcSpots[a_state.refId] = { a_player.id, a_state.cell, a_state.worldspace, a_state.x, a_state.y, a_state.z };
 			}
+			if (karmaOn) {
+				karmaCompanionState(a_state.refId, it->second.down);  // Fallout 4 Online: did their player stay, or run?
+			}
 			return false;
 		});
 		if (!states->empty()) {
@@ -5390,6 +5586,9 @@ void Server::Run()
 			}
 		}
 		a_player.status = *status;
+		if (status->downed) {
+			a_player.karmaDownAt = Clock::now();  // Fallout 4 Online karma: a death ("!kr dead") follows a down
+		}
 		broadcast(Protocol::Encode(*status, Protocol::MessageType::kPlayerStatus), true, a_player.key);
 		if (levelled) {
 			updateSessionLevel(0);
@@ -5549,6 +5748,112 @@ void Server::Run()
 				leaderboard.Caps(a_caller.identity, a_caller.name, caps);
 			}
 			return ChatCommands::Replies{};
+		});
+		// ---- karma (common/KarmaBook.h): the game's hidden reports, and what a player can ask ----
+		// "!kr hi" (this game reads karma lines), "!kr at <place> <name>" (where its player is now), "!kr d <a|m> <victim>
+		// <place> <witness>..." (its player attacked or killed someone who wasn't hostile, and who saw), "!kr af <follower>
+		// <delta>" (the game's own affinity of its follower moved). No answer, not in !help, never passed on.
+		chatCommands.Add("kr", "", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+			const auto player = playerById(a_caller.id);
+			if (!karmaOn || !player || player->helloId == 0) {
+				return {};
+			}
+			std::vector<std::string_view> words;
+			for (std::size_t at = 0; at < a_args.size();) {
+				const auto space = a_args.find(' ', at);
+				const auto end = space == std::string_view::npos ? a_args.size() : space;
+				if (end > at) {
+					words.push_back(a_args.substr(at, end - at));
+				}
+				at = end + 1;
+			}
+			const auto hex = [&](std::size_t a_i) -> std::uint32_t {
+				std::uint32_t value = 0;
+				if (a_i >= words.size() || std::from_chars(words[a_i].data(), words[a_i].data() + words[a_i].size(), value, 16).ec != std::errc{}) {
+					return 0;
+				}
+				return value;
+			};
+			if (words.empty()) {
+				return {};
+			}
+			if (words[0] == "hi") {
+				player->karmaClient = true;
+				player->karmaTierSent = 0xFF;
+				karmaTell(*player, "ok");  // the game reports from now on
+				karmaStanding(*player, true);
+			} else if (words[0] == "at" && words.size() >= 2) {
+				const auto place = hex(1);
+				if (words.size() >= 3 && !karma.Named(place) && player->karmaNamed < 30) {
+					const auto nameAt = static_cast<std::size_t>(words[2].data() - a_args.data());
+					karma.NameCommunity(place, a_args.substr(nameAt));
+					++player->karmaNamed;
+				}
+				if (place != player->karmaPlace) {
+					player->karmaPlace = place;
+					karmaStanding(*player, true);
+				}
+			} else if (words[0] == "d" && words.size() >= 4) {
+				const auto act = Karma::ParseAct(words[1]);
+				if (!act) {
+					return {};
+				}
+				std::vector<std::uint32_t> witnesses, companions;
+				for (std::size_t i = 4; i < words.size(); ++i) {
+					const auto ref = hex(i);
+					(companionBook.Owns(ref, player->id) ? companions : witnesses).push_back(ref);
+				}
+				log(std::format("server: player {} {} {:08X} in {:08X}, seen by {} people{}", player->id, *act == Karma::Act::kMurder ? "murdered" : "attacked", hex(2), hex(3),
+					witnesses.size(), companions.empty() ? std::string{} : std::format(" and {} of their followers", companions.size())));
+				karmaQuits(karma.Deed(player->helloId, *act, hex(2), hex(3), std::move(witnesses), companions, karmaNow()));
+			} else if (words[0] == "dead") {
+				// mic: a player who dies starts over as somebody new (all but their level): nobody knows them, followers too.
+				// Only after the server saw them down lately (a death is a down that ended in a respawn), once per down.
+				if (player->karmaDownAt == Clock::time_point{} || Clock::now() - player->karmaDownAt > std::chrono::minutes(3)) {
+					log(std::format("server: player {} says they died, but wasn't seen down: karma kept", player->id));
+					return {};
+				}
+				player->karmaDownAt = {};
+				std::erase_if(karmaDown, [&](const auto& a_entry) { return a_entry.second.ownerId == player->id; });
+				karma.Forget(player->helloId);
+				log(std::format("server: player {} died: karma starts over, nobody knows them now", player->id));
+				player->karmaTierSent = 0xFF;
+				karmaStanding(*player, true);
+			} else if (words[0] == "af" && words.size() >= 3) {
+				const auto ref = hex(1);
+				int        delta = 0;
+				if (std::from_chars(words[2].data(), words[2].data() + words[2].size(), delta).ec == std::errc{} && companionBook.Owns(ref, player->id)) {
+					karmaQuits(karma.Affinity(player->helloId, ref, std::clamp(delta, -1000, 1000), karmaNow()));
+				}
+			}
+			return {};
+		});
+		chatCommands.Add("karma", "!karma (what people say about you)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
+			if (!karmaOn) {
+				return { { a_caller.id, "[Karma] Karma is off on this server." } };
+			}
+			ChatCommands::Replies out;
+			const auto            standings = karma.Standings(a_caller.identity, karmaNow());
+			if (standings.empty()) {
+				out.push_back({ a_caller.id, "[Karma] Nobody has heard anything bad about you." });
+			} else {
+				std::string line = "[Karma]";
+				for (const auto& [place, tier] : standings) {
+					const auto item = std::format(" {}: {}.", karma.CommunityName(place), Karma::TierWord(tier));
+					if (line.size() + item.size() > 150) {
+						out.push_back({ a_caller.id, line });
+						line = "[Karma]";
+					}
+					line += item;
+				}
+				out.push_back({ a_caller.id, line });
+			}
+			for (const auto& change : companionBook.All()) {
+				if (companionBook.Owns(change.refId, a_caller.id)) {
+					out.push_back({ a_caller.id, std::format("[Karma] {}'s loyalty: {}/100.", Karma::CompanionName(change.refId), karma.Loyalty(a_caller.identity, change.refId)) });
+				}
+			}
+			return out;
 		});
 		chatCommands.Add("shield", "!shield", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 			const auto left = shield.Left(a_caller.id, Clock::now());
@@ -7336,6 +7641,7 @@ void Server::Run()
 			companionBook.Expire(now, freed);
 			tellCompanions(freed, 0);
 		}
+		karmaTick(now);  // Fallout 4 Online: stories reach people, followers judge, the karma file
 		// Fallout 4 Online: a claimed companion down this long, not helped up, fell for good (Options::companionFallAfter).
 		for (auto it = companionDownSince.begin(); it != companionDownSince.end();) {
 			const auto [refId, since] = *it++;
@@ -7465,6 +7771,9 @@ void Server::Run()
 		}
 	}
 	saveLeaderboard();  // Fallout 4 Online
+	if (karmaOn && karma.TakeDirty() && !OnlineServer::WriteFile(options.karmaFile, karma.Save())) {
+		log("server: could not write the karma file");  // Fallout 4 Online: what the last seconds changed
+	}
 	saveCompanions();  // Fallout 4 Online
 	// One last try, whatever the wait: the file may be free again by now.
 	if (!saveSession(true)) {

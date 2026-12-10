@@ -4,6 +4,7 @@
 #include "game/Companions.h"
 #include "game/Drops.h"
 #include "game/Hud.h"
+#include "game/Karma.h"
 #include "game/NoTravel.h"
 #include "Text.h"
 
@@ -118,6 +119,7 @@ namespace DeathPenalty
 		if (const auto player = RE::PlayerCharacter::GetSingleton()) {
 			ClearAggro(player);
 		}
+		Karma::OnOwnDeath();  // somebody new: nobody knows them (Karma.cpp)
 		REX::INFO("DeathPenalty: we died ({} so far): {} follower(s) let go; leaving what we carry where we fell", deaths, followers);
 		Hud::Notify(Text::Get("online.died"));
 		stage = Stage::kDropping;

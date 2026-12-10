@@ -326,6 +326,8 @@ int main(int argc, char* argv[])
 		} else if (std::uint32_t seconds = 0; arg == "--companion-fall" && hasValue && ParseNumber(argv[i + 1], seconds)) {
 			options.companionFallAfter = std::chrono::seconds(seconds);  // Fallout 4 Online: a follower down this long is lost
 			++i;
+		} else if (arg == "--karma-file" && hasValue) {
+			options.karmaFile = argv[++i];  // Fallout 4 Online: witnesses, word of mouth and followers' loyalty
 		} else if (arg == "--events-file" && hasValue) {
 			options.eventsFile = argv[++i];
 		} else if (arg == "--admin-password-file" && hasValue) {
@@ -357,7 +359,7 @@ int main(int argc, char* argv[])
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
 						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n"
 						 "                  [--leaderboard-file PATH] [--status-file PATH] [--boss-time WHEN] [--raid-time WHEN] [--no-events] [--no-spawn-shield] [--web-port N] [--reports-dir PATH]\n"
-						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--companion-fall SECONDS] [--mod-rules PATH] [--events-file PATH]\n"
+						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--companion-fall SECONDS] [--karma-file PATH] [--mod-rules PATH] [--events-file PATH]\n"
 						 "                  [--admin-password-file PATH] [--admins-file PATH] [--restart-at HH:MM] [--backup-dir DIR] [--backups N]\n";
 			return 2;
 		}
@@ -387,6 +389,9 @@ int main(int argc, char* argv[])
 		}
 		if (!options.companionsFile.empty()) {
 			BackUp(options.companionsFile, backupDir, backupsKept);
+		}
+		if (!options.karmaFile.empty()) {
+			BackUp(options.karmaFile, backupDir, backupsKept);  // Fallout 4 Online: who saw what, followers' loyalty
 		}
 	}
 
