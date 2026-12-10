@@ -468,6 +468,9 @@ namespace Protocol
 		kPinged = 156,            // another player pinged something
 		kChatRelay = 203,         // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
 		kTradeUpdate = 204,       // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
+		kReportPartyStage = 205,  // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
+		kPartyStage = 206,        // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
+		kPartyMembers = 207,      // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -6099,6 +6102,45 @@ namespace Protocol
 			return std::nullopt;
 		}
 		msg.recruited = recruited != 0;
+		return msg;
+	}
+
+	// Fallout 4 Online: kPartyMembers (common/PartyBook.h).
+	inline constexpr std::size_t MAX_PARTY_MEMBERS = 8;
+
+	struct PartyMembers
+	{
+		std::vector<std::uint32_t> playerIds;
+
+		bool operator==(const PartyMembers&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const PartyMembers& a_msg)
+	{
+		Writer     w{ MessageType::kPartyMembers };
+		const auto count = (std::min)(a_msg.playerIds.size(), MAX_PARTY_MEMBERS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.playerIds[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<PartyMembers> DecodePartyMembers(std::span<const std::uint8_t> a_data)
+	{
+		Reader       r{ a_data };
+		PartyMembers msg;
+		r.U8();
+		const auto count = r.U8();
+		if (count > MAX_PARTY_MEMBERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			msg.playerIds.push_back(r.U32());
+		}
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
 		return msg;
 	}
 
