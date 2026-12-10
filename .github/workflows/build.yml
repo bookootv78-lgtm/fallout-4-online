@@ -113,3 +113,37 @@ jobs:
             build/windows/x64/releasedbg/F4MPBot.exe
             build/windows/x64/releasedbg/F4MPTests.exe
             tests.log
+
+      - name: Server test with fake players (public server rules)
+        if: always()
+        shell: pwsh
+        run: tools/soak.ps1 -Public -Seconds 45 -Port 7861
+
+  # Fallout 4 Online: a test/** branch's build also goes to a draft release "autotest-<branch>", so the autotest PC (and a
+  # session that can't reach the artifact store) can fetch the plugin, server and bot. Replaced on every build.
+  autotest-release:
+    needs: build
+    if: always() && github.actor == github.repository_owner && startsWith(github.ref_name, 'test/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: ${{ github.ref_name }}
+    steps:
+      - name: Name
+        run: echo "SAFE=$(echo "$BRANCH" | tr -c 'A-Za-z0-9._\n-' '-')" >> "$GITHUB_ENV"
+      - name: Fetch the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: build-${{ env.SAFE }}
+          path: out
+      - name: Draft release with the plugin, server and bot
+        run: |
+          tag="autotest-$SAFE"
+          gh release delete "$tag" -R "$GITHUB_REPOSITORY" -y --cleanup-tag 2>/dev/null || true
+          files=$(find out -name F4Multiplayer.dll -o -name F4MPServer.exe -o -name F4MPBot.exe -o -name tests.log)
+          [ -n "$files" ] || { echo "::error::no built files in the artifact"; exit 1; }
+          gh release create "$tag" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Autotest build $BRANCH" \
+            --notes "Build run $GITHUB_RUN_ID of $GITHUB_SHA, for tools/autotest. Not a release." $files
