@@ -249,7 +249,7 @@ TEST("autosaves: the Prefs ini reader copes with odd files")
 	CHECK(IniBool("[MAIN] ; the section\r\nbSaveOnTravel=0\r\n", "MAIN", "bSaveOnTravel") == std::optional<bool>{ false });  // a comment after the section
 	CHECK(!IniBool("[MAIN]\r\nbSaveOnTravelX=0\r\nxbSaveOnTravel=0\r\n", "MAIN", "bSaveOnTravel"));  // only the whole key
 	CHECK(IniBool("[MAIN]\r\n\tbSaveOnTravel\t=\t0\t\r\n", "MAIN", "bSaveOnTravel") == std::optional<bool>{ false });  // tabs
-	CHECK(!IniBool(std::string("\xFF\xFE[\0M\0A\0I\0N\0]\0\n\0", 18), "MAIN", "bSaveOnTravel"));  // UTF-16: not read, so the default
+	CHECK(!IniBool(std::string("\xFF\xFE[\0M\0A\0I\0N\0]\0\n\0", 16), "MAIN", "bSaveOnTravel"));  // UTF-16: not read, so the default
 	CHECK(!IniBool("[MAIN", "MAIN", "bSaveOnTravel"));  // an unclosed section header
 	CHECK(!IniBool("[MAIN]\nbSaveOnTravel", "MAIN", "bSaveOnTravel"));  // no =
 }
