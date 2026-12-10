@@ -1,0 +1,7 @@
+# Fallout 4 Online patch notes: the first line is said to each player who joins, all of it by !news. Up to 8 lines.
+New in 0.4.9: clans, a mailbox, daily login rewards, a bounty board and season events! Type !news for more.
+!clan create TAG Name makes a clan; its tag shows before your chat. !c talks to your clan.
+!mail Name: note leaves a note a player reads when they next join.
+Log in each day for caps, more for each day in a row (!daily). !board has three jobs a day for caps.
+Season events pay double: the Holiday Season runs Dec 15-30, then New Year. !season
+Emotes (!emotes) and titles you earn on the leaderboard (!titles).

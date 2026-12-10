@@ -334,3 +334,22 @@ TEST("online social: in a running server, a clan's tag goes before its members' 
 	CHECK(Has(Lines(Received(f, 1)), "[BOS] Bob: secret plan"));
 	CHECK(!Has(Lines(Received(f, 3)), "secret plan"));
 }
+
+TEST("online social: patch notes skip blank and comment lines, and the first is said on join")
+{
+	const auto lines = OnlineSocial::NewsLines("# comment\n\n v0.4.9: clans <b>and</b> mail \r\nline 2\n");
+	REQUIRE(lines.size() == 2);
+	CHECK(lines[0] == "v0.4.9: clans band/b mail");
+	TempSessionFile news;
+	{
+		std::ofstream out(news.path);
+		out << "v0.4.9 is out: clans!\nSecond line\n";
+	}
+	Server::Options options;
+	options.newsFile = news.path.string();
+	Fixture f{ options };
+	JoinAs(f, 1, "Alice", 0xA11CE);
+	CHECK(Has(Lines(Received(f, 1)), "[News] v0.4.9 is out: clans! (more: !news)"));
+	f.fake->Deliver(1, Chat("!news"));
+	CHECK(Has(Lines(Received(f, 1)), "[News] Second line"));
+}

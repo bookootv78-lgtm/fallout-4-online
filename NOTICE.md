@@ -105,12 +105,13 @@ protocol version is now 0.29.10, which still joins 0.29.x.
 Ideas looked at, no code copied: Skyrim Together Reborn 1.8.4 (TiltedEvolution, GPL-3.0) fixes for clicks leaking
 through unpaused menus, a leaked ExtraDataList lock and a server switch that turns typed console commands off.
 
-## Changes in Fallout 4 Online v0.4.9: emotes, titles, daily login rewards, the bounty board, season events, clans and the mailbox
+## Changes in Fallout 4 Online v0.4.9: emotes, titles, daily login rewards, the bounty board, season events, clans, the mailbox and patch notes
 
-New: common/OnlineSocial.h (emotes, titles earned on the leaderboard, daily login streaks, the bounty board's daily jobs, season events, clans, the mailbox), tests/OnlineSocialTests.cpp.
+New: common/OnlineSocial.h (emotes, titles earned on the leaderboard, daily login streaks, the bounty board's daily jobs, season events, clans, the mailbox, patch notes), tests/OnlineSocialTests.cpp.
 Changed: common/Server.cpp and common/Server.h (!emotes and each emote, !titles, !daily, !board (three jobs a day,
-paid in caps once each), !season (themed weeks when the daily reward and the board pay double), !clan and !c (`--clans-file`: clan tags before chat, clan chat), !mail (`--mail-file`: notes read to a player when they next join); a title before each chat line and
+paid in caps once each), !season (themed weeks when the daily reward and the board pay double), !clan and !c (`--clans-file`: clan tags before chat, clan chat), !news (`--news-file`: patch notes, the first line said on join), !mail (`--mail-file`: notes read to a player when they next join); a title before each chat line and
 in !players; `--daily-file` pays the first join of each day in caps, more for each day in a row), common/OnlineExtras.h (FindByName), common/Protocol.h
 (kDailyReward 209: the caps the player's game gives them), common/FormTranslate.h, src/net/Session.cpp and
-src/game/Extras.cpp (the caps given once the game is settled), server/main.cpp (`--daily-file`, `--mail-file`, `--clans-file`, backed up with the
-others), tools/home-server/install-server.ps1 (`--daily-file daily.txt --mail-file mail.txt --clans-file clans.txt`), launcher/HOW TO PLAY.txt, tests/ProtocolSamples.h.
+src/game/Extras.cpp (the caps given once the game is settled), server/main.cpp (`--daily-file`, `--mail-file`, `--clans-file`, `--news-file`, backed up with the
+others), tools/home-server/install-server.ps1 (`--daily-file daily.txt --mail-file mail.txt --clans-file clans.txt --news-file news.txt`; copies the new
+tools/home-server/news.txt), launcher/HOW TO PLAY.txt, tests/ProtocolSamples.h.

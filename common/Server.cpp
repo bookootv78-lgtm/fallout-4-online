@@ -2213,6 +2213,14 @@ void Server::Run()
 			log(std::format("server: clans read, {}", clans.Size()));
 		}
 	}
+	// Fallout 4 Online: the patch notes (Options::newsFile), read afresh each time so a new week's need no restart.
+	const auto newsLines = [&] {
+		if (options.newsFile.empty()) {
+			return std::vector<std::string>{};
+		}
+		const auto text = OnlineServer::ReadFile(options.newsFile);
+		return text ? OnlineSocial::NewsLines(*text) : std::vector<std::string>{};
+	};
 	const auto unixNow = [] { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
 	// Today's month (1-12) and day on the server machine's own calendar.
 	const auto localDate = [] {
@@ -2295,6 +2303,9 @@ void Server::Run()
 		}
 		if (const auto live = serverEvents.Live()) {
 			serverLine(a_player.id, std::format("[Event] {} is on now! Type !events for details.", serverEvents.Defs()[live->first].name));
+		}
+		if (const auto news = newsLines(); !news.empty()) {
+			serverLine(a_player.id, std::format("[News] {}{}", news.front(), news.size() > 1 ? " (more: !news)" : ""));
 		}
 		if (!options.mailFile.empty()) {
 			const auto notes = mailbox.Take(a_player.helloId, unixNow());
@@ -6123,6 +6134,18 @@ void Server::Run()
 		chatCommands.Add("titles", "!titles (ranks you can earn)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 			return ChatCommands::Replies{ { a_caller.id, OnlineSocial::TitleList(OnlineSocial::TitleOf(leaderboard.Find(a_caller.identity))) } };
 		});
+		if (!options.newsFile.empty()) {
+			chatCommands.Add("news", "!news (this week's patch notes)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+				ChatCommands::Replies out;
+				for (const auto& line : newsLines()) {
+					out.push_back({ a_caller.id, std::format("[News] {}", line) });
+				}
+				if (out.empty()) {
+					out.push_back({ a_caller.id, "[News] No news right now." });
+				}
+				return out;
+			});
+		}
 		if (!options.clansFile.empty()) {
 			const auto clanHelp = std::string{ "[Clan] !clan create TAG Name, !clan invite <number>, !clan accept, !clan leave, !clan kick <number>, !clan (yours), !c <text> (clan chat)." };
 			chatCommands.Add("clan", "!clan (make or join a clan: !clan help)", [&, clanHelp](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {

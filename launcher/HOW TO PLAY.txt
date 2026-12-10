@@ -93,6 +93,7 @@ SERVER COMMANDS (type them in chat; only you see the answer)
             During one the daily reward and bounty board jobs pay double.
 !clan       clans: !clan create TAG Name makes one (a tag of 2-4 letters), !clan invite <number>, !clan accept,
             !clan leave. Your clan's tag shows before your chat lines. !c <text> talks to your clan only.
+!news       this week's patch notes (the first line is shown when you join).
 !titles     ranks you earn on the leaderboard (Scavenger, Gunslinger, Veteran, Legend...). Your title shows
             before your chat lines and in !players.
 !emotes     the emotes: !wave, !dance, !cheer, !salute, !laugh, !bow, !shrug, !thumbsup, !facepalm, !sit.

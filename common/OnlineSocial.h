@@ -14,6 +14,7 @@
 //   reward and the bounty board pay more.
 // - Clans: "!clan create TAG Name" makes one; its tag goes before its members' chat lines, "!c text" talks to the clan
 //   alone. Kept by game identity in a small text file beside the server. (A clan stash needs the game: later.)
+// - Patch notes: a news file the server reads afresh each time, its first line said on join and all of it by !news.
 // - Mailbox: "!mail Name: text" leaves a note for a player who is offline (or on), read to them when they next join,
 //   kept in a small text file beside the server.
 
@@ -819,4 +820,22 @@ namespace OnlineSocial
 		std::unordered_map<std::uint64_t, std::string> invites;  // who: the tag of the clan that invited them
 		bool                                         dirty = false;
 	};
+
+	// ---- patch notes ---------------------------------------------------------------------------------------------------
+
+	inline constexpr std::size_t MAX_NEWS_LINES = 8;
+
+	// The news file's lines: blank ones and "#" comments left out, each cleaned (Mailbox::Clean), at most MAX_NEWS_LINES.
+	[[nodiscard]] inline std::vector<std::string> NewsLines(std::string_view a_text)
+	{
+		std::vector<std::string> out;
+		std::istringstream       in{ std::string{ a_text } };
+		for (std::string line; out.size() < MAX_NEWS_LINES && std::getline(in, line);) {
+			const auto clean = Mailbox::Clean(line);
+			if (!clean.empty() && clean.front() != '#') {
+				out.push_back(clean);
+			}
+		}
+		return out;
+	}
 }

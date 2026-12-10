@@ -39,6 +39,8 @@ if (Test-Path "$here\server-console.cmd") { Copy-Item "$here\server-console.cmd"
 # holds the password for "!login" in chat (made here at random the first time); discord-webhook.txt (made by the owner, from
 # Discord: Server Settings > Integrations > Webhooks > Copy Webhook URL) turns the Discord bridge on.
 if (Test-Path "$here\discord-bridge.ps1") { Copy-Item "$here\discord-bridge.ps1" "$Dir\discord-bridge.ps1" -Force }
+# news.txt: the patch notes (the first line said on join, all of it by !news), the kit's own each update.
+if (Test-Path "$here\news.txt") { Copy-Item "$here\news.txt" "$Dir\news.txt" -Force }
 # mod-rules.txt: the mods a player needs and may have (anything else is blocked at join).
 if (Test-Path "$here\mod-rules.txt") { Copy-Item "$here\mod-rules.txt" "$Dir\mod-rules.txt" -Force }
 if (-not (Test-Path "$Dir\welcome.txt")) {
@@ -62,7 +64,7 @@ $publicArgs = "--welcome-file welcome.txt --companions-file companions.txt --cha
 if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
 if (Test-Path "$Dir\mod-rules.txt") { $publicArgs += " --mod-rules mod-rules.txt" }
 # Fallout 4 Online extras: the leaderboard, the status file and the web port (TCP, same number: status page, crash reports).
-$extrasArgs = "--leaderboard-file leaderboard.txt --daily-file daily.txt --mail-file mail.txt --clans-file clans.txt --status-file status.json --web-port $Port --reports-dir crash-reports"
+$extrasArgs = "--leaderboard-file leaderboard.txt --daily-file daily.txt --mail-file mail.txt --clans-file clans.txt --news-file news.txt --status-file status.json --web-port $Port --reports-dir crash-reports"
 $serverArgs = "--port $Port --max-players $MaxPlayers --session-file session.dat --ban-file bans.txt $Rules $publicArgs $extrasArgs $ExtraArgs".Trim()
 Set-Content -Path "$Dir\server-args.txt" -Value $serverArgs -Encoding ASCII
 # Restarts the server if it stops; its output goes to server.log (the last run's to server-old.log).

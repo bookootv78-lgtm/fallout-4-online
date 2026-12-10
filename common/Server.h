@@ -164,6 +164,8 @@ public:
 		std::string                         mailFile;
 		// Clans (common/OnlineSocial.h): tags, leaders and members by game identity. Empty: no clans.
 		std::string                         clansFile;
+		// Patch notes (common/OnlineSocial.h): read afresh at each join and !news. Empty: none.
+		std::string                         newsFile;
 		std::string                         statusFile;
 		std::vector<OnlineExtras::EventDef> events;
 		std::string                         onlineVersion;
