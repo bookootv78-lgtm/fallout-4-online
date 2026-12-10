@@ -109,6 +109,7 @@ namespace AltStart
 		Clock::time_point mainMenuSince{};
 		// 0.4.7: the skip is tried again if the main menu is still up a while after it (a load the game didn't take).
 		Clock::time_point skipTriedAt{};
+		Clock::time_point lookCameraAt{};  // when the camera was put in third person for the looks menu
 		std::uint32_t     skipTries = 0;
 		constexpr auto    SKIP_RETRY = 8s;
 		constexpr std::uint32_t SKIP_TRIES = 3;
@@ -917,9 +918,26 @@ namespace AltStart
 					lastMove = {};
 					break;
 				}
-				if (OpenMenus::Open(OpenMenus::Menu::kFader)) {
-					ClearIntro("still faded");  // once more, then on
+				// 0.4.7: the looks menu showed an empty spot instead of the character (mic, 2026-12-10): it was opened 1.5 s
+				// after a move's loading screen, in first person, the body's 3D maybe not back yet. The menu's camera turns
+				// to the body the game draws in third person: third person first, the body loaded, then the menu.
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				if ((!player || !player->Get3D()) && now - since < 10s) {
+					break;  // the body isn't loaded yet
 				}
+				if (lookCameraAt == Clock::time_point{}) {
+					if (OpenMenus::Open(OpenMenus::Menu::kFader)) {
+						ClearIntro("still faded");  // once more, then on
+					}
+					REX::INFO("AltStart: third person for the looks menu (body {})", player && player->Get3D() ? "loaded" : "still not loaded after 10 s");
+					GameCall("ForceThirdPerson", [](auto&) {});
+					lookCameraAt = now;
+					break;
+				}
+				if (now - lookCameraAt < 800ms) {
+					break;  // the camera's switch
+				}
+				lookCameraAt = {};
 				Set(Phase::kLooks);
 				Run("showlooksmenu player 1");
 			}
