@@ -24,6 +24,7 @@
 //           [--chat TEXT]  (Fallout 4 Online: says TEXT in text chat once welcomed; every chat line heard is printed "chat: player N: text")
 //           [--trader CAPS]  (Fallout 4 Online: says yes to any trade asked of it, offers CAPS caps, confirms once the other did,
 //                             and answers the server's take as done; prints "trade: ..." for each step)
+//           [--recruit REFHEX]  (reports that its followers now hold this NPC, as recruiting a companion does, once welcomed)
 //           [--hit-delay SECONDS]  (with --hit-player: the hit goes that long after the player is in, not at once)
 //           [--trade-with PLAYERID]  (with --trader: asks that player to trade once they are in)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
@@ -168,6 +169,7 @@ int main(int argc, char* argv[])
 	int           traderConfirms = 0;   // confirmations sent in this trade (an offer resets both sides')
 	std::uint32_t tradeWith = 0;        // --trade-with
 	int           hitDelay = 0;         // --hit-delay
+	std::uint32_t recruitRef = 0;       // --recruit
 	std::optional<std::chrono::steady_clock::time_point> hitAt;  // when the delayed hit goes
 	bool          tradeAsked = false;
 	bool          tradeOffered = false;
@@ -309,6 +311,8 @@ int main(int argc, char* argv[])
 			     (from == std::string_view::npos || ParseNumber(value.substr(from + 1), floodFrom, 16));
 		} else if (key == "--chat") {
 			chatText = value;
+		} else if (key == "--recruit") {
+			ok = ParseNumber(value, recruitRef, 16) && recruitRef != 0;
 		} else if (key == "--hit-delay") {
 			ok = ParseNumber(value, hitDelay) && hitDelay >= 0 && hitDelay <= 3600;
 		} else if (key == "--trade-with") {
@@ -390,6 +394,9 @@ int main(int argc, char* argv[])
 								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
 							}
 							Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
+							if (recruitRef) {
+								Net::Send(peer, Protocol::Encode(Protocol::CompanionReport{ recruitRef, true }), true);
+							}
 							if (!chatText.empty()) {
 								Net::Send(peer, Protocol::Encode(Protocol::ChatLine{ 0, chatText }, Protocol::MessageType::kChat), true);
 							}

@@ -269,7 +269,7 @@ try {
 		$eventsFile = Join-Path $logDir 'events.txt'
 		$welcomeFile = Join-Path $logDir 'welcome.txt'
 		Set-Content -Path $welcomeFile -Value 'Welcome to the soak test server.'
-		$serverArgs += @('--pvp', '--loot-turns', '--reset-dead', '--companions-file', $companionsFile, '--events-file', $eventsFile, '--welcome-file', $welcomeFile)
+		$serverArgs += @('--pvp', '--loot-turns', '--reset-dead', '--no-spawn-shield', '--companions-file', $companionsFile, '--events-file', $eventsFile, '--welcome-file', $welcomeFile)
 		if (-not $SharedStory) { $serverArgs += '--own-story' }
 	}
 	Start-Exe 'server' $serverExe $serverArgs | Out-Null
@@ -277,12 +277,13 @@ try {
 
 	Write-Host 'Starting Raider, Owner, Looter'
 	Start-Bot 'raider' 'Raider' $Seconds @('--time', '14', '--time-step', '1', '--weather', '0001E0F2', '--shoot', '0000463F',
-		'--hit-player', "2:15:$attacker", '--radius', '200') | Out-Null
+		'--radius', '200') | Out-Null
 	Require (Wait-Log 'server: player 1 joined from ') 'Raider joins as player 1'
-	Start-Bot 'owner' 'Owner' $Seconds @('--own', $npc, '--say', $npc, '--radius', '400') | Out-Null
+	Start-Bot 'owner' 'Owner' $Seconds (@('--own', $npc, '--say', $npc, '--radius', '400') + $(if ($Public) { @('--recruit', $npc, '--identity', '00000000000F4E02') } else { @() })) | Out-Null
 	Require (Wait-Log 'server: player 2 joined from ') 'Owner joins as player 2'
 	Start-Bot 'looter' 'Looter' $Seconds @('--loot', "${container}:${item}:-10", '--quest', "${quest}:20", '--pickup', $pickup,
-		'--door', "${door}:1:0", '--marker', $marker, '--ping', '1', '--speed', '370') | Out-Null
+		'--door', "${door}:1:0", '--marker', $marker, '--ping', '1', '--speed', '370',
+		'--own', $attacker, '--hit-player', "2:15:$attacker", '--hit-delay', '3', '--radius', '400') | Out-Null
 	Require (Wait-Log 'server: player 3 joined from ') 'Looter joins as player 3'
 
 	Write-Host "Rejoiner: plays $short s and leaves"
@@ -302,7 +303,7 @@ try {
 	Require (Wait-Log 'server: player 4 came back from ' 2) 'Rejoiner comes back as player 4 after the crash'
 
 	Write-Host "Late: joins now, plays $short s"
-	Start-Bot 'late' 'Late' $short @('--talk', $npc, '--radius', '150') | Out-Null
+	Start-Bot 'late' 'Late' $short (@('--talk', $npc, '--radius', '150') + $(if ($Public) { @('--recruit', $npc) } else { @() })) | Out-Null
 	Require (Wait-Log 'server: player 7 joined from ') 'Late joins as player 7'
 
 	foreach ($name in 'rejoiner3', 'late') { Wait-Exit $name ($short + 10) }
@@ -368,7 +369,7 @@ if (-not $aborted) {
 		$text = $out[$name]
 		$welcome = [regex]::Match($text, '^welcomed as player (\d+) in session [0-9a-f]+(.*)$', 'Multiline')
 		Check ($welcome.Success -and [int]$welcome.Groups[1].Value -eq $expectId[$name]) "${name}: welcomed as player $($expectId[$name])"
-		Check ($welcome.Success -and $welcome.Groups[2].Value.TrimEnd() -eq $story) "${name}: shared story flag is $([bool]$SharedStory)"
+		Check ($welcome.Success -and ($welcome.Groups[2].Value -replace ' \(friendly fire\)', '').TrimEnd() -eq $story) "${name}: shared story flag is $([bool]$SharedStory)"
 		$rates = [regex]::Match($text, '^rates: player states (\d+)/s, npc states/s:(.*)$', 'Multiline')
 		Check ($rates.Success -and [int]$rates.Groups[1].Value -ge 20) "${name}: hears other players ($($rates.Groups[1].Value)/s, want >= 20)"
 		if ($name -ne 'owner') {
@@ -382,7 +383,7 @@ if (-not $aborted) {
 	}
 
 	$o = $out['owner']; $r = $out['raider']; $l = $out['looter']; $late = $out['late']
-	Check ($o -match "(?m)^damaged by player 1's npc: 15 \(attacker $(& $hex $attacker)\)") 'owner: hit by the Raider''s NPC'
+	Check ($o -match "(?m)^damaged by player 3's npc: 15 \(attacker $(& $hex $attacker)\)") 'owner: hit by the Looter''s NPC'
 	Check ($o -match "(?m)^owners:.* $npcRef=2") 'owner: gets its NPC'
 	Check ($o -match "(?m)^time: player 1 hour 14 ") 'owner: gets the Raider''s time of day'
 	Check ($l -match "(?m)^time: player 1 hour ") 'looter: gets the Raider''s time of day'
@@ -424,6 +425,7 @@ if (-not $aborted) {
 		Check ($events -match "(?m)^\S+ leave Late ") 'public: the events file says Late left'
 		$kept = Read-Text $companionsFile
 		Check ($kept -match "(?i)$npc") "public: the Owner's companion $npc is kept for it in the companions file"
+		Check ((Read-Text $serverLog) -match "(?i)recruited $npc`: refused, it is player 2's companion") "public: Late can't recruit the Owner's companion"
 		Check ((Read-Text $serverLog) -notmatch '(?i)assert|exception') 'public: no assert or exception in the server log'
 	}
 }
