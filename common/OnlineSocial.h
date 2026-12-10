@@ -10,6 +10,8 @@
 //   by the game's identity in a small text file beside the server.
 // - Bounty board: three jobs a day for everyone (kill so many enemies, collect /bounty bounties, fight in an event, play
 //   so many minutes), each paying caps once to each player who finishes it. Progress lives for the day, in memory.
+// - Mailbox: "!mail Name: text" leaves a note for a player who is offline (or on), read to them when they next join,
+//   kept in a small text file beside the server.
 
 #include "OnlineExtras.h"
 
@@ -24,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace OnlineSocial
 {
@@ -384,5 +387,158 @@ namespace OnlineSocial
 		}
 
 		std::map<std::uint64_t, Entry> entries;
+	};
+
+	// ---- mailbox -------------------------------------------------------------------------------------------------------
+
+	inline constexpr std::size_t MAX_MAIL_TEXT = 200;
+	inline constexpr std::size_t MAX_MAIL_WAITING = 20;  // notes waiting for one player
+	inline constexpr std::size_t MAX_MAIL_SENT = 10;     // notes one sender has waiting, for everyone together
+
+	struct Mail
+	{
+		std::uint64_t to = 0;
+		std::uint64_t from = 0;
+		std::string   fromName;
+		std::int64_t  sentAt = 0;  // unix
+		std::string   text;
+
+		bool operator==(const Mail&) const = default;
+	};
+
+	// "2 h ago" and the like.
+	[[nodiscard]] inline std::string Ago(std::int64_t a_seconds)
+	{
+		if (a_seconds < 60) {
+			return "just now";
+		}
+		if (a_seconds < 3600) {
+			return std::format("{} min ago", a_seconds / 60);
+		}
+		if (a_seconds < 86400) {
+			return std::format("{} h ago", a_seconds / 3600);
+		}
+		return std::format("{} day{} ago", a_seconds / 86400, a_seconds / 86400 == 1 ? "" : "s");
+	}
+
+	class Mailbox
+	{
+	public:
+		enum class Sent : std::uint8_t
+		{
+			kDone,
+			kEmpty,
+			kTheirsFull,
+			kYoursFull,
+		};
+
+		// Printable text only, tabs and line breaks out of it, cut at MAX_MAIL_TEXT.
+		[[nodiscard]] static std::string Clean(std::string_view a_text)
+		{
+			std::string out;
+			for (const unsigned char c : a_text) {
+				if (out.size() >= MAX_MAIL_TEXT) {
+					break;
+				}
+				if (c >= 0x20 && c != 0x7F && c != '<' && c != '>') {
+					out.push_back(static_cast<char>(c));
+				}
+			}
+			const auto first = out.find_first_not_of(' ');
+			return first == std::string::npos ? std::string{} : out.substr(first, out.find_last_not_of(' ') - first + 1);
+		}
+
+		Sent Send(std::uint64_t a_from, std::string_view a_fromName, std::uint64_t a_to, std::string_view a_text, std::int64_t a_now)
+		{
+			auto text = Clean(a_text);
+			if (text.empty() || a_to == 0) {
+				return Sent::kEmpty;
+			}
+			if (std::ranges::count(mails, a_to, &Mail::to) >= static_cast<std::ptrdiff_t>(MAX_MAIL_WAITING)) {
+				return Sent::kTheirsFull;
+			}
+			if (std::ranges::count(mails, a_from, &Mail::from) >= static_cast<std::ptrdiff_t>(MAX_MAIL_SENT)) {
+				return Sent::kYoursFull;
+			}
+			mails.push_back({ a_to, a_from, Clean(a_fromName), a_now, std::move(text) });
+			dirty = true;
+			return Sent::kDone;
+		}
+
+		// Their notes, oldest first, as chat lines; taken out of the box.
+		[[nodiscard]] std::vector<std::string> Take(std::uint64_t a_to, std::int64_t a_now)
+		{
+			std::vector<std::string> out;
+			for (const auto& mail : mails) {
+				if (mail.to == a_to) {
+					out.push_back(std::format("[Mail] From {} ({}): {}", mail.fromName, Ago(a_now - mail.sentAt), mail.text));
+				}
+			}
+			if (!out.empty()) {
+				std::erase_if(mails, [&](const Mail& a_mail) { return a_mail.to == a_to; });
+				dirty = true;
+			}
+			return out;
+		}
+
+		[[nodiscard]] std::size_t Size() const { return mails.size(); }
+
+		// One line a note: to, from, sent at, sender's name, text (tabs between; Clean keeps tabs out of the last two).
+		[[nodiscard]] std::string Save() const
+		{
+			std::string out = "# Fallout 4 Online mailbox: to from sentAt fromName text\n";
+			for (const auto& m : mails) {
+				out += std::format("{}\t{}\t{}\t{}\t{}\n", m.to, m.from, m.sentAt, m.fromName, m.text);
+			}
+			return out;
+		}
+
+		void Load(std::string_view a_text)
+		{
+			mails.clear();
+			std::istringstream in{ std::string{ a_text } };
+			for (std::string line; std::getline(in, line);) {
+				if (!line.empty() && line.back() == '\r') {
+					line.pop_back();
+				}
+				if (line.empty() || line.front() == '#') {
+					continue;
+				}
+				std::array<std::string_view, 5> fields{};
+				std::string_view                 rest = line;
+				bool                             ok = true;
+				for (std::size_t i = 0; i < fields.size(); ++i) {
+					const auto tab = i + 1 < fields.size() ? rest.find('\t') : rest.size();
+					if (tab == std::string_view::npos) {
+						ok = false;
+						break;
+					}
+					fields[i] = rest.substr(0, tab);
+					rest.remove_prefix((std::min)(rest.size(), tab + 1));
+				}
+				Mail mail;
+				const auto number = [](std::string_view a_field, auto& a_out) {
+					const auto [ptr, ec] = std::from_chars(a_field.data(), a_field.data() + a_field.size(), a_out);
+					return ec == std::errc{} && ptr == a_field.data() + a_field.size();
+				};
+				if (!ok || !number(fields[0], mail.to) || !number(fields[1], mail.from) || !number(fields[2], mail.sentAt) || mail.to == 0) {
+					continue;
+				}
+				mail.fromName = Clean(fields[3]);
+				mail.text = Clean(fields[4]);
+				if (!mail.text.empty() && mails.size() < MAX_LOADED) {
+					mails.push_back(std::move(mail));
+				}
+			}
+			dirty = false;
+		}
+
+		[[nodiscard]] bool TakeDirty() { return std::exchange(dirty, false); }
+
+	private:
+		static constexpr std::size_t MAX_LOADED = 50000;
+
+		std::vector<Mail> mails;
+		bool              dirty = false;
 	};
 }

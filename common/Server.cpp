@@ -2197,6 +2197,15 @@ void Server::Run()
 			log(std::format("server: daily login rewards read, {} players", logins.Size()));
 		}
 	}
+	// Fallout 4 Online: notes left for players (common/OnlineSocial.h, Options::mailFile; empty: no mailbox).
+	OnlineSocial::Mailbox mailbox;
+	if (!options.mailFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.mailFile)) {
+			mailbox.Load(*text);
+			log(std::format("server: mailbox read, {} notes waiting", mailbox.Size()));
+		}
+	}
+	const auto unixNow = [] { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
 	// Today on the server machine's own calendar, as days since 1970.
 	const auto localDay = [] {
 		const std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
@@ -2260,6 +2269,15 @@ void Server::Run()
 		}
 		if (const auto live = serverEvents.Live()) {
 			serverLine(a_player.id, std::format("[Event] {} is on now! Type !events for details.", serverEvents.Defs()[live->first].name));
+		}
+		if (!options.mailFile.empty()) {
+			const auto notes = mailbox.Take(a_player.helloId, unixNow());
+			if (!notes.empty()) {
+				serverLine(a_player.id, std::format("[Mail] You have {} note{} waiting:", notes.size(), notes.size() == 1 ? "" : "s"));
+			}
+			for (const auto& note : notes) {
+				serverLine(a_player.id, note);
+			}
 		}
 		if (!options.dailyFile.empty()) {
 			if (const auto reward = logins.Claim(a_player.helloId, localDay())) {
@@ -6071,6 +6089,61 @@ void Server::Run()
 		chatCommands.Add("titles", "!titles (ranks you can earn)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 			return ChatCommands::Replies{ { a_caller.id, OnlineSocial::TitleList(OnlineSocial::TitleOf(leaderboard.Find(a_caller.identity))) } };
 		});
+		if (!options.mailFile.empty()) {
+			chatCommands.Add("mail", "!mail Name: text (a note they read when they next join)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+				const auto how = ChatCommands::Replies{ { a_caller.id, "[Mail] Type !mail Name: your note (or !mail <number> your note for someone on now)." } };
+				std::uint64_t    to = 0;
+				std::string      toName;
+				std::string_view text;
+				if (const auto colon = a_args.find(':'); colon != std::string_view::npos) {
+					const auto name = ChatCommands::Trim(a_args.substr(0, colon));
+					text = ChatCommands::Trim(a_args.substr(colon + 1));
+					const auto known = leaderboard.FindByName(name);
+					if (known.empty()) {
+						return { { a_caller.id, std::format("[Mail] Nobody called {} has played here.", name) } };
+					}
+					if (known.size() > 1) {
+						return { { a_caller.id, std::format("[Mail] {} players are called {}: send it while they are on, with !mail <number>.", known.size(), name) } };
+					}
+					to = known[0];
+					toName = std::string{ name };
+				} else if (std::uint32_t id = 0; !a_args.empty()) {
+					const auto space = a_args.find(' ');
+					const auto word = a_args.substr(0, space);
+					const auto [ptr, ec] = std::from_chars(word.data(), word.data() + word.size(), id);
+					const auto other = ec == std::errc{} && ptr == word.data() + word.size() ? playerById(id) : nullptr;
+					if (!other || !other->welcomed) {
+						return how;
+					}
+					to = other->helloId;
+					toName = OnlineServer::CleanName(other->name);
+					text = space == std::string_view::npos ? std::string_view{} : ChatCommands::Trim(a_args.substr(space + 1));
+				} else {
+					return how;
+				}
+				// Someone on now reads it at once; otherwise it waits.
+				for (const auto& [key, player] : players) {
+					if (player.welcomed && player.helloId == to && to != 0) {
+						const auto clean = OnlineSocial::Mailbox::Clean(text);
+						if (clean.empty()) {
+							return how;
+						}
+						return { { player.id, std::format("[Mail] From {} (just now): {}", OnlineServer::CleanName(a_caller.name), clean) },
+							{ a_caller.id, std::format("[Mail] {} is on now: they have it.", toName) } };
+					}
+				}
+				switch (mailbox.Send(a_caller.identity, OnlineServer::CleanName(a_caller.name), to, text, unixNow())) {
+				case OnlineSocial::Mailbox::Sent::kDone:
+					return { { a_caller.id, std::format("[Mail] Left for {}: they read it when they next join.", toName) } };
+				case OnlineSocial::Mailbox::Sent::kTheirsFull:
+					return { { a_caller.id, std::format("[Mail] {}'s mailbox is full.", toName) } };
+				case OnlineSocial::Mailbox::Sent::kYoursFull:
+					return { { a_caller.id, std::format("[Mail] You have {} notes waiting to be read already.", OnlineSocial::MAX_MAIL_SENT) } };
+				default:
+					return how;
+				}
+			});
+		}
 		if (!options.dailyFile.empty()) {
 			chatCommands.Add("board", "!board (today's jobs for caps)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 				return ChatCommands::Replies{ { a_caller.id, board.Show(a_caller.identity, localDay()) } };
@@ -6094,6 +6167,9 @@ void Server::Run()
         }
         if (!options.dailyFile.empty() && logins.TakeDirty() && !writeWhole(options.dailyFile, logins.Save())) {
             log("server: could not write the daily login rewards file");
+        }
+        if (!options.mailFile.empty() && mailbox.TakeDirty() && !writeWhole(options.mailFile, mailbox.Save())) {
+            log("server: could not write the mailbox file");
         }
 	};
 	const auto extrasTick = [&](Clock::time_point a_now) {

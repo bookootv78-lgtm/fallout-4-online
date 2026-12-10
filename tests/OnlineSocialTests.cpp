@@ -191,3 +191,58 @@ TEST("online social: in a running server, !board shows today's jobs")
 	f.fake->Deliver(1, Chat("!board"));
 	CHECK(Has(Lines(Received(f, 1)), "[Board] Today's jobs: 1."));
 }
+
+TEST("online social: the mailbox keeps notes until their reader joins, within its limits, and reads back its file")
+{
+	OnlineSocial::Mailbox box;
+	using Sent = OnlineSocial::Mailbox::Sent;
+	CHECK(box.Send(1, "Alice", 2, "  ", 100) == Sent::kEmpty);
+	CHECK(box.Send(1, "Alice", 0, "hi", 100) == Sent::kEmpty);
+	CHECK(box.Send(1, "Alice", 2, "meet at\tSanctuary <b>8</b>", 100) == Sent::kDone);
+	CHECK(box.Take(3, 200).empty());
+	OnlineSocial::Mailbox read;
+	read.Load(box.Save() + "junk\n0\t1\t1\tX\ty\n");
+	CHECK(read.Size() == 1);
+	const auto notes = read.Take(2, 100 + 7200);
+	REQUIRE(notes.size() == 1);
+	CHECK(notes[0] == "[Mail] From Alice (2 h ago): meet atSanctuary b8/b");
+	CHECK(read.Take(2, 100).empty());  // taken
+	CHECK(OnlineSocial::Mailbox::Clean(std::string(500, 'x')).size() == OnlineSocial::MAX_MAIL_TEXT);
+	// One sender can have only so many waiting, and one reader only so many.
+	for (std::size_t i = 0; i < OnlineSocial::MAX_MAIL_SENT; ++i) {
+		CHECK(box.Send(9, "Spam", 100 + i, "x", 0) == Sent::kDone);
+	}
+	CHECK(box.Send(9, "Spam", 500, "x", 0) == Sent::kYoursFull);
+	for (std::uint64_t from = 10; from < 10 + OnlineSocial::MAX_MAIL_WAITING; ++from) {
+		(void)box.Send(from, "Fan", 7, "x", 0);
+	}
+	CHECK(box.Send(99, "Fan", 7, "x", 0) == Sent::kTheirsFull);
+	CHECK(OnlineSocial::Ago(30) == "just now");
+	CHECK(OnlineSocial::Ago(86400 * 3) == "3 days ago");
+}
+
+TEST("online social: in a running server, a note to an offline player is read to them when they join")
+{
+	TempSessionFile mail;
+	Server::Options options;
+	options.mailFile = mail.path.string();
+	Fixture f{ options };
+	JoinAs(f, 1, "Alice", 0xA11CE);
+	JoinAs(f, 2, "Bob", 0xB0B);
+	f.fake->Drop(2);
+	Sync(f, 1);
+	Clear(f, { 1 });
+	f.fake->Deliver(1, Chat("!mail Nobody: hi"));
+	CHECK(Has(Lines(Received(f, 1)), "Nobody called Nobody has played here"));
+	f.fake->Deliver(1, Chat("!mail bob: see you at the event"));
+	CHECK(Has(Lines(Received(f, 1)), "Left for bob"));
+	JoinAs(f, 3, "Bob", 0xB0B);
+	const auto bob = Lines(Received(f, 3));
+	CHECK(Has(bob, "You have 1 note waiting"));
+	CHECK(Has(bob, "From Alice (just now): see you at the event"));
+	// On now: read at once, nothing kept.
+	Clear(f, { 1, 3 });
+	f.fake->Deliver(1, Chat("!mail Bob: again"));
+	CHECK(Has(Lines(Received(f, 1)), "Bob is on now"));
+	CHECK(Has(Lines(Received(f, 3)), "From Alice (just now): again"));
+}

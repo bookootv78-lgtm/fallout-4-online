@@ -160,6 +160,8 @@ public:
 		std::string                         leaderboardFile;
 		// Daily login rewards (common/OnlineSocial.h): who logged in on which day, for their streaks. Empty: no rewards.
 		std::string                         dailyFile;
+		// The mailbox (common/OnlineSocial.h): notes left for players, read to them when they next join. Empty: none.
+		std::string                         mailFile;
 		std::string                         statusFile;
 		std::vector<OnlineExtras::EventDef> events;
 		std::string                         onlineVersion;
