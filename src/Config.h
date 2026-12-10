@@ -172,6 +172,8 @@ namespace Config
 		// Fallout 4 Online: tips for a new character on a dedicated server (Tips): a welcome box with the rules, then short
 		// lines as things first happen. "/tips off" stops them for one character, false here for all.
 		bool        tips = true;
+		// Fallout 4 Online: in a session, who is online (names and levels) in red in the HUD's top-left corner (PlayersHud).
+		bool        playersOnline = true;
 		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F11 by default (it was F9, the game's own quickload,
 		// which could load a save instead).
 		std::uint32_t keyPhoto = 0x7A;

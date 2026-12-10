@@ -1336,6 +1336,15 @@ namespace Party
 		return lines;
 	}
 
+	std::optional<std::uint16_t> LevelOf(std::uint32_t a_id)
+	{
+		const auto it = known.find(a_id);
+		if (it == known.end() || !it->second.hasStatus) {
+			return std::nullopt;
+		}
+		return it->second.status.level;
+	}
+
 	std::string PanelPlayer(std::uint32_t a_id)
 	{
 		const auto player = FindPlayer(a_id);
