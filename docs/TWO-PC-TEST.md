@@ -1,36 +1,42 @@
 # Two-PC test checklist (Fallout 4 Online)
 
-Do this with two PCs, each on its own Steam account, both running the **same** Fallout 4 Online version. It takes
-about 45 minutes. Tick each box. When something fails, write down what you did and keep
-`Documents\My Games\Fallout4\F4SE\F4Multiplayer.log` from **both** PCs (and the crash file, if there is one).
+Do this with two PCs, each on its own Steam account, both running the **same** Fallout 4 Online version. Both
+players connect to the one Fallout 4 Online server (nobody hosts). It takes about 45 minutes. Tick each box. When
+something fails, write down what you did and keep `Documents\My Games\Fallout4\F4SE\F4Multiplayer.log` from
+**both** PCs (and the crash file, if there is one), plus `server.log` from the server PC if you can get it.
 
-Who is who: **H** = host, **F** = friend.
+Who is who: **A** and **B** = the two players. **Server** = the always-on server PC.
 
-## 1. Setup (F, from the friend package)
-- [ ] The friend package unzips, "Copy my Steam Fallout 4" works, and the launcher says "Ready to play."
-- [ ] F's normal Fallout 4 saves and settings are unchanged afterwards.
+## 1. Setup (on each PC, from the installer)
+- [ ] The installer runs, setup finds Steam Fallout 4, copies it and collects the Nexus downloads.
+- [ ] The player's normal Fallout 4 saves and settings are unchanged afterwards.
+- [ ] The launcher has no Host, no game list and no "Change server": only the one server.
 
 ## 2. New character and fast start
-- [ ] H: HOST with no saves. There's no intro, you're in Diamond City, and the screen isn't stuck black or white.
-- [ ] H can't be hurt for 30 s. Character creation (looks, then name/S.P.E.C.I.A.L.) opens and finishes.
-- [ ] The starter pack picker shows up. The pack's items are in your inventory, and it can't be picked a second time.
-- [ ] You can save, quit and HOST again: the same character loads and no second starter pack is offered.
+- [ ] A: double-click the shortcut with no saves. The loading screen shows, no main menu, and you're in Diamond City
+      on the server. The screen isn't stuck black or white.
+- [ ] A can't be hurt for 30 s. Character creation (looks, then name/S.P.E.C.I.A.L.) opens and finishes.
+- [ ] The starter pack shows up in your inventory, and no second pack is offered.
+- [ ] Quit and start from the shortcut again: the same character loads on the server.
 
-## 3. Hosting and joining
-- [ ] H shows up in F's game list within about 30 s. F joins and is moved next to H.
-- [ ] Both see each other with the right face, gear, name and health bar.
-- [ ] F leaves and rejoins. H quits while F is still connected, and F's game survives it.
+## 3. Both on the server
+- [ ] B starts from the shortcut and is on the server within about a minute. Both see each other with the right face,
+      gear, name and health bar.
+- [ ] B quits and starts again: B is back on the server. If the connection drops, F1 > Join brings you back.
+- [ ] F1 shows only "Join" the server: no Host, no server browser, no "Join by address".
 
 ## 4. Playing together
-- [ ] Walk, run and fast travel together. Enemies fight both players.
-- [ ] Downed: H goes to 0 HP. F revives in 2 s and loses one stimpak. With no stimpak, the revive is refused.
+- [ ] Walk and run together. Enemies fight both players.
+- [ ] No fast travel: the map's fast travel and F7 are refused with a "walk there" message.
+- [ ] Downed: A goes to 0 HP. B revives in 2 s and loses one stimpak. With no stimpak, the revive is refused.
 - [ ] Enemies feel tougher with 2 players. Kills give both players XP.
-- [ ] F8 ping, F7 teleport to friend, F6 player list and F9 photo mode all work.
+- [ ] F8 ping, F6 player list and F11 photo mode all work.
 
 ## 5. Chat and commands
 - [ ] Y chat works both ways. Sending 6 lines quickly gets limited.
-- [ ] /stats, /quests, /bounty (you get caps when the target dies), /need /greed /pass, /challenge, /preset hard (host only), /photo.
-- [ ] H mutes F: F's chat stops showing for H's side.
+- [ ] /stats, /quests, /bounty (you get caps when the target dies), /need /greed /pass, /challenge, /photo.
+- [ ] /preset says the server sets the rules (there are no presets to pick).
+- [ ] !help, !me, !top, !events and !shield answer in chat.
 
 ## 6. Trading (the risky one)
 - [ ] F1 > Trade within 15 m: the request shows up and accept works.
@@ -39,11 +45,11 @@ Who is who: **H** = host, **F** = friend.
 - [ ] Cancel mid-trade: everyone keeps their own items.
 - [ ] Drop a stimpak from your offer before the swap: the trade fails cleanly and both sides get their items back.
 
-## 7. Host controls and safety
-- [ ] H kicks F, then bans F: F can't rejoin until unbanned.
-- [ ] Note: right now **anyone** on Steam can join an open game. Decide if that's OK for your sessions.
+## 7. Admin and safety
+- [ ] An admin (!login with the server's admin password) kicks B, then bans B: B can't rejoin until unbanned.
+- [ ] Anyone with Fallout 4 Online can join the server. Admins handle trouble with !kick, !ban and !mute.
 
 ## 8. Endurance
-- [ ] Play for 60+ minutes together (combat, looting, a settlement, a quest) without a crash or desync.
+- [ ] Play for 60+ minutes together (combat, looting, a quest) without a crash or desync.
 
 Record: version ____, date ____, result: pass / fail, notes: ____________________

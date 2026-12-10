@@ -18,9 +18,11 @@ test-server.ps1. All of them go in one folder on the server PC.
    (all options are listed at the top of server/main.cpp in the source).
 4. ROUTER: if the script says the router didn't accept UPnP, open the router's page and forward UDP port 7779 to this
    PC's local address (the script prints it), and reserve that address for this PC.
-5. PLAYERS: in the launcher, Change server... > myf4server.duckdns.org, then PLAY ON SERVER.
-   Players in the SAME house as the server may need the server PC's local address (e.g. 192.168.1.50) instead,
-   because many routers can't loop back to their own public address.
+5. PLAYERS: nothing to type. There is one server and every player's launcher connects to it by itself: its
+   address goes in server.txt in the installer (makensis -DSERVER_ADDRESS=...) and in every update zip. Players
+   can't host and can't pick another server.
+   A player in the SAME house as the server may need the server PC's local address (e.g. 192.168.1.50) in their
+   server.txt instead, because many routers can't loop back to their own public address.
 
 PUBLIC SERVER (Fallout 4 Online 0.4.7): the install sets these up by itself.
 - Rules: each player plays the story on their own, enemies are tougher for groups, at most 6 players.
@@ -50,7 +52,7 @@ PUBLIC SERVER (Fallout 4 Online 0.4.7): the install sets these up by itself.
 - Discord: in Discord, Server Settings > Integrations > Webhooks > New Webhook > Copy Webhook URL. Paste it as the only
   line of discord-webhook.txt in the server's folder. Joins and leaves show in that channel within a minute.
 
-Host controls: run C:\F4MPServer\server-console.cmd as administrator. Type help, players, kick <n>, ban <n>, bans,
+Admin console: run C:\F4MPServer\server-console.cmd as administrator. Type help, players, kick <n>, ban <n>, bans,
 unban <n>, say <text>. Close the window and the background server starts again.
 Logs: C:\F4MPServer\server.log. World: C:\F4MPServer\session.dat (back it up now and then). Bans: bans.txt.
 Updating: when a new Fallout 4 Online version comes out, run install-server.ps1 again with the new F4MPServer.exe.
