@@ -985,6 +985,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "extras.challenge", { { "target", "X" }, { "done", "X" }, { "caps", "X" } }, "Weekly challenge: kill X enemies in co-op (X / X), reward X caps" },
 		{ "extras.challenge_taken", { { "target", "X" }, { "done", "X" } }, "Weekly challenge: kill X enemies in co-op (X / X), done: reward taken" },
 		{ "extras.challenge_done", { { "caps", "X" } }, "Weekly challenge done: X caps" },
+		{ "extras.preset_server", {}, "There's one server and it sets the rules for everyone, so there are no presets to pick." },
 		{ "extras.preset_set", { { "preset", "X" } }, "Rules set to X: used from the next time you host" },
 		{ "extras.presets", {}, "Presets: /preset casual, /preset normal, /preset hard" },
 		{ "extras.commands", {}, "Commands: /stats /quests /bounty /need /greed /pass /challenge /preset casual|normal|hard /photo" },

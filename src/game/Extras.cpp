@@ -370,7 +370,12 @@ namespace Extras
 		} else if (word == "challenge") {
 			ShowChallenge();
 		} else if (word == "preset") {
-			Preset(arg);
+			// Fallout 4 Online: the launcher's game plays on the one server only, which sets the rules; nobody hosts.
+			if (const auto& settings = Config::Get(); settings.onlineOnly && !settings.serverAddress.empty()) {
+				Hud::Notify(Text::Get("extras.preset_server"));
+			} else {
+				Preset(arg);
+			}
 		} else if (word == "photo") {
 			TogglePhoto();
 		} else {

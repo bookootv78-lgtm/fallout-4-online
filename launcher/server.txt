@@ -1,2 +1,2 @@
-# Fallout 4 Online dedicated server: "host" or "host:port" (UDP, port 7779 if none).
-# Replace the line below with your server address, or use "Change server..." in the launcher.
+# The Fallout 4 Online server: "host" or "host:port" (UDP, port 7779 if none).
+# There is one server and everyone plays on it. The install and every update write its address below.

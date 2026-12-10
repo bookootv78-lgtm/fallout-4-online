@@ -585,7 +585,7 @@ namespace Fallout4Online
 					var target = Path.Combine(saves, name + ".fos");
 					if (Path.GetFullPath(pick.FileName).Equals(Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase)) return;
 					File.Copy(pick.FileName, target, true);
-					File.SetLastWriteTime(target, DateTime.Now);  // the newest save: it loads on the next PLAY ON SERVER, HOST or BROWSE GAMES
+					File.SetLastWriteTime(target, DateTime.Now);  // the newest save: it loads on the next start
 					var cosave = Path.ChangeExtension(pick.FileName, ".f4se");
 					if (File.Exists(cosave)) File.Copy(cosave, Path.Combine(saves, name + ".f4se"), true);
 					MessageBox.Show(this, "Copied. Your original save was not changed.\r\nIt loads the next time you start the game from this launcher.\r\n\r\n" +

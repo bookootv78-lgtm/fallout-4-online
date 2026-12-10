@@ -77,3 +77,13 @@ launcher/HOW TO PLAY.txt.
 
 New: launcher/server.txt, tools/home-server/ (README.txt, install-server.ps1, server-console.cmd, test-server.ps1).
 Changed: launcher/Launcher.cs (PLAY ON SERVER, Change server...), launcher/HOW TO PLAY.txt, README.md.
+
+## Changes in Fallout 4 Online v0.4.8: one server only
+
+Fallout 4 Online is played on one always-on server, and the launcher connects to it by itself. The docs and texts
+no longer talk about hosting a game or joining someone else's: README.md, launcher/HOW TO PLAY.txt,
+launcher/server.txt, launcher/Splash.cs, docs/TWO-PC-TEST.md, tools/home-server/README.txt, installer/README.md and
+installer/Fallout4Online-Setup.nsi. src/game/Extras.cpp: /preset (a host's rule preset) says the server sets the
+rules when the game plays on the server (new text key extras.preset_server in src/TextEnglish.h, dist/lang/en.txt,
+dist/lang/en-gb.txt and tests/TextTests.cpp). F4Multiplayer's hosting and joining code stays in the source: the
+server and the networking are built on it, and the launcher's game just doesn't offer it.

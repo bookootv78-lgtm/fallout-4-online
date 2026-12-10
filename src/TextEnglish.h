@@ -764,6 +764,7 @@ namespace Text
 		{ "extras.challenge", "Weekly challenge: kill {target} enemies in co-op ({done} / {target}), reward {caps} caps" },
 		{ "extras.challenge_taken", "Weekly challenge: kill {target} enemies in co-op ({done} / {target}), done: reward taken" },
 		{ "extras.challenge_done", "Weekly challenge done: {caps} caps" },
+		{ "extras.preset_server", "There's one server and it sets the rules for everyone, so there are no presets to pick." },
 		{ "extras.preset_set", "Rules set to {preset}: used from the next time you host" },
 		{ "extras.presets", "Presets: /preset casual, /preset normal, /preset hard" },
 		{ "extras.commands", "Commands: /stats /quests /bounty /need /greed /pass /challenge /preset casual|normal|hard /photo" },
