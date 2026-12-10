@@ -928,6 +928,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "online.you", {}, "You" },
 		{ "online.server", {}, "Server" },
 		{ "online.no_travel", {}, "No fast travel or teleporting on this server: walk there" },
+		{ "online.new_character", {}, "NEW CHARACTER" },
 		{ "online.died", {}, "You died: what you carried lies where you fell for anyone to take, and your followers are free to recruit again" },
 		{ "online.died_reset", {}, "Back to basics: your perks and S.P.E.C.I.A.L. were reset. Spend your points again in the Pip-Boy" },
 		{ "online.companion_fell", { { "npc", "Dogmeat" } }, "Dogmeat fell: nobody can recruit them until the daily reset, and whoever lost them never can again" },

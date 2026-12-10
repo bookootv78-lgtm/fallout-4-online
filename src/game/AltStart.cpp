@@ -966,10 +966,50 @@ namespace AltStart
 			}
 		}
 
+		// Fallout 4 Online, a server game (bOnlineOnly): the quick save and quick load keys (F5, F9 and the pad's) do nothing.
+		// Their buttons are taken off in the control map the game has in memory (never written to ControlMap_Custom.txt by
+		// us), and looked at again every few seconds in case the game built its maps again (its controls settings).
+		Clock::time_point quickKeysAt{};
+		bool              quickKeysLogged = false;
+
+		void UnmapQuickKeys(Clock::time_point a_now)
+		{
+			if (a_now - quickKeysAt < 5s) {
+				return;
+			}
+			quickKeysAt = a_now;
+			const auto map = RE::ControlMap::GetSingleton();
+			if (!map) {
+				return;
+			}
+			const RE::BSFixedString quicksave{ "Quicksave" };
+			const RE::BSFixedString quickload{ "Quickload" };
+			std::uint32_t           taken = 0;
+			for (auto* context : map->controlMaps) {
+				if (!context) {
+					continue;
+				}
+				for (auto& mappings : context->deviceMappings) {
+					for (auto& mapping : mappings) {
+						if ((mapping.eventID == quicksave || mapping.eventID == quickload) && mapping.inputKey != static_cast<std::int32_t>(RE::ControlMap::kInvalid)) {
+							mapping.inputKey = static_cast<std::int32_t>(RE::ControlMap::kInvalid);
+							++taken;
+						}
+					}
+				}
+			}
+			if (taken > 0 && !std::exchange(quickKeysLogged, true)) {
+				REX::INFO("AltStart: server game: the quick save and quick load keys are off ({} buttons)", taken);
+			}
+		}
+
 		// Fallout 4 Online: characters made for the server (common/ServerCharacters.h), the game's side.
 		void CharacterFrame(Clock::time_point a_now)
 		{
 			const auto& settings = Config::Get();
+			if (settings.onlineOnly) {
+				UnmapQuickKeys(a_now);
+			}
 			// A box is up: its answer.
 			if (characterBox != CharacterBox::kNone) {
 				std::optional<std::uint8_t> answer;
@@ -1075,6 +1115,17 @@ namespace AltStart
 	{
 		std::scoped_lock l{ pressLock };
 		serverPack = a_pack;
+	}
+
+	void StartNewCharacter()
+	{
+		REX::INFO("AltStart: the player asked for a new character: back to the main menu, then a new game");
+		serverCharacter = false;  // this game's saves keep their mark; the new game sets its own
+		forceNew = true;
+		menuDone = false;
+		skipTries = 0;
+		mainMenuSince = {};
+		QuitToMainMenu();
 	}
 
 	void OnCharacterRefused(const std::string& a_reason)
