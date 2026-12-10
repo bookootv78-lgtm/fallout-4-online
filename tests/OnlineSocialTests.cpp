@@ -5,6 +5,8 @@
 
 #include "OnlineSocial.h"
 
+#include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -109,7 +111,15 @@ TEST("online social: in a running server, a joiner gets today's reward once, emo
 		const auto alice = Received(f, 1);
 		const auto rewards = Decoded(alice, MT::kDailyReward, [](auto a_data) { return Protocol::DecodeDailyReward(a_data); });
 		REQUIRE(rewards.size() == 1);
-		CHECK(rewards[0] == (Protocol::DailyReward{ 25, 1 }));
+		const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+		std::tm    local{};
+#ifdef _WIN32
+		localtime_s(&local, &now);
+#else
+		localtime_r(&now, &local);
+#endif
+		const auto* season = OnlineSocial::SeasonOn(local.tm_mon + 1, local.tm_mday);  // a season pays more
+		CHECK(rewards[0] == (Protocol::DailyReward{ 25 * (season ? season->pay : 1u), 1 }));
 		CHECK(Has(Lines(alice), "[Daily] Day 1 in a row: 25 caps"));
 		Clear(f, { 1, 2 });
 
@@ -245,4 +255,23 @@ TEST("online social: in a running server, a note to an offline player is read to
 	f.fake->Deliver(1, Chat("!mail Bob: again"));
 	CHECK(Has(Lines(Received(f, 1)), "Bob is on now"));
 	CHECK(Has(Lines(Received(f, 3)), "From Alice (just now): again"));
+}
+
+TEST("online social: seasons cover their days, the New Year's across the year's turn, and !season names the next")
+{
+	REQUIRE(OnlineSocial::SeasonOn(10, 31));
+	CHECK(OnlineSocial::SeasonOn(10, 31)->name == "Halloween Week");
+	CHECK(!OnlineSocial::SeasonOn(11, 1));
+	REQUIRE(OnlineSocial::SeasonOn(1, 1));
+	CHECK(OnlineSocial::SeasonOn(1, 1)->name == "Wasteland New Year");
+	CHECK(OnlineSocial::SeasonOn(12, 31)->name == "Wasteland New Year");
+	CHECK(OnlineSocial::SeasonOn(12, 20)->name == "Holiday Season");
+	CHECK(!OnlineSocial::SeasonOn(1, 3));
+	CHECK(OnlineSocial::SeasonStatus(12, 10) == "[Season] No season event right now. Next: Holiday Season from Dec 15.");
+	CHECK(OnlineSocial::SeasonStatus(3, 1) == "[Season] No season event right now. Next: Nuka-Cola Summer from Jul 1.");
+	CHECK(OnlineSocial::SeasonStatus(1, 5) == "[Season] No season event right now. Next: Valentine's Week from Feb 10.");
+	CHECK(OnlineSocial::SeasonStatus(10, 26).starts_with("[Season] Halloween Week is on now."));
+	for (const auto& season : OnlineSocial::SEASONS) {
+		CHECK(OnlineSocial::DAILY_MAX_CAPS * season.pay <= Protocol::MAX_DAILY_REWARD);
+	}
 }

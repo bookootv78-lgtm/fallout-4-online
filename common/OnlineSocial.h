@@ -10,6 +10,8 @@
 //   by the game's identity in a small text file beside the server.
 // - Bounty board: three jobs a day for everyone (kill so many enemies, collect /bounty bounties, fight in an event, play
 //   so many minutes), each paying caps once to each player who finishes it. Progress lives for the day, in memory.
+// - Seasons: themed weeks on the calendar (Halloween, the holidays...) said on join and in !season, when the daily
+//   reward and the bounty board pay more.
 // - Mailbox: "!mail Name: text" leaves a note for a player who is offline (or on), read to them when they next join,
 //   kept in a small text file beside the server.
 
@@ -541,4 +543,59 @@ namespace OnlineSocial
 		std::vector<Mail> mails;
 		bool              dirty = false;
 	};
+
+	// ---- seasonal events -----------------------------------------------------------------------------------------------
+
+	struct Season
+	{
+		std::string_view name;
+		int              fromMonth = 1, fromDay = 1, toMonth = 1, toDay = 1;  // both days in it; it may run past New Year
+		std::string_view line;  // said on join
+		std::uint32_t    pay = 2;  // the daily reward and the bounty board pay this many times over
+	};
+
+	inline constexpr std::array SEASONS{
+		Season{ "Wasteland New Year", 12, 31, 1, 2, "Happy New Year from the Commonwealth! Daily rewards and bounty board jobs pay double.", 2 },
+		Season{ "Valentine's Week", 2, 10, 2, 16, "Valentine's Week: bring a friend! Bounty board jobs and daily rewards pay double.", 2 },
+		Season{ "Nuka-Cola Summer", 7, 1, 7, 7, "Nuka-Cola Summer is here: double caps from the daily reward and the bounty board.", 2 },
+		Season{ "Halloween Week", 10, 25, 10, 31, "Halloween Week: the ghouls are restless. Daily rewards and bounty board jobs pay double.", 2 },
+		Season{ "Harvest Festival", 11, 22, 11, 28, "Harvest Festival: thanks for playing! Double caps from the daily reward and the bounty board.", 2 },
+		Season{ "Holiday Season", 12, 15, 12, 30, "Happy holidays, wastelanders! Daily rewards and bounty board jobs pay double until Dec 30.", 2 },
+	};
+
+	// The season on this date (month 1-12), if any.
+	[[nodiscard]] constexpr const Season* SeasonOn(int a_month, int a_day)
+	{
+		const auto at = a_month * 100 + a_day;
+		for (const auto& season : SEASONS) {
+			const auto from = season.fromMonth * 100 + season.fromDay;
+			const auto to = season.toMonth * 100 + season.toDay;
+			if (from <= to ? (at >= from && at <= to) : (at >= from || at <= to)) {
+				return &season;
+			}
+		}
+		return nullptr;
+	}
+
+	// "!season": the one on now, or the next.
+	[[nodiscard]] inline std::string SeasonStatus(int a_month, int a_day)
+	{
+		if (const auto* now = SeasonOn(a_month, a_day)) {
+			return std::format("[Season] {} is on now. {}", now->name, now->line);
+		}
+		const auto    at = a_month * 100 + a_day;
+		const auto    wait = [&](const Season& a_season) {  // how far ahead it starts, the year's turn counted
+			const auto from = a_season.fromMonth * 100 + a_season.fromDay;
+			return from > at ? from - at : from + 1300 - at;
+		};
+		const Season* next = nullptr;
+		for (const auto& season : SEASONS) {
+			if (!next || wait(season) < wait(*next)) {
+				next = &season;
+			}
+		}
+		static constexpr std::array<std::string_view, 12> MONTHS{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+		return next ? std::format("[Season] No season event right now. Next: {} from {} {}.", next->name, MONTHS[static_cast<std::size_t>(next->fromMonth - 1)], next->fromDay) :
+		              std::string{ "[Season] No season events." };
+	}
 }

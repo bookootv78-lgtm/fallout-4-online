@@ -2206,6 +2206,23 @@ void Server::Run()
 		}
 	}
 	const auto unixNow = [] { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
+	// Today's month (1-12) and day on the server machine's own calendar.
+	const auto localDate = [] {
+		const std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+		std::tm           local{};
+#ifdef _WIN32
+		localtime_s(&local, &t);
+#else
+		localtime_r(&t, &local);
+#endif
+		return std::pair{ local.tm_mon + 1, local.tm_mday };
+	};
+	// The season event on now (common/OnlineSocial.h): how many times over the daily reward and the board pay.
+	const auto seasonPay = [&] {
+		const auto [month, day] = localDate();
+		const auto* season = OnlineSocial::SeasonOn(month, day);
+		return season ? season->pay : 1u;
+	};
 	// Today on the server machine's own calendar, as days since 1970.
 	const auto localDay = [] {
 		const std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
@@ -2236,8 +2253,9 @@ void Server::Run()
 			return;
 		}
 		for (const auto& paid : board.Add(a_player.helloId, localDay(), a_job)) {
-			send(a_player.key, Protocol::Encode(Protocol::DailyReward{ paid.caps, 0 }), true);
-			serverLine(a_player.id, paid.line);
+			const auto pay = seasonPay();
+			send(a_player.key, Protocol::Encode(Protocol::DailyReward{ paid.caps * pay, 0 }), true);
+			serverLine(a_player.id, pay > 1 ? std::format("{} Season bonus: x{}, {} caps in all.", paid.line, pay, paid.caps * pay) : paid.line);
 			log(std::format("server: player {} finished bounty board job {}, {} caps", a_player.id, paid.job, paid.caps));
 		}
 	};
@@ -2280,9 +2298,16 @@ void Server::Run()
 			}
 		}
 		if (!options.dailyFile.empty()) {
+			if (const auto season = std::apply(OnlineSocial::SeasonOn, localDate())) {
+				serverLine(a_player.id, std::format("[Season] {}", season->line));
+			}
 			if (const auto reward = logins.Claim(a_player.helloId, localDay())) {
-				send(a_player.key, Protocol::Encode(Protocol::DailyReward{ reward->caps, static_cast<std::uint16_t>((std::min)(reward->streak, 0xFFFFu)) }), true);
+				const auto pay = seasonPay();
+				send(a_player.key, Protocol::Encode(Protocol::DailyReward{ reward->caps * pay, static_cast<std::uint16_t>((std::min)(reward->streak, 0xFFFFu)) }), true);
 				serverLine(a_player.id, OnlineSocial::RewardLine(*reward));
+				if (pay > 1) {
+					serverLine(a_player.id, std::format("[Season] Season bonus: x{}, {} caps in all today.", pay, reward->caps * pay));
+				}
 				log(std::format("server: player {} daily login reward, day {} in a row, {} caps", a_player.id, reward->streak, reward->caps));
 			}
 		}
@@ -6145,6 +6170,10 @@ void Server::Run()
 			});
 		}
 		if (!options.dailyFile.empty()) {
+			chatCommands.Add("season", "!season (this season's event)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+				const auto [month, day] = localDate();
+				return ChatCommands::Replies{ { a_caller.id, OnlineSocial::SeasonStatus(month, day) } };
+			});
 			chatCommands.Add("board", "!board (today's jobs for caps)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 				return ChatCommands::Replies{ { a_caller.id, board.Show(a_caller.identity, localDay()) } };
 			});

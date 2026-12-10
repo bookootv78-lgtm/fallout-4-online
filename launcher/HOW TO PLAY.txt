@@ -89,6 +89,8 @@ SERVER COMMANDS (type them in chat; only you see the answer)
             while), each paying caps once when you finish it. New jobs every day.
 !mail       leave a note for another player: !mail Name: your note. If they're offline they get it the next
             time they join; if they're on, right away.
+!season     the season event: Halloween Week, the Harvest Festival, the Holiday Season, New Year and more.
+            During one the daily reward and bounty board jobs pay double.
 !titles     ranks you earn on the leaderboard (Scavenger, Gunslinger, Veteran, Legend...). Your title shows
             before your chat lines and in !players.
 !emotes     the emotes: !wave, !dance, !cheer, !salute, !laugh, !bow, !shrug, !thumbsup, !facepalm, !sit.
