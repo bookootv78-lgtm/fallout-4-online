@@ -967,6 +967,16 @@ namespace Session
 					}
 				}
 				break;
+			case MessageType::kPartyStage:  // Fallout 4 Online: a party member's story quest stage
+				if (const auto msg = Protocol::DecodeQuestStage(a_data)) {
+					QuestSync::ApplyParty(*msg);
+				}
+				break;
+			case MessageType::kPartyMembers:  // Fallout 4 Online
+				if (const auto msg = Protocol::DecodePartyMembers(a_data)) {
+					QuestSync::SetParty(msg->playerIds);
+				}
+				break;
 			case MessageType::kRadiantStarted:
 				if (const auto msg = Protocol::DecodeRadiantStart(a_data)) {
 					if (!EncounterRuns::OnStart(*msg)) {  // an encounter's run, or a radiant's

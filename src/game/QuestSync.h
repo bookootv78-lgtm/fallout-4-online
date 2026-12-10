@@ -25,6 +25,11 @@ namespace QuestSync
 	// loading. Waits its turn; some aren't set at all (see StageRules).
 	void Apply(const Protocol::QuestStage& a_stage, bool a_live);
 
+	// Fallout 4 Online: who is in our party now (kPartyMembers; empty: none), and a party member's story quest stage
+	// (kPartyStage), followed only if our player is on that quest too (an own-story server's parties).
+	void SetParty(std::vector<std::uint32_t> a_members);
+	void ApplyParty(const Protocol::QuestStage& a_stage);
+
 	// A friend's stage of a radiant's run shared here (RadiantSync), to set like theirs of any quest.
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live);
 

@@ -18,6 +18,7 @@
 #include "BenchNumbersBook.h"
 #include "CompanionBook.h"
 #include "LootTurns.h"
+#include "PartyBook.h"
 #include "PvpRules.h"
 #include "OnlineServer.h"
 #include "TimeScaleBook.h"
@@ -856,6 +857,9 @@ void Server::Run()
 	OnlineServer::ServerClock                             serverClock{ options.timeScale };  // Fallout 4 Online: Options::serverClock
 	LootTurns::Book                                       lootTurns;  // Fallout 4 Online: Options::lootTurns
 	PvpRules::Book                                        pvp;        // Fallout 4 Online: Options::pvp
+	PartyBook::Book                                       parties;    // Fallout 4 Online: parties (an own-story server's)
+	std::unordered_set<std::uint32_t>                     partyQuests;  // quests whose stages went to a party alone: their rewards too
+	std::unordered_map<std::uint32_t, std::vector<std::uint64_t>> partyRewards;  // reward id -> who it is for (RewardBook::Who)
 	std::map<std::uint32_t, std::uint8_t>                 markers;      // discovered map markers (flags)
 	// NPCs the host's game has had alive in this session (it claimed them or reported their health) or seen
 	// die while another game ran them: its world can't be dead "from its save" about those (see handleDeath).
@@ -2080,6 +2084,17 @@ void Server::Run()
 
 	// The player is gone: the others are told, the NPCs they ran are free for someone else, and the hits sent to their
 	// game are answered for it.
+	// Fallout 4 Online: a party's members are told who is in it now (a party of one is none: told an empty list).
+	const auto tellParty = [&](const std::vector<std::uint32_t>& a_members) {
+		const Protocol::PartyMembers now{ a_members.size() < 2 ? std::vector<std::uint32_t>{} : a_members };
+		const auto                   packet = Protocol::Encode(now);
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && std::ranges::find(a_members, other.id) != a_members.end()) {
+				send(key, packet, true);
+			}
+		}
+	};
+
 	const auto leave = [&](const Player& a_player) {
 		if (a_player.welcomed) {
 			log(std::format("[tla] s leave player={}", a_player.id));  // the TLA+ check of a run (tlaDrop below)
@@ -2089,6 +2104,7 @@ void Server::Run()
 			log(std::format("server: player {} left", a_player.id));
 			logEvent("leave", a_player.name, welcomedCount() - 1);
 			pvp.Left(a_player.id);
+			tellParty(parties.Leave(a_player.id));  // Fallout 4 Online
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			sendTrades(tradeBook.Left(a_player.id));  // Fallout 4 Online
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
@@ -2584,6 +2600,11 @@ void Server::Run()
 		// here then): once each, by the identity they said hello with (RewardBook::Ledger).
 		for (const auto* entry : rewardLedger.Owed(RewardBook::Who(a_player.helloId, a_player.id), Clock::now())) {
 			if (entry->giver == RewardBook::Who(a_player.helloId, a_player.id)) {
+				continue;
+			}
+			// Fallout 4 Online: a party's reward is its members' alone (those in the party when it was turned in).
+			if (const auto party = partyRewards.find(entry->id);
+				party != partyRewards.end() && std::ranges::find(party->second, RewardBook::Who(a_player.helloId, a_player.id)) == party->second.end()) {
 				continue;
 			}
 			const auto& reward = entry->reward;
@@ -5446,6 +5467,84 @@ void Server::Run()
 			return { { a_caller.id, line.empty() ? std::string{ "Nobody is wanted." } : "Wanted: " + line } };
 		});
 	}
+	// Fallout 4 Online: parties. On a server where each player has their own story, party members on the same story
+	// quest move it along together and each gets its rewards (handlePartyStage, handleQuestReward).
+	if (!options.sharedStory) {
+		chatCommands.Add("party", "!party invite <n>, !party accept, !party leave (share story quests you're both on)",
+			[&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+				const auto now = Clock::now();
+				const auto space = a_args.find(' ');
+				const auto verb = a_args.substr(0, space);
+				const auto rest = space == std::string_view::npos ? std::string_view{} : a_args.substr(space + 1);
+				const auto nameOf = [&](std::uint32_t a_id) {
+					const auto player = playerById(a_id);
+					return player ? OnlineServer::CleanName(player->name) : std::string{ "a player" };
+				};
+				if (verb == "invite") {
+					const auto id = OnlineServer::Number(rest);
+					const auto target = id ? playerById(*id) : nullptr;
+					if (!target || !target->welcomed || target->kicked) {
+						return { { a_caller.id, "No such player (!players lists their numbers)." } };
+					}
+					switch (parties.Invite(a_caller.id, target->id, now)) {
+					case PartyBook::Answer::kSelf:
+						return { { a_caller.id, "You can't invite yourself." } };
+					case PartyBook::Answer::kAlreadyIn:
+						return { { a_caller.id, std::format("{} is in your party already.", nameOf(target->id)) } };
+					case PartyBook::Answer::kInAnother:
+						return { { a_caller.id, std::format("{} is in another party.", nameOf(target->id)) } };
+					case PartyBook::Answer::kTheirFull:
+						return { { a_caller.id, std::format("Your party is full ({} players).", PartyBook::MAX_MEMBERS) } };
+					default:
+						break;
+					}
+					return { { a_caller.id, std::format("You invited {} to your party.", nameOf(target->id)) },
+						{ target->id, std::format("{} invites you to their party: type !party accept within 2 minutes.", OnlineServer::CleanName(a_caller.name)) } };
+				}
+				if (verb == "accept") {
+					const auto inviter = parties.InviterOf(a_caller.id);
+					const auto before = parties.MembersOf(a_caller.id);
+					if (parties.Accept(a_caller.id, now) != PartyBook::Answer::kDone) {
+						return { { a_caller.id, "Nobody invited you to a party (or it was over 2 minutes ago, or that party is full)." } };
+					}
+					if (!before.empty()) {
+						auto stay = before;
+						std::erase(stay, a_caller.id);
+						tellParty(stay);
+					}
+					const auto members = parties.MembersOf(a_caller.id);
+					tellParty(members);
+					log(std::format("server: player {} joined player {}'s party ({} in it)", a_caller.id, inviter.value_or(0), members.size()));
+					ChatCommands::Replies out;
+					for (const auto member : members) {
+						out.push_back({ member, std::format("{} joined the party. Story quests you're both on move along together.", OnlineServer::CleanName(a_caller.name)) });
+					}
+					return out;
+				}
+				if (verb == "leave") {
+					const auto stay = parties.Leave(a_caller.id);
+					if (stay.empty()) {
+						return { { a_caller.id, "You aren't in a party." } };
+					}
+					tellParty(stay);
+					send(keyOfPlayer(a_caller.id), Protocol::Encode(Protocol::PartyMembers{}), true);
+					ChatCommands::Replies out{ { a_caller.id, "You left the party." } };
+					for (const auto member : stay) {
+						out.push_back({ member, std::format("{} left the party.", OnlineServer::CleanName(a_caller.name)) });
+					}
+					return out;
+				}
+				const auto members = parties.MembersOf(a_caller.id);
+				if (members.empty()) {
+					return { { a_caller.id, "You aren't in a party. !party invite <n> asks a player (!players lists their numbers)." } };
+				}
+				std::string line = "Your party:";
+				for (const auto member : members) {
+					line += " " + nameOf(member);
+				}
+				return { { a_caller.id, line } };
+			});
+	}
 	chatCommands.Add("say", "!say <text>", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
 		if (a_args.empty()) {
 			return { { a_caller.id, "!say <text>" } };
@@ -5929,10 +6028,56 @@ void Server::Run()
 		const auto packet = Protocol::Encode(Protocol::QuestReward{ entry->id, a_player.id, report->kind, report->quest, report->source, report->xp, report->items, rewardLedger.Run() },
 			Protocol::MessageType::kQuestReward);
 		const auto id = entry->id;
+		// Fallout 4 Online: on an own-story server a quest the party moved along together rewards the party alone,
+		// each member getting all of it (not split, unlike kills).
+		const bool forParty = !options.sharedStory && partyQuests.contains(report->quest);
+		if (forParty) {
+			auto& whom = partyRewards[id];
+			for (const auto& [key, other] : players) {
+				if (other.welcomed && parties.Together(a_player.id, other.id)) {
+					whom.push_back(RewardBook::Who(other.helloId, other.id));
+				}
+			}
+		}
 		for (const auto& [key, other] : players) {
-			if (other.welcomed && key != a_player.key) {
+			if (other.welcomed && key != a_player.key && (!forParty || parties.Together(a_player.id, other.id))) {
 				send(key, packet, true);
 				rewardLedger.Sent(id, RewardBook::Who(other.helloId, other.id), Clock::now());
+			}
+		}
+	};
+
+	// Fallout 4 Online: on an own-story server, a story quest stage a party member did goes to the others in their party
+	// alone (their games move it along only if they are on that quest too: QuestSync). Relayed, never kept: the session's
+	// own story stays each player's own.
+	const auto handlePartyStage = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player) || options.sharedStory) {
+			return;
+		}
+		auto stage = Protocol::DecodeQuestStage(a_data);
+		if (!stage || !Protocol::IsShareableRef(stage->quest)) {
+			return;
+		}
+		if (const auto refusal = StageAuthority::Judge(questOf(stage->quest), stage->stage, a_player.local); refusal != StageAuthority::Refusal::kNone) {
+			refusedOnce(a_player, std::format("party quest stage ({})", StageAuthority::Why(refusal)), std::format("{:08X} stage {}", stage->quest, stage->stage));
+			return;
+		}
+		const auto now = Clock::now();
+		if (!a_player.local && !spend(a_player, &RateBudget::questStages, now)) {
+			refusedOnce(a_player, "party quest stages past their budget", std::format("{:08X} stage {} (and any more until it refills)", stage->quest, stage->stage));
+			return;
+		}
+		rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, now);
+		const auto members = parties.MembersOf(a_player.id);
+		if (members.size() < 2) {
+			return;
+		}
+		partyQuests.insert(stage->quest);
+		stage->playerId = a_player.id;
+		const auto packet = Protocol::Encode(*stage, Protocol::MessageType::kPartyStage);
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && key != a_player.key && std::ranges::find(members, other.id) != members.end()) {
+				send(key, packet, true);
 			}
 		}
 	};
@@ -6709,6 +6854,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportQuestStage:
 			handleQuestStage(a_player, a_data);
+			break;
+		case MessageType::kReportPartyStage:
+			handlePartyStage(a_player, a_data);
 			break;
 		case MessageType::kReportRadiantStart:
 			handleRadiantStart(a_player, a_data);
