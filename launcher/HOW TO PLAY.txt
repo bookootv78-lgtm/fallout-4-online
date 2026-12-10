@@ -1,27 +1,28 @@
-FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.6)
+FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.7)
 =======================================
-Co-op Fallout 4 for you and your friends. Every game is open: no passwords and no join codes.
-Anyone can join anyone. Everyone needs their own copy of Fallout 4 on Steam (version 1.11.240),
+Co-op Fallout 4 for you and your friends, all on one server: the group's own, which runs all the time.
+Everyone needs their own copy of Fallout 4 on Steam (version 1.11.240),
 and Steam must be running and signed in.
 
 PLAYING
 -------
-1. Double-click "Fallout 4 Online" on the desktop. That's it: it starts Steam if needed and goes straight
-   into the game on the group's server. No launcher, no intro video, no main menu. Your newest Fallout 4 Online
-   save loads by itself (or a new character starts if you have none).
-2. Want the launcher window (Change server, Import a character, How to play)? Hold Shift while you
+1. Double-click "Fallout 4 Online" on the desktop. That's it: the Fallout 4 Online loading screen shows while it
+   starts Steam if needed, starts the game and loads your character, and it goes away once you are in the world
+   on the server. No main menu. Your newest Fallout 4 Online save loads by itself (or a new character starts if
+   you have none).
+2. Want the launcher window (Import a character, How to play)? Hold Shift while you
    double-click the shortcut, or use "Fallout 4 Online Settings" in the Start menu.
    Your player name is your Steam name (change it in the game: F1, Settings).
-3. In the game: F1 = multiplayer menu (game list, chat, trade, players, settings), Y = chat.
-   Want a private game with friends instead? In the game press F1: Host, or Join to see everyone's open games.
+3. In the game: F1 = multiplayer menu (chat, trade, players, settings), Y = chat. If you lose the connection,
+   F1 has "Join" the server again.
    Do NOT use "Join Game" from the Steam friends list: Steam would start your normal Fallout 4 without
-   the mod. Use the launcher or F1, Join while you are already in this game.
+   the mod. Use the desktop shortcut.
 
 THE SERVER (v0.4.5)
 -------------------
 The group's dedicated server runs all the time, so nobody has to keep their own game open as host.
-- The launcher shows the server's address above the button. It comes from server.txt in this folder.
-  If it's empty or wrong, click "Change server" at the bottom and type the address the server's owner gave you.
+- There is only this server: no hosting your own game and no other servers. Its address comes with the
+  install and every update (server.txt in this folder), so there is nothing to type.
 - Double-click the shortcut (or click CONNECT TO SERVER): your game starts and connects to the server by itself.
 - Your character is still your own save on your PC. The server keeps the shared world (kills, loot, doors, quests).
 - On the server nobody is "host": there are no host controls in F1. The server's owner kicks and bans from the server PC.

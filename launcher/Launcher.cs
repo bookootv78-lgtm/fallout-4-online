@@ -165,13 +165,12 @@ namespace Fallout4Online
 			Controls.Add(setupButton);
 
 			int x = 40;
-			foreach (var item in new[] { "How to play", "Import a character", "Change server" }) {
+			foreach (var item in new[] { "How to play", "Import a character" }) {
 				var link = new LinkLabel { Text = item, AutoSize = true, Location = new Point(x, 404), LinkColor = MUTED, ActiveLinkColor = ACCENT, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Color.Transparent, Font = new Font("Segoe UI", 9f) };
 				var name = item;
 				link.LinkClicked += delegate {
 					if (name == "How to play") { var file = Path.Combine(root, "HOW TO PLAY.txt"); if (File.Exists(file)) Process.Start(file); }
-					else if (name == "Import a character") ImportCharacter();
-					else AskServer();
+					else ImportCharacter();
 				};
 				Controls.Add(link);
 				x += TextRenderer.MeasureText(item, link.Font).Width + 18;
@@ -295,7 +294,7 @@ namespace Fallout4Online
 				return;
 			}
 			try { File.Delete(Splash.StateFile); } catch { }
-			if (!Launch(Mode.Server)) ShowWindow();
+			if (!Launch()) ShowWindow();
 			else if (splash == null) Close();
 			else WatchGame();
 		}
@@ -370,7 +369,7 @@ namespace Fallout4Online
 		void Refresh2()
 		{
 			var address = ServerAddress();
-			serverLabel.Text = address.Length == 0 ? "No server set: click Change server below" : "Server   " + address;
+			serverLabel.Text = address.Length == 0 ? "No server address: the next update puts it back" : "Server   " + address;
 			bool running = Process.GetProcessesByName("steam").Length > 0;
 			steam.Text = running ? "\u25CF  Steam running" : "\u25CF  Start Steam first";
 			steam.ForeColor = running ? GOOD : BAD;
@@ -411,10 +410,6 @@ namespace Fallout4Online
 			return sb.ToString();
 		}
 
-		// ---- launch ----
-
-		enum Mode { Host, Browse, Server }
-
 		// ---- the dedicated server ----
 
 		string ServerFile { get { return Path.Combine(root, "server.txt"); } }
@@ -432,49 +427,25 @@ namespace Fallout4Online
 			return "";
 		}
 
-		static bool ValidAddress(string a_address)
-		{
-			return Regex.IsMatch(a_address, @"^[A-Za-z0-9][A-Za-z0-9.\-]*(:\d{1,5})?$");
-		}
-
+		// 0.4.7: one server, the group's own (mic's wish: everyone plays there, no hosting, no other servers). Its address
+		// comes with the install and with every update (server.txt); there is nothing to pick.
 		void JoinServer()
 		{
-			if (ServerAddress().Length == 0 && !AskServer()) return;
-			Launch(Mode.Server);
+			if (ServerAddress().Length == 0) { MessageBox.Show(this, NO_SERVER, Text); return; }
+			Launch();
 		}
 
-		bool AskServer()
-		{
-			using (var form = new Form { Text = "Server address", FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(420, 130), BackColor = BACK, ForeColor = Color.White, Font = Font }) {
-				var label = new Label { Text = "The server's address, for example myserver.duckdns.org or 203.0.113.7:7779", Bounds = new Rectangle(12, 10, 396, 40) };
-				var box = new TextBox { Text = ServerAddress(), Bounds = new Rectangle(12, 52, 396, 26) };
-				var ok = new Button { Text = "Save", DialogResult = DialogResult.OK, Bounds = new Rectangle(238, 90, 82, 30), BackColor = GOLD, ForeColor = BACK, FlatStyle = FlatStyle.Flat };
-				var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(326, 90, 82, 30), FlatStyle = FlatStyle.Flat };
-				form.Controls.AddRange(new Control[] { label, box, ok, cancel });
-				form.AcceptButton = ok;
-				form.CancelButton = cancel;
-				while (form.ShowDialog(this) == DialogResult.OK) {
-					var address = Clean(box.Text);
-					if (!ValidAddress(address)) { MessageBox.Show(this, "That doesn't look like an address. Use a name like myserver.duckdns.org or an IP like 203.0.113.7, optionally with :port.", Text); continue; }
-					try {
-						File.WriteAllText(ServerFile, "# Fallout 4 Online dedicated server: \"host\" or \"host:port\" (UDP, port 7779 if none)\r\n" + address + "\r\n");
-					} catch (Exception e) { MessageBox.Show(this, "Could not save server.txt: " + e.Message, Text); return false; }
-					Refresh2();
-					return true;
-				}
-			}
-			return false;
-		}
+		const string NO_SERVER = "This copy of Fallout 4 Online has no server address (server.txt is missing). The next update puts it back.";
 
-		bool Launch(Mode a_mode)
+		bool Launch()
 		{
 			try {
 				if (!File.Exists(Path.Combine(GameDir, "f4se_loader.exe"))) { MessageBox.Show(this, setup.Text, Text); return false; }
 				FixMo2();
 				FixGameIni();
-				WriteModIni(a_mode);
+				WriteModIni();
 				var start = new ProcessStartInfo(Path.Combine(Mo2, "ModOrganizer.exe"), "\"moshortcut://:F4SE\"") { WorkingDirectory = Mo2, WindowStyle = ProcessWindowStyle.Minimized, UseShellExecute = true };
-				Program.Log("starting the game through MO2 (" + a_mode + ")");
+				Program.Log("starting the game through MO2, server " + ServerAddress());
 				Process.Start(start);
 				WindowState = FormWindowState.Minimized;
 				return true;
@@ -581,7 +552,7 @@ namespace Fallout4Online
 			}
 		}
 
-		void WriteModIni(Mode a_mode)
+		void WriteModIni()
 		{
 			var values = new Dictionary<string, string>();
 			// 0.3.1 wrote the name typed in the launcher: from 0.3.2 the Steam name (empty), once; a name set in game stays.
@@ -591,17 +562,12 @@ namespace Fallout4Online
 			}
 			values["bAutoStart"] = "true";
 			values["bOnlineOnly"] = "true";
-			values["bHost"] = a_mode == Mode.Host ? "true" : "false";
+			values["bHost"] = "false";
 			values["sJoinCode"] = "";
-			// PLAY ON SERVER: the game connects to this address over direct UDP as soon as it starts (Session.cpp), whatever
-			// sTransport says; HOST and BROWSE GAMES clear it so they go through Steam as before.
-			values["sServerAddress"] = a_mode == Mode.Server ? ServerAddress() : "";
+			// The game connects to the server over direct UDP as soon as it starts (Session.cpp), whatever sTransport says.
+			values["sServerAddress"] = ServerAddress();
 			values["sPassword"] = "";
-			values["bOpenBrowser"] = a_mode == Mode.Browse ? "true" : "false";
-			if (a_mode == Mode.Host) {
-				values["bPublicLobby"] = "true";
-				values["sLobbyName"] = "";
-			}
+			values["bOpenBrowser"] = "false";
 			Directory.CreateDirectory(Path.GetDirectoryName(ModIni));
 			var old = File.Exists(ModIni) ? File.ReadAllText(ModIni) : "";
 			// 0.4.0's new defaults, over the old ones the game wrote at its first start (a value the player changed stays).

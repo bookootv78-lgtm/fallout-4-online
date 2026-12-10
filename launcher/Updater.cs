@@ -33,6 +33,7 @@ namespace Fallout4Online
 		// What an update may replace, relative to the install folder. Never Game\ (the player's own Fallout 4), never saves.
 		static readonly string[] UPDATABLE = {
 			"Fallout 4 Online.exe", "HOW TO PLAY.txt", "server.txt.example",
+			"server.txt",  // 0.4.7: the group's one server: a new address reaches everyone with the next update
 			@"MO2\mods\Fallout 4 Online\", @"tools\",
 		};
 

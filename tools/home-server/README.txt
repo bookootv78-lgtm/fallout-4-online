@@ -28,7 +28,9 @@ PUBLIC SERVER (Fallout 4 Online 0.4.7): the install sets these up by itself.
 - Every day at 5 AM (this PC's time) the server warns everyone, restarts, and the dead come back. The world, bans and
   companions are copied to backups\ first (the last 7 kept). -RestartAt "" turns the restart off.
 - Companions and Dogmeat stay with whoever recruits them first, even while they're away, until they send them away
-  (or the companion died and a daily reset came). Kept in companions.txt.
+  (or the companion fell and a daily reset came). A companion who dies, or lies down 60 seconds without a stimpak
+  (--companion-fall 60), is lost for good to the player who had them; others can recruit them after the reset.
+  Kept in companions.txt.
 - Server characters: everyone plays a character made for this server. A character from single player or from
   before (above level 2 the first time it joins) is refused, and so is one that gained levels away from the server;
   the game then offers to start a new character. Kept in characters.txt (delete a line to let that character be

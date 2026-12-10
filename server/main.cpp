@@ -320,6 +320,9 @@ int main(int argc, char* argv[])
 		} else if (arg == "--characters-file" && hasValue) {
 			// Fallout 4 Online: only characters made for this server join (common/ServerCharacters.h).
 			options.charactersFile = argv[++i];
+		} else if (std::uint32_t seconds = 0; arg == "--companion-fall" && hasValue && ParseNumber(argv[i + 1], seconds)) {
+			options.companionFallAfter = std::chrono::seconds(seconds);  // Fallout 4 Online: a follower down this long is lost
+			++i;
 		} else if (arg == "--events-file" && hasValue) {
 			options.eventsFile = argv[++i];
 		} else if (arg == "--admin-password-file" && hasValue) {
@@ -351,7 +354,7 @@ int main(int argc, char* argv[])
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
 						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n"
 						 "                  [--leaderboard-file PATH] [--status-file PATH] [--boss-time WHEN] [--raid-time WHEN] [--no-events] [--no-spawn-shield] [--web-port N] [--reports-dir PATH]\n"
-						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--events-file PATH]\n"
+						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--companion-fall SECONDS] [--events-file PATH]\n"
 						 "                  [--characters-file PATH]\n"
 						 "                  [--admin-password-file PATH] [--admins-file PATH] [--restart-at HH:MM] [--backup-dir DIR] [--backups N]\n";
 			return 2;
