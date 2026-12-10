@@ -1,6 +1,7 @@
 #include "game/AltStart.h"
 
 #include "Config.h"
+#include "ServerCharacters.h"
 #include "Text.h"
 #include "game/FadeWatch.h"
 #include "game/Hud.h"
@@ -117,6 +118,33 @@ namespace AltStart
 		std::mutex                pressLock;
 		std::optional<std::uint8_t> pressed;
 		int                       boxPage = 0;
+
+		// Fallout 4 Online: characters made for the server (common/ServerCharacters.h). This character is one (co-save): the
+		// launcher started it, or it played on the server. Such a character plays only through the launcher (bOnlineOnly).
+		bool              serverCharacter = false;
+		bool              lockCheck = false;           // a load to look over once in the world
+		Clock::time_point joinedSince{};               // joined since then (a character the server took: refused ones go at once)
+		bool              forceNew = false;            // the next main-menu skip starts a new game, whatever saves there are
+		std::string       refusedReason;               // the server refused our character (pressLock): the box to show
+		bool              refusedPending = false;
+		std::optional<std::uint8_t> characterPressed;  // the character box's answer (pressLock)
+		enum class CharacterBox
+		{
+			kNone,
+			kLocked,   // a server character loaded without the launcher
+			kRefused,  // the server refused this character
+		};
+		CharacterBox characterBox = CharacterBox::kNone;
+
+		class CharacterBoxCallback final : public RE::IMessageBoxCallback
+		{
+		public:
+			void operator()(std::uint8_t a_button) override
+			{
+				std::scoped_lock l{ pressLock };
+				characterPressed = a_button;
+			}
+		};
 
 		class BoxCallback final : public RE::IMessageBoxCallback
 		{
@@ -640,7 +668,7 @@ namespace AltStart
 			}
 			++skipTries;
 			skipTriedAt = now;
-			if (const auto save = NewestSave(); !save.empty()) {
+			if (const auto save = forceNew ? std::filesystem::path{} : NewestSave(); !save.empty()) {
 				REX::INFO("AltStart: main menu skipped (try {}): loading the newest save, {}", skipTries, save.stem().string());
 				Run(std::format("load \"{}\"", save.stem().string()));
 				return;
@@ -648,7 +676,8 @@ namespace AltStart
 			if (skipTries > 1) {
 				REX::WARN("AltStart: try {}: no save found and the new game didn't start", skipTries);
 			}
-			REX::INFO("AltStart: main menu skipped: no save yet, starting a new game");
+			REX::INFO("AltStart: main menu skipped: {}, starting a new game", forceNew ? "a new character for the server" : "no save yet");
+			forceNew = false;
 			freshFromMenu = true;
 			Run("coc Vault111Ext");
 			OnNewGame();
@@ -657,6 +686,9 @@ namespace AltStart
 
 	void OnNewGame()
 	{
+		// A new game the launcher started is the server's character from its first moment (ServerCharacters).
+		serverCharacter = Config::Get().onlineOnly;
+		joinedSince = {};
 		if (!Config::Get().altStart) {
 			REX::INFO("AltStart: off (bAltStart)");
 			return;
@@ -676,6 +708,8 @@ namespace AltStart
 		}
 		phase = Phase::kOff;
 		hostToReach = 0;
+		lockCheck = true;    // a server character without the launcher? (CharacterFrame)
+		joinedSince = {};
 		loadedCheck = true;  // looked over once in the world (Frame, kOff)
 		loadedSince = {};
 		if (std::exchange(graceSaved, false)) {
@@ -717,9 +751,120 @@ namespace AltStart
 		return phase != Phase::kOff && phase != Phase::kGrace && phase != Phase::kDone;
 	}
 
+	namespace
+	{
+		void ShowCharacterBox(CharacterBox a_box, const std::string& a_reason)
+		{
+			const auto manager = RE::MessageMenuManager::GetSingleton();
+			if (!manager) {
+				return;
+			}
+			{
+				std::scoped_lock l{ pressLock };
+				characterPressed.reset();
+			}
+			characterBox = a_box;
+			if (a_box == CharacterBox::kLocked) {
+				manager->Create("Fallout 4 Online",
+					"This character belongs to the Fallout 4 Online server. It can only be played there: start the game with the Fallout 4 Online shortcut.",
+					new CharacterBoxCallback(), RE::WARNING_TYPES::kDefault, "Back to the main menu", nullptr, nullptr, nullptr);
+			} else {
+				const auto reason = a_reason.substr((std::min)(a_reason.size(), ServerCharacters::REFUSAL_PREFIX.size()));
+				const auto body = std::format("The server didn't let this character in:\n{}\n\nStart a new character for the server now? This one stays in your saves.", reason);
+				manager->Create("Fallout 4 Online", body.c_str(), new CharacterBoxCallback(), RE::WARNING_TYPES::kDefault, "Start a new character", "Quit the game", nullptr,
+					nullptr);
+			}
+		}
+
+		void QuitToMainMenu()
+		{
+			if (!Papyrus::CallStatic("Game", "QuitToMainMenu", [](auto&) {})) {
+				REX::WARN("AltStart: Game.QuitToMainMenu could not be called: quitting the game");
+				Papyrus::CallStatic("Debug", "QuitGame", [](auto&) {});
+			}
+		}
+
+		// Fallout 4 Online: characters made for the server (common/ServerCharacters.h), the game's side.
+		void CharacterFrame(Clock::time_point a_now)
+		{
+			const auto& settings = Config::Get();
+			// A box is up: its answer.
+			if (characterBox != CharacterBox::kNone) {
+				std::optional<std::uint8_t> answer;
+				{
+					std::scoped_lock l{ pressLock };
+					answer = std::exchange(characterPressed, std::nullopt);
+				}
+				if (!answer) {
+					return;
+				}
+				const auto box = std::exchange(characterBox, CharacterBox::kNone);
+				if (box == CharacterBox::kLocked) {
+					REX::INFO("AltStart: a server character was loaded without the launcher: back to the main menu");
+					QuitToMainMenu();
+				} else if (*answer == 0) {
+					REX::INFO("AltStart: the server refused this character: starting a new one");
+					forceNew = true;
+					menuDone = false;
+					skipTries = 0;
+					mainMenuSince = {};
+					QuitToMainMenu();
+				} else {
+					REX::INFO("AltStart: the server refused this character: the player quits");
+					Papyrus::CallStatic("Debug", "QuitGame", [](auto&) {});
+				}
+				return;
+			}
+			if (!InWorld() || !Hud::IsSettled()) {
+				return;
+			}
+			// A character of the server's, loaded without the launcher (single player): not played here.
+			if (std::exchange(lockCheck, false) && serverCharacter && !settings.onlineOnly) {
+				REX::WARN("AltStart: this character belongs to the server and the game wasn't started by the launcher");
+				ShowCharacterBox(CharacterBox::kLocked, {});
+				return;
+			}
+			// Refused by the server: offer a new character (the launcher's game only; a join from the menu just says why).
+			{
+				std::string reason;
+				{
+					std::scoped_lock l{ pressLock };
+					if (std::exchange(refusedPending, false)) {
+						reason = refusedReason;
+					}
+				}
+				if (!reason.empty() && settings.onlineOnly) {
+					serverCharacter = false;  // the server's answer: not one of its characters
+					joinedSince = {};
+					ShowCharacterBox(CharacterBox::kRefused, reason);
+					return;
+				}
+			}
+			// In the server for a while (a refused character goes within seconds): this character is the server's now.
+			if (settings.onlineOnly && !serverCharacter) {
+				if (Session::GetStatus().link != Session::Status::Link::kJoined) {
+					joinedSince = {};
+				} else if (joinedSince == Clock::time_point{}) {
+					joinedSince = a_now;
+				} else if (a_now - joinedSince >= 30s) {
+					REX::INFO("AltStart: this character plays on the server: it is the server's from now on");
+					serverCharacter = true;
+				}
+			}
+		}
+	}
+
+	void OnCharacterRefused(const std::string& a_reason)
+	{
+		std::scoped_lock l{ pressLock };
+		refusedReason = a_reason;
+		refusedPending = true;
+	}
+
 	void Frame()
 	{
 		SkipMainMenu();
+		CharacterFrame(Clock::now());
 		LaunchStateFrame();
 		const auto now = Clock::now();
 		// FadeWatch leaves the opening's fades to the game (an unnamed new character counts as in the opening), so our own
@@ -912,10 +1057,12 @@ namespace AltStart
 
 	std::vector<std::uint8_t> SaveRecord()
 	{
-		if (!packTaken && phase != Phase::kGrace) {
+		if (!packTaken && phase != Phase::kGrace && !serverCharacter) {
 			return {};
 		}
-		return { static_cast<std::uint8_t>(packTaken ? 1 + (std::max)(packChosen, 0) : 0), static_cast<std::uint8_t>(phase == Phase::kGrace ? 1 : 0) };
+		// The third byte (0.4.8): the server's character. Older builds read the first two only.
+		return { static_cast<std::uint8_t>(packTaken ? 1 + (std::max)(packChosen, 0) : 0), static_cast<std::uint8_t>(phase == Phase::kGrace ? 1 : 0),
+			static_cast<std::uint8_t>(serverCharacter ? 1 : 0) };
 	}
 
 	void LoadRecord(const std::vector<std::uint8_t>& a_bytes)
@@ -923,6 +1070,7 @@ namespace AltStart
 		packTaken = !a_bytes.empty() && a_bytes[0] != 0;
 		packChosen = packTaken ? a_bytes[0] - 1 : -1;
 		graceSaved = a_bytes.size() > 1 && a_bytes[1] != 0;
+		serverCharacter = a_bytes.size() > 2 && a_bytes[2] != 0;
 	}
 
 	void RevertRecord()
@@ -930,5 +1078,6 @@ namespace AltStart
 		packTaken = false;
 		packChosen = -1;
 		graceSaved = false;
+		serverCharacter = false;
 	}
 }

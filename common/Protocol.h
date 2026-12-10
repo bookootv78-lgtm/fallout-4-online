@@ -2557,6 +2557,10 @@ namespace Protocol
 		// The NPC they are in a conversation with, as a claim names it (0: none; protocol 86). Only while the conversation
 		// is theirs: one a friend owns first is ended in their game and never named (TalkOwner).
 		std::uint32_t talkingTo = 0;
+		// Fallout 4 Online: which character it is (CharacterBinding::World's key), in kReportStatus only, at the end when not 0:
+		// a server that keeps its own characters (common/ServerCharacters.h) refuses one that wasn't made for it. Older
+		// games and servers read a status without it, as before.
+		std::uint64_t character = 0;
 
 		bool operator==(const PlayerStatus&) const = default;
 	};
@@ -6795,6 +6799,9 @@ namespace Protocol
 		w.U8(a_msg.difficulty);  // protocol 57
 		w.U16(a_msg.legendaryMult);
 		w.U32(a_msg.talkingTo);  // protocol 86
+		if (a_type == MessageType::kReportStatus && a_msg.character != 0) {
+			w.U64(a_msg.character);  // Fallout 4 Online: ServerCharacters
+		}
 		return w.Data();
 	}
 
@@ -6841,6 +6848,9 @@ namespace Protocol
 		msg.difficulty = r.U8();
 		msg.legendaryMult = r.U16();
 		msg.talkingTo = r.U32();
+		if (r.Ok() && !r.AtEnd()) {
+			msg.character = r.U64();  // Fallout 4 Online: ServerCharacters (a report's only)
+		}
 		if ((msg.difficulty > MAX_DIFFICULTY && msg.difficulty != NO_DIFFICULTY) || msg.legendaryMult > MAX_LEGENDARY_MULT) {
 			return std::nullopt;
 		}

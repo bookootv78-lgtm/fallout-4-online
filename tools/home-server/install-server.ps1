@@ -54,7 +54,7 @@ if (-not (Test-Path "$Dir\admin-password.txt")) {
 New-Item -ItemType Directory -Force -Path "$Dir\backups" | Out-Null
 
 # The server's command line, kept in one file so the task and the console window start it the same way.
-$publicArgs = "--welcome-file `"$Dir\welcome.txt`" --companions-file `"$Dir\companions.txt`" --events-file `"$Dir\events.txt`" " +
+$publicArgs = "--welcome-file `"$Dir\welcome.txt`" --companions-file `"$Dir\companions.txt`" --characters-file `"$Dir\characters.txt`" --events-file `"$Dir\events.txt`" " +
 	"--admin-password-file `"$Dir\admin-password.txt`" --admins-file `"$Dir\admins.txt`" --backup-dir `"$Dir\backups`" --backups 7"
 if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
 # Fallout 4 Online extras: the leaderboard, the status file and the web port (TCP, same number: status page, crash reports).

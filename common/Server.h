@@ -180,6 +180,9 @@ public:
 		// the other fights back, and a knock-down of someone who never did makes the attacker wanted. Games are told friendly
 		// fire is on (so they report hits on players); the server judges each one.
 		bool pvp = false;
+		// Characters made for this server (common/ServerCharacters.h): every player plays a character that was new when it
+		// first came here, and one played somewhere else since is refused. Kept in this file. Empty = any character joins.
+		std::string charactersFile;
 	};
 
 	// The refusal of a hello with Options::hostIdentity that isn't the host's own game (no host token, or not from this

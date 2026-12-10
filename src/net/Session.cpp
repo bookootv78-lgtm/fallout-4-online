@@ -1,6 +1,7 @@
 ﻿#include "net/Session.h"
 #include "game/Online.h"
 #include "game/AltStart.h"
+#include "ServerCharacters.h"
 
 #include "BugReport.h"
 #include "Config.h"
@@ -743,6 +744,12 @@ namespace Session
 					// Turned away by the host's hand (or not answered in time): the same, the host would be asked every minute.
 					if (msg->reason == Protocol::REJECT_BANNED || msg->reason == Protocol::REJECT_JOIN_REFUSED || msg->reason == Protocol::REJECT_JOIN_TIMEOUT) {
 						removedAfterPoll = true;
+					}
+					// Fallout 4 Online: refused for our character (a server that keeps its own, common/ServerCharacters.h): the
+					// same character would be refused every time, so no trying again; the game offers a new character.
+					if (ServerCharacters::IsRefusal(msg->reason)) {
+						removedAfterPoll = true;
+						AltStart::OnCharacterRefused(msg->reason);
 					}
 				}
 				break;
