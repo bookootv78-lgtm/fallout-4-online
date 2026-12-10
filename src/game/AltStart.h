@@ -30,6 +30,10 @@ namespace AltStart
 	[[nodiscard]] bool AtStart();
 	void               Protect();
 
+	// Fallout 4 Online (a public server's death rule, DeathPenalty): what a player who died starts again with: basic
+	// clothes and a knife, worn and in hand (the Pip-Boy they kept). Main thread.
+	void GiveRespawnKit();
+
 	// The start is still setting up (the menus waiting or open): the server list waits.
 	[[nodiscard]] bool Busy();
 

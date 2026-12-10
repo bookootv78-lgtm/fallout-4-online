@@ -611,6 +611,10 @@ namespace Protocol
 		// The answer to a server's kChallenge (protocol 85), PROOF_SIZE bytes; empty in a hello that answers none. With it the
 		// password field is empty (a join over UDP never sends the password).
 		std::vector<std::uint8_t> proof;
+		// Fallout 4 Online: the F4SE plugin DLLs the game loaded (file names), for a server's mod rules (common/ModRules.h).
+		// After everything else, so an older server reads the hello as before; dllsSent says a newer game sent the list.
+		std::vector<std::string> dlls;
+		bool                     dllsSent = false;
 	};
 
 	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce under
@@ -3190,6 +3194,9 @@ namespace Protocol
 		w.U8(0);
 		WritePlugins(w, a_msg.plugins);
 		w.Bytes(a_msg.proof);
+		if (a_msg.dllsSent) {
+			WritePlugins(w, a_msg.dlls);  // Fallout 4 Online
+		}
 		return w.Data();
 	}
 
@@ -3273,6 +3280,14 @@ namespace Protocol
 			return std::nullopt;
 		}
 		msg.plugins = std::move(*plugins);
+		// Fallout 4 Online: the DLLs, from a game that sends them (bytes after the hello that aren't a list are left alone,
+		// as a newer version's would be).
+		if (!r.AtEnd()) {
+			if (auto dlls = ReadPlugins(r); dlls && r.Ok()) {
+				msg.dlls = std::move(*dlls);
+				msg.dllsSent = true;
+			}
+		}
 		return msg;
 	}
 
@@ -6066,6 +6081,10 @@ namespace Protocol
 		kOwner = 1,  // playerId's companion, and they are here
 		kHeld = 2,   // playerId's, and they left: kept for them until the hold is up, then free
 		kFull = 3,   // to the reporter alone: refused, they have as many companions as the server keeps for one player
+		// Fallout 4 Online (a public server, Server::Options::companionFallAfter): they fell while someone's companion:
+		// nobody's (playerId 0) until the daily reset, and never again the one who lost them. A game that holds them
+		// dismisses its copy, as a refused recruit's.
+		kFallen = 4,
 	};
 
 	struct CompanionOwner
@@ -6114,12 +6133,12 @@ namespace Protocol
 		msg.refId = r.U32();
 		msg.playerId = r.U32();
 		const auto state = r.U8();
-		if (!r.Ok() || !r.AtEnd() || state > std::to_underlying(CompanionState::kFull) || !IsActorRef(msg.refId)) {
+		if (!r.Ok() || !r.AtEnd() || state > std::to_underlying(CompanionState::kFallen) || !IsActorRef(msg.refId)) {
 			return std::nullopt;
 		}
 		msg.state = static_cast<CompanionState>(state);
 		// Nobody's and a full reporter's name no owner; an owner's and a held one's name one.
-		if ((msg.state == CompanionState::kFree || msg.state == CompanionState::kFull) != (msg.playerId == 0)) {
+		if ((msg.state == CompanionState::kFree || msg.state == CompanionState::kFull || msg.state == CompanionState::kFallen) != (msg.playerId == 0)) {
 			return std::nullopt;
 		}
 		return msg;

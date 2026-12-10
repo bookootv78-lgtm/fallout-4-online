@@ -1898,11 +1898,10 @@ void Server::Run()
 				log(std::format("server: {:08X} is player {}'s companion", change.refId, change.playerId));
 				break;
 			case Protocol::CompanionState::kHeld:
-				if (change.playerId == 0) {
-					log(std::format("server: {:08X} fell: nobody's companion until the daily reset", change.refId));
-				} else {
-					log(std::format("server: {:08X} is held for player {}, who left, for {} min", change.refId, change.playerId, std::chrono::duration_cast<std::chrono::minutes>(CompanionBook::HOLD).count()));
-				}
+				log(std::format("server: {:08X} is held for player {}, who left, for {} min", change.refId, change.playerId, std::chrono::duration_cast<std::chrono::minutes>(CompanionBook::HOLD).count()));
+				break;
+			case Protocol::CompanionState::kFallen:
+				log(std::format("server: {:08X} fell: nobody's companion until the daily reset", change.refId));
 				break;
 			case Protocol::CompanionState::kFree:
 				log(std::format("server: {:08X} is nobody's companion now", change.refId));
@@ -2402,6 +2401,14 @@ void Server::Run()
 				tellHost(Protocol::HostResult::kNone, Protocol::HostAction::kKick);
 			}
 			return;
+		}
+		// Fallout 4 Online (Options::modRules): the mods this server lets in.
+		if (!local && !options.modRules.Empty()) {
+			if (const auto blocked = ModRules::Check(options.modRules, hello->plugins, hello->dlls, hello->dllsSent, Protocol::LIGHT_PLUGINS)) {
+				log(std::format("server: a joiner is blocked ({}): {}", describe(a_player.key), *blocked));
+				reject(a_player, *blocked);
+				return;
+			}
 		}
 		if (welcomedCount() == 0) {
 			// A server in a host's game waits for that game: the first arrival decides the session's load
@@ -4807,7 +4814,7 @@ void Server::Run()
 			const auto answer = companionBook.Recruit(report->refId, a_player.id, a_player.helloId, Clock::now(), changes);
 			if (answer.state == Protocol::CompanionState::kFull) {
 				log(std::format("server: player {} recruited {:08X}: refused, they have {} companions already", a_player.id, report->refId, CompanionBook::MAX_PER_PLAYER));
-			} else if (answer.playerId == 0 && answer.state == Protocol::CompanionState::kHeld) {
+			} else if (answer.state == Protocol::CompanionState::kFallen) {
 				log(std::format("server: player {} recruited {:08X}: refused, {}", a_player.id, report->refId,
 					companionBook.LostBy(a_player.helloId, report->refId) ? "they lost them for good" : "they fell and are nobody's until the daily reset"));
 			} else if (answer.playerId != a_player.id) {

@@ -1900,7 +1900,7 @@ TEST("protocol: a companion report and an owner's word round trip, and bad ones 
 	}
 
 	for (const auto& owner : { CompanionOwner{ REF_A, 2, CompanionState::kOwner }, CompanionOwner{ REF_A, 7, CompanionState::kHeld }, CompanionOwner{ REF_B, 0, CompanionState::kFree },
-			 CompanionOwner{ REF_B, 0, CompanionState::kFull } }) {
+			 CompanionOwner{ REF_B, 0, CompanionState::kFull }, CompanionOwner{ REF_B, 0, CompanionState::kFallen } }) {
 		const auto back = DecodeCompanionOwner(Encode(owner));
 		REQUIRE(back);
 		CHECK(back->refId == owner.refId);
@@ -1912,12 +1912,13 @@ TEST("protocol: a companion report and an owner's word round trip, and bad ones 
 	CHECK(!DecodeCompanionOwner(Encode(CompanionOwner{ REF_A, 0, CompanionState::kHeld })));
 	CHECK(!DecodeCompanionOwner(Encode(CompanionOwner{ REF_A, 2, CompanionState::kFree })));
 	CHECK(!DecodeCompanionOwner(Encode(CompanionOwner{ REF_A, 2, CompanionState::kFull })));
+	CHECK(!DecodeCompanionOwner(Encode(CompanionOwner{ REF_A, 2, CompanionState::kFallen })));
 	CHECK(!DecodeCompanionOwner(Encode(CompanionOwner{ 0, 2, CompanionState::kOwner })));
 	{
 		Writer w{ MT::kCompanionOwner };
 		w.U32(REF_A);
 		w.U32(2);
-		w.U8(std::to_underlying(CompanionState::kFull) + 1);
+		w.U8(std::to_underlying(CompanionState::kFallen) + 1);
 		CHECK(!DecodeCompanionOwner(w.Data()));
 	}
 }

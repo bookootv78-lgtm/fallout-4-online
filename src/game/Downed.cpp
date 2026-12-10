@@ -7,8 +7,8 @@
 #include "game/DownRules.h"
 #include "game/GameStop.h"
 #include "game/Hotkeys.h"
+#include "game/DeathPenalty.h"
 #include "game/Hud.h"
-#include "game/MapShare.h"
 #include "game/Online.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
@@ -49,9 +49,6 @@ namespace Downed
 		bool                             respawning = false;     // helped up by ourselves: health and the move once up
 		std::optional<Clock::time_point> downAt;                 // when this down began (for RESPAWN_ALONE_AFTER)
 		std::uint32_t                    respawns = 0;
-		// Fallout 4 Online: where we last stood outside (worldspace, x, y), for a respawn near where we fell.
-		std::uint32_t                    outsideWorld = 0;
-		float                            outsideX = 0.0f, outsideY = 0.0f;
 		std::optional<Clock::time_point> respawnMoveCheck;       // when the respawn's move is looked at again
 		int                              respawnMoves = 0;       // moves made for this respawn
 		bool              hadFriends = false;       // whether the last frame had friends to help (Frame)
@@ -1059,11 +1056,6 @@ namespace Downed
 			return;
 		}
 		respawnOn = a_inSession && Config::Get().respawn;
-		if (const auto cell = player->GetParentCell(); cell && !cell->IsInterior() && cell->worldSpace && self.Now() == DownRules::Self::Phase::kUp) {
-			outsideWorld = cell->worldSpace->GetFormID();
-			outsideX = player->data.location.x;
-			outsideY = player->data.location.y;
-		}
 		// The rules in force: revive turned off while we are down waits until we are up (DownRules::Self::SetRules).
 		if (!WorldSync::InWorld()) {
 			return;  // a loading screen: nothing of the down changes, and the stand-ins are not there to help
@@ -1081,7 +1073,7 @@ namespace Downed
 			if (due && self.Revive(now)) {
 				respawning = true;
 				++respawns;
-				REX::INFO("Downed: respawning (alone {}, asked {}; {} so far): standing us up, then to the nearest place we discovered", respawnAlone, respawnAsked, respawns);
+				REX::INFO("Downed: respawning (alone {}, asked {}; {} so far): standing us up, then to Diamond City", respawnAlone, respawnAsked, respawns);
 			}
 		}
 		if (self.Now() != DownRules::Self::Phase::kDown) {
@@ -1138,11 +1130,11 @@ namespace Downed
 			if (const auto values = RE::ActorValue::GetSingleton(); values && values->health) {
 				static_cast<RE::ActorValueOwner&>(*player).RestoreActorValue(*values->health, 100000.0f);
 			}
-			// Fallout 4 Online: at the place we discovered nearest to where we last stood outside; Diamond City if none.
 			AltStart::Protect();  // unhittable for the grace period: nothing kills a player the moment they are back up
-			if (const auto near = MapShare::NearestDiscovered(outsideWorld, outsideX, outsideY)) {
-				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", near).c_str());
-				REX::INFO("Downed: respawned: health restored, moved to the nearest place we discovered ({:08X})", near);
+			// Fallout 4 Online: on a dedicated server a respawn is a death (DeathPenalty): what we carry stays here first,
+			// then the move (below, once it says so).
+			if (DeathPenalty::Active()) {
+				DeathPenalty::Begin();
 			} else if (const auto marker = AltStart::StartMarker()) {
 				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", marker).c_str());
 				REX::INFO("Downed: respawned: health restored, moved to Diamond City ({:08X})", marker);
@@ -1150,6 +1142,20 @@ namespace Downed
 				respawnMoves = 1;
 			} else {
 				REX::WARN("Downed: respawned where we fell: Diamond City's marker was not found");
+			}
+			if (!DeathPenalty::Busy()) {
+				Hud::Notify(Text::Get("respawn.done"));
+			}
+		}
+		if (DeathPenalty::MoveDue()) {
+			AltStart::Protect();  // the grace period again, for the arrival
+			if (const auto marker = AltStart::StartMarker()) {
+				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", marker).c_str());
+				REX::INFO("Downed: died: moved to Diamond City ({:08X})", marker);
+				respawnMoveCheck = now + std::chrono::seconds(3);
+				respawnMoves = 1;
+			} else {
+				REX::WARN("Downed: died, and Diamond City's marker was not found: left where we fell");
 			}
 			Hud::Notify(Text::Get("respawn.done"));
 		}
