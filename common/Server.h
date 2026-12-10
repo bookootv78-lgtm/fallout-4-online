@@ -162,6 +162,8 @@ public:
 		std::string                         dailyFile;
 		// The mailbox (common/OnlineSocial.h): notes left for players, read to them when they next join. Empty: none.
 		std::string                         mailFile;
+		// Clans (common/OnlineSocial.h): tags, leaders and members by game identity. Empty: no clans.
+		std::string                         clansFile;
 		std::string                         statusFile;
 		std::vector<OnlineExtras::EventDef> events;
 		std::string                         onlineVersion;

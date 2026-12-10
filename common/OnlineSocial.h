@@ -12,12 +12,15 @@
 //   so many minutes), each paying caps once to each player who finishes it. Progress lives for the day, in memory.
 // - Seasons: themed weeks on the calendar (Halloween, the holidays...) said on join and in !season, when the daily
 //   reward and the bounty board pay more.
+// - Clans: "!clan create TAG Name" makes one; its tag goes before its members' chat lines, "!c text" talks to the clan
+//   alone. Kept by game identity in a small text file beside the server. (A clan stash needs the game: later.)
 // - Mailbox: "!mail Name: text" leaves a note for a player who is offline (or on), read to them when they next join,
 //   kept in a small text file beside the server.
 
 #include "OnlineExtras.h"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <charconv>
 #include <cstdint>
@@ -27,6 +30,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -598,4 +602,221 @@ namespace OnlineSocial
 		return next ? std::format("[Season] No season event right now. Next: {} from {} {}.", next->name, MONTHS[static_cast<std::size_t>(next->fromMonth - 1)], next->fromDay) :
 		              std::string{ "[Season] No season events." };
 	}
+
+	// ---- clans ---------------------------------------------------------------------------------------------------------
+
+	inline constexpr std::size_t MAX_CLAN_MEMBERS = 20;
+	inline constexpr std::size_t MAX_CLAN_NAME = 24;
+	inline constexpr std::size_t MAX_CLANS = 1000;
+
+	struct Clan
+	{
+		std::string                tag;   // 2-4 letters or digits, upper case
+		std::string                name;
+		std::uint64_t              leader = 0;
+		std::vector<std::uint64_t> members;  // the leader too
+
+		bool operator==(const Clan&) const = default;
+	};
+
+	class Clans
+	{
+	public:
+		// A tag as clans keep it (upper case), empty when it isn't 2-4 letters or digits.
+		[[nodiscard]] static std::string Tag(std::string_view a_text)
+		{
+			if (a_text.size() < 2 || a_text.size() > 4) {
+				return {};
+			}
+			std::string out;
+			for (const char c : a_text) {
+				if (!std::isalnum(static_cast<unsigned char>(c))) {
+					return {};
+				}
+				out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+			}
+			return out;
+		}
+
+		[[nodiscard]] const Clan* Of(std::uint64_t a_identity) const
+		{
+			const auto it = std::ranges::find_if(clans, [&](const Clan& a_clan) { return std::ranges::find(a_clan.members, a_identity) != a_clan.members.end(); });
+			return it != clans.end() ? &*it : nullptr;
+		}
+
+		[[nodiscard]] std::string TagOf(std::uint64_t a_identity) const
+		{
+			const auto* clan = Of(a_identity);
+			return clan ? clan->tag : std::string{};
+		}
+
+		// What to say back.
+		[[nodiscard]] std::string Create(std::uint64_t a_identity, std::string_view a_tag, std::string_view a_name)
+		{
+			const auto tag = Tag(a_tag);
+			const auto name = Mailbox::Clean(a_name.substr(0, MAX_CLAN_NAME));
+			if (a_identity == 0 || tag.empty() || name.empty()) {
+				return "[Clan] Type !clan create TAG Name (a tag of 2-4 letters or digits).";
+			}
+			if (Of(a_identity)) {
+				return "[Clan] Leave your clan first (!clan leave).";
+			}
+			if (std::ranges::any_of(clans, [&](const Clan& a_clan) { return a_clan.tag == tag; })) {
+				return std::format("[Clan] The tag {} is taken.", tag);
+			}
+			if (clans.size() >= MAX_CLANS) {
+				return "[Clan] The server has too many clans.";
+			}
+			clans.push_back({ tag, name, a_identity, { a_identity } });
+			dirty = true;
+			return std::format("[Clan] [{}] {} is made, and you lead it. Invite players with !clan invite <number>.", tag, name);
+		}
+
+		// The leader invites; the invite lasts until the server restarts or it is taken.
+		[[nodiscard]] std::string Invite(std::uint64_t a_leader, std::uint64_t a_who, std::string_view a_whoName)
+		{
+			const auto* clan = Of(a_leader);
+			if (!clan || clan->leader != a_leader) {
+				return "[Clan] Only a clan's leader can invite.";
+			}
+			if (a_who == 0 || Of(a_who)) {
+				return std::format("[Clan] {} is in a clan already.", a_whoName);
+			}
+			if (clan->members.size() >= MAX_CLAN_MEMBERS) {
+				return "[Clan] Your clan is full.";
+			}
+			invites[a_who] = clan->tag;
+			return std::format("[Clan] {} is invited to [{}].", a_whoName, clan->tag);
+		}
+
+		[[nodiscard]] std::string InviteFor(std::uint64_t a_who) const
+		{
+			const auto it = invites.find(a_who);
+			return it != invites.end() ? it->second : std::string{};
+		}
+
+		[[nodiscard]] std::string Accept(std::uint64_t a_identity)
+		{
+			const auto it = invites.find(a_identity);
+			if (it == invites.end()) {
+				return "[Clan] Nobody has invited you.";
+			}
+			const auto tag = it->second;
+			invites.erase(it);
+			const auto clan = std::ranges::find(clans, tag, &Clan::tag);
+			if (clan == clans.end() || Of(a_identity) || clan->members.size() >= MAX_CLAN_MEMBERS) {
+				return "[Clan] That invite can't be taken now.";
+			}
+			clan->members.push_back(a_identity);
+			dirty = true;
+			return std::format("[Clan] You joined [{}] {}. Talk to your clan with !c <text>.", clan->tag, clan->name);
+		}
+
+		// Leaving: a leader's clan passes to the member who joined next; the last one out ends it.
+		[[nodiscard]] std::string Leave(std::uint64_t a_identity)
+		{
+			const auto clan = std::ranges::find_if(clans, [&](const Clan& a_clan) { return std::ranges::find(a_clan.members, a_identity) != a_clan.members.end(); });
+			if (clan == clans.end()) {
+				return "[Clan] You're not in a clan.";
+			}
+			std::erase(clan->members, a_identity);
+			dirty = true;
+			if (clan->members.empty()) {
+				const auto tag = clan->tag;
+				clans.erase(clan);
+				return std::format("[Clan] You left, and [{}] is no more.", tag);
+			}
+			if (clan->leader == a_identity) {
+				clan->leader = clan->members.front();
+			}
+			return std::format("[Clan] You left [{}].", clan->tag);
+		}
+
+		// The leader removes a member.
+		[[nodiscard]] std::string Kick(std::uint64_t a_leader, std::uint64_t a_who, std::string_view a_whoName)
+		{
+			const auto clan = std::ranges::find_if(clans, [&](const Clan& a_clan) { return a_clan.leader == a_leader; });
+			if (clan == clans.end() || a_who == a_leader) {
+				return "[Clan] Only a clan's leader can remove a member (and not themselves: !clan leave).";
+			}
+			if (std::erase(clan->members, a_who) == 0) {
+				return std::format("[Clan] {} isn't in your clan.", a_whoName);
+			}
+			dirty = true;
+			return std::format("[Clan] {} is out of [{}].", a_whoName, clan->tag);
+		}
+
+		[[nodiscard]] std::size_t Size() const { return clans.size(); }
+
+		// Per clan one line: tag, leader, members (comma separated), name.
+		[[nodiscard]] std::string Save() const
+		{
+			std::string out = "# Fallout 4 Online clans: tag leader members name\n";
+			for (const auto& clan : clans) {
+				std::string members;
+				for (const auto id : clan.members) {
+					members += std::format("{}{}", members.empty() ? "" : ",", id);
+				}
+				out += std::format("{}\t{}\t{}\t{}\n", clan.tag, clan.leader, members, clan.name);
+			}
+			return out;
+		}
+
+		void Load(std::string_view a_text)
+		{
+			clans.clear();
+			invites.clear();
+			std::istringstream in{ std::string{ a_text } };
+			for (std::string line; std::getline(in, line);) {
+				if (!line.empty() && line.back() == '\r') {
+					line.pop_back();
+				}
+				if (line.empty() || line.front() == '#') {
+					continue;
+				}
+				std::array<std::string_view, 4> fields{};
+				std::string_view                 rest = line;
+				bool                             ok = true;
+				for (std::size_t i = 0; i < fields.size(); ++i) {
+					const auto tab = i + 1 < fields.size() ? rest.find('\t') : rest.size();
+					if (tab == std::string_view::npos) {
+						ok = false;
+						break;
+					}
+					fields[i] = rest.substr(0, tab);
+					rest.remove_prefix((std::min)(rest.size(), tab + 1));
+				}
+				Clan clan;
+				clan.tag = ok ? Tag(fields[0]) : std::string{};
+				clan.name = ok ? Mailbox::Clean(fields[3].substr(0, MAX_CLAN_NAME)) : std::string{};
+				const auto [ptr, ec] = ok ? std::from_chars(fields[1].data(), fields[1].data() + fields[1].size(), clan.leader) : std::from_chars_result{ nullptr, std::errc::invalid_argument };
+				for (auto members = ok ? fields[2] : std::string_view{}; !members.empty();) {
+					const auto comma = members.find(',');
+					const auto word = members.substr(0, comma);
+					std::uint64_t id = 0;
+					if (const auto [p, e] = std::from_chars(word.data(), word.data() + word.size(), id); e == std::errc{} && id != 0 && !Of(id) &&
+						std::ranges::find(clan.members, id) == clan.members.end() && clan.members.size() < MAX_CLAN_MEMBERS) {
+						clan.members.push_back(id);
+					}
+					members.remove_prefix(comma == std::string_view::npos ? members.size() : comma + 1);
+				}
+				if (clan.tag.empty() || clan.name.empty() || ec != std::errc{} || clan.members.empty() || clans.size() >= MAX_CLANS ||
+					std::ranges::any_of(clans, [&](const Clan& a_other) { return a_other.tag == clan.tag; })) {
+					continue;
+				}
+				if (std::ranges::find(clan.members, clan.leader) == clan.members.end()) {
+					clan.leader = clan.members.front();
+				}
+				clans.push_back(std::move(clan));
+			}
+			dirty = false;
+		}
+
+		[[nodiscard]] bool TakeDirty() { return std::exchange(dirty, false); }
+
+	private:
+		std::vector<Clan>                            clans;
+		std::unordered_map<std::uint64_t, std::string> invites;  // who: the tag of the clan that invited them
+		bool                                         dirty = false;
+	};
 }

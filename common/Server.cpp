@@ -2205,6 +2205,14 @@ void Server::Run()
 			log(std::format("server: mailbox read, {} notes waiting", mailbox.Size()));
 		}
 	}
+	// Fallout 4 Online: clans (common/OnlineSocial.h, Options::clansFile; empty: none).
+	OnlineSocial::Clans clans;
+	if (!options.clansFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.clansFile)) {
+			clans.Load(*text);
+			log(std::format("server: clans read, {}", clans.Size()));
+		}
+	}
 	const auto unixNow = [] { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
 	// Today's month (1-12) and day on the server machine's own calendar.
 	const auto localDate = [] {
@@ -5919,7 +5927,8 @@ void Server::Run()
 			return;
 		}
 		// Fallout 4 Online: the others read it with the speaker's title before it (common/OnlineSocial.h).
-		const auto said = OnlineSocial::WithTitle(titleOf(a_player), text).substr(0, Protocol::MAX_CHAT_LENGTH);
+		const auto tag = clans.TagOf(a_player.helloId);
+		const auto said = OnlineSocial::WithTitle(tag, OnlineSocial::WithTitle(titleOf(a_player), text)).substr(0, Protocol::MAX_CHAT_LENGTH);
 		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, said }, Protocol::MessageType::kChatRelay), true, 0);
 		// The game's /stats and /bounty lines carry caps and bounties for the leaderboard (OnlineExtras::ReadChatScore).
 		const auto score = OnlineExtras::ReadChatScore(text);
@@ -6114,6 +6123,78 @@ void Server::Run()
 		chatCommands.Add("titles", "!titles (ranks you can earn)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 			return ChatCommands::Replies{ { a_caller.id, OnlineSocial::TitleList(OnlineSocial::TitleOf(leaderboard.Find(a_caller.identity))) } };
 		});
+		if (!options.clansFile.empty()) {
+			const auto clanHelp = std::string{ "[Clan] !clan create TAG Name, !clan invite <number>, !clan accept, !clan leave, !clan kick <number>, !clan (yours), !c <text> (clan chat)." };
+			chatCommands.Add("clan", "!clan (make or join a clan: !clan help)", [&, clanHelp](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+				const auto space = a_args.find(' ');
+				const auto word = ChatCommands::Lower(a_args.substr(0, space));
+				const auto rest = space == std::string_view::npos ? std::string_view{} : ChatCommands::Trim(a_args.substr(space + 1));
+				const auto other = [&]() -> const Player* {
+					std::uint32_t id = 0;
+					const auto [ptr, ec] = std::from_chars(rest.data(), rest.data() + rest.size(), id);
+					const auto* found = ec == std::errc{} && ptr == rest.data() + rest.size() ? playerById(id) : nullptr;
+					return found && found->welcomed && found->id != a_caller.id ? found : nullptr;
+				};
+				if (word.empty()) {
+					const auto* clan = clans.Of(a_caller.identity);
+					if (!clan) {
+						const auto invite = clans.InviteFor(a_caller.identity);
+						return { { a_caller.id, invite.empty() ? clanHelp : std::format("[Clan] You're invited to [{}]: !clan accept.", invite) } };
+					}
+					std::size_t on = 0;
+					for (const auto& [key, player] : players) {
+						on += player.welcomed && std::ranges::find(clan->members, player.helloId) != clan->members.end() ? 1 : 0;
+					}
+					return { { a_caller.id, std::format("[Clan] [{}] {}: {} member{}, {} on now{}.", clan->tag, clan->name, clan->members.size(), clan->members.size() == 1 ? "" : "s", on,
+												clan->leader == a_caller.identity ? ", you lead it" : "") } };
+				}
+				if (word == "create") {
+					const auto gap = rest.find(' ');
+					return { { a_caller.id, gap == std::string_view::npos ? clans.Create(a_caller.identity, "", "") :
+																			clans.Create(a_caller.identity, rest.substr(0, gap), ChatCommands::Trim(rest.substr(gap + 1))) } };
+				}
+				if (word == "invite" || word == "kick") {
+					const auto* who = other();
+					if (!who) {
+						return { { a_caller.id, std::format("[Clan] Type !clan {} <number> (see !players).", word) } };
+					}
+					const auto name = OnlineServer::CleanName(who->name);
+					if (word == "kick") {
+						return { { a_caller.id, clans.Kick(a_caller.identity, who->helloId, name) } };
+					}
+					const auto said = clans.Invite(a_caller.identity, who->helloId, name);
+					ChatCommands::Replies out{ { a_caller.id, said } };
+					if (said.find("is invited") != std::string::npos) {
+						out.push_back({ who->id, std::format("[Clan] {} invites you to [{}]: type !clan accept.", OnlineServer::CleanName(a_caller.name), clans.InviteFor(who->helloId)) });
+					}
+					return out;
+				}
+				if (word == "accept") {
+					return { { a_caller.id, clans.Accept(a_caller.identity) } };
+				}
+				if (word == "leave") {
+					return { { a_caller.id, clans.Leave(a_caller.identity) } };
+				}
+				return { { a_caller.id, clanHelp } };
+			});
+			chatCommands.Add("c", "!c <text> (talk to your clan)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+				const auto* clan = clans.Of(a_caller.identity);
+				if (!clan) {
+					return { { a_caller.id, "[Clan] You're not in a clan (!clan help)." } };
+				}
+				const auto text = OnlineSocial::Mailbox::Clean(a_args);
+				if (text.empty()) {
+					return { { a_caller.id, "[Clan] Type !c <text>." } };
+				}
+				ChatCommands::Replies out;
+				for (const auto& [key, player] : players) {
+					if (player.welcomed && std::ranges::find(clan->members, player.helloId) != clan->members.end()) {
+						out.push_back({ player.id, std::format("[{}] {}: {}", clan->tag, OnlineServer::CleanName(a_caller.name), text) });
+					}
+				}
+				return out;
+			});
+		}
 		if (!options.mailFile.empty()) {
 			chatCommands.Add("mail", "!mail Name: text (a note they read when they next join)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
 				const auto how = ChatCommands::Replies{ { a_caller.id, "[Mail] Type !mail Name: your note (or !mail <number> your note for someone on now)." } };
@@ -6200,6 +6281,9 @@ void Server::Run()
         if (!options.mailFile.empty() && mailbox.TakeDirty() && !writeWhole(options.mailFile, mailbox.Save())) {
             log("server: could not write the mailbox file");
         }
+        if (!options.clansFile.empty() && clans.TakeDirty() && !writeWhole(options.clansFile, clans.Save())) {
+            log("server: could not write the clans file");
+        }
 	};
 	const auto extrasTick = [&](Clock::time_point a_now) {
 		if (a_now - extrasSecond < std::chrono::seconds(1)) {
@@ -6246,7 +6330,9 @@ void Server::Run()
 		for (const auto& [key, player] : players) {
 			if (player.welcomed && !player.kicked) {
 				const auto title = titleOf(player);
-				line += std::format(" {} {}{},", player.id, OnlineServer::CleanName(player.name), title.empty() ? std::string{} : std::format(" [{}]", title));
+				const auto tag = clans.TagOf(player.helloId);
+				line += std::format(" {} {}{}{},", player.id, tag.empty() ? std::string{} : std::format("[{}] ", tag), OnlineServer::CleanName(player.name),
+					title.empty() ? std::string{} : std::format(" [{}]", title));
 			}
 		}
 		if (line.ends_with(',')) {

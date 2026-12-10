@@ -275,3 +275,62 @@ TEST("online social: seasons cover their days, the New Year's across the year's 
 		CHECK(OnlineSocial::DAILY_MAX_CAPS * season.pay <= Protocol::MAX_DAILY_REWARD);
 	}
 }
+
+TEST("online social: clans are made, joined by invite, led on when the leader leaves, and read back from their file")
+{
+	OnlineSocial::Clans clans;
+	CHECK(OnlineSocial::Clans::Tag("bos") == "BOS");
+	CHECK(OnlineSocial::Clans::Tag("b").empty());
+	CHECK(OnlineSocial::Clans::Tag("b!s").empty());
+	CHECK(clans.Create(1, "bos", "Brotherhood").find("[BOS] Brotherhood is made") != std::string::npos);
+	CHECK(clans.Create(2, "BOS", "Other").find("is taken") != std::string::npos);
+	CHECK(clans.Create(1, "MM", "Minutemen").find("Leave your clan first") != std::string::npos);
+	CHECK(clans.Invite(2, 3, "Carol").find("Only a clan's leader") != std::string::npos);
+	CHECK(clans.Invite(1, 2, "Bob").find("Bob is invited to [BOS]") != std::string::npos);
+	CHECK(clans.Accept(3).find("Nobody has invited you") != std::string::npos);
+	CHECK(clans.Accept(2).find("You joined [BOS]") != std::string::npos);
+	CHECK(clans.TagOf(2) == "BOS");
+	CHECK(clans.TagOf(3).empty());
+
+	OnlineSocial::Clans read;
+	read.Load(clans.Save() + "junk\nX\t1\t5\tBad tag\nMM\t9\t1,7\tDup member\n");
+	REQUIRE(read.Of(1));
+	CHECK((*read.Of(1) == *clans.Of(1)));
+	CHECK(read.Size() == 2);  // MM kept with 7 alone (1 is in BOS), led by 7
+	REQUIRE(read.Of(7));
+	CHECK(read.Of(7)->leader == 7);
+
+	CHECK(clans.Kick(2, 1, "Alice").find("Only a clan's leader") != std::string::npos);
+	CHECK(clans.Leave(1).find("You left [BOS]") != std::string::npos);
+	REQUIRE(clans.Of(2));
+	CHECK(clans.Of(2)->leader == 2);  // Bob leads now
+	CHECK(clans.Leave(2).find("[BOS] is no more") != std::string::npos);
+	CHECK(clans.Size() == 0);
+}
+
+TEST("online social: in a running server, a clan's tag goes before its members' chat and !c reaches the clan alone")
+{
+	TempSessionFile file;
+	Server::Options options;
+	options.clansFile = file.path.string();
+	Fixture f{ options };
+	JoinAs(f, 1, "Alice", 0xA11CE);
+	const auto bob = JoinAs(f, 2, "Bob", 0xB0B);
+	JoinAs(f, 3, "Carol", 0xCA201);
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(1, Chat("!clan create BOS Brotherhood"));
+	CHECK(Has(Lines(Received(f, 1)), "[BOS] Brotherhood is made"));
+	f.fake->Deliver(1, Chat(std::format("!clan invite {}", bob)));
+	CHECK(Has(Lines(Received(f, 2)), "invites you to [BOS]"));
+	f.fake->Deliver(2, Chat("!clan accept"));
+	CHECK(Has(Lines(Received(f, 2)), "You joined [BOS]"));
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(2, Chat("hi all"));
+	Sync(f, 2);
+	CHECK(Has(Lines(Received(f, 3)), "[BOS] hi all"));
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(2, Chat("!c secret plan"));
+	Sync(f, 2);
+	CHECK(Has(Lines(Received(f, 1)), "[BOS] Bob: secret plan"));
+	CHECK(!Has(Lines(Received(f, 3)), "secret plan"));
+}

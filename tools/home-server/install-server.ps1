@@ -62,7 +62,7 @@ $publicArgs = "--welcome-file welcome.txt --companions-file companions.txt --cha
 if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
 if (Test-Path "$Dir\mod-rules.txt") { $publicArgs += " --mod-rules mod-rules.txt" }
 # Fallout 4 Online extras: the leaderboard, the status file and the web port (TCP, same number: status page, crash reports).
-$extrasArgs = "--leaderboard-file leaderboard.txt --daily-file daily.txt --mail-file mail.txt --status-file status.json --web-port $Port --reports-dir crash-reports"
+$extrasArgs = "--leaderboard-file leaderboard.txt --daily-file daily.txt --mail-file mail.txt --clans-file clans.txt --status-file status.json --web-port $Port --reports-dir crash-reports"
 $serverArgs = "--port $Port --max-players $MaxPlayers --session-file session.dat --ban-file bans.txt $Rules $publicArgs $extrasArgs $ExtraArgs".Trim()
 Set-Content -Path "$Dir\server-args.txt" -Value $serverArgs -Encoding ASCII
 # Restarts the server if it stops; its output goes to server.log (the last run's to server-old.log).
