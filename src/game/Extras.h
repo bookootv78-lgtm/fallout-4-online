@@ -11,6 +11,9 @@ namespace Extras
 	// Our player killed an NPC (WorldSync's report of it).
 	void OnOwnKill();
 
+	// The server's daily login reward (any thread): the caps are given on the main thread's next frame.
+	void OnDailyReward(std::uint32_t a_caps);
+
 	// Every frame (main thread).
 	void Frame();
 }

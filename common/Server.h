@@ -158,6 +158,8 @@ public:
 		// events (none unless given: the dedicated server gives OnlineExtras::DefaultEvents), and the version the status
 		// file names.
 		std::string                         leaderboardFile;
+		// Daily login rewards (common/OnlineSocial.h): who logged in on which day, for their streaks. Empty: no rewards.
+		std::string                         dailyFile;
 		std::string                         statusFile;
 		std::vector<OnlineExtras::EventDef> events;
 		std::string                         onlineVersion;

@@ -47,6 +47,7 @@
 #include "game/MenuIcons.h"
 #include "game/MirrorFrames.h"
 #include "game/Companions.h"
+#include "game/Extras.h"
 #include "game/Karma.h"
 #include "game/SettlementAttacks.h"
 #include "game/RealTime.h"
@@ -1090,6 +1091,11 @@ namespace Session
 			case MessageType::kChatRelay:  // Fallout 4 Online
 				if (const auto msg = Protocol::DecodeChatLine(a_data)) {
 					Online::ApplyChat(*msg);
+				}
+				break;
+			case MessageType::kDailyReward:  // Fallout 4 Online: caps for today's first join (common/OnlineSocial.h)
+				if (const auto msg = Protocol::DecodeDailyReward(a_data)) {
+					Extras::OnDailyReward(msg->caps);
 				}
 				break;
 			case MessageType::kStarterPack:  // Fallout 4 Online: our character's own starter pack (ServerCharacters)

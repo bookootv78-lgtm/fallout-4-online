@@ -1,0 +1,144 @@
+// Fallout 4 Online's social extras (common/OnlineSocial.h): emotes, titles and daily login rewards, alone and in a
+// running server.
+
+#include "ServerFixture.h"
+
+#include "OnlineSocial.h"
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace TestServer;
+
+namespace
+{
+	std::vector<std::string> Lines(const std::vector<std::vector<std::uint8_t>>& a_packets)
+	{
+		std::vector<std::string> out;
+		for (const auto& line : Decoded(a_packets, MT::kChatRelay, [](auto a_data) { return Protocol::DecodeChatLine(a_data); })) {
+			out.push_back(line.text);
+		}
+		return out;
+	}
+
+	bool Has(const std::vector<std::string>& a_lines, std::string_view a_text)
+	{
+		return std::ranges::any_of(a_lines, [&](const std::string& a_line) { return a_line.find(a_text) != std::string::npos; });
+	}
+
+	auto Chat(std::string_view a_text) { return Protocol::Encode(Protocol::ChatLine{ 0, std::string{ a_text } }, MT::kChat); }
+}
+
+TEST("online social: emotes read as the player doing them, at another player when named")
+{
+	const auto* wave = OnlineSocial::FindEmote("wave");
+	REQUIRE(wave);
+	CHECK(OnlineSocial::EmoteLine(*wave, "Nora", "") == "* Nora waves.");
+	CHECK(OnlineSocial::EmoteLine(*wave, "Nora", "Nate") == "* Nora waves at Nate.");
+	const auto* shrug = OnlineSocial::FindEmote("shrug");
+	REQUIRE(shrug);
+	CHECK(OnlineSocial::EmoteLine(*shrug, "Nora", "Nate") == "* Nora shrugs.");  // no aimed form
+	CHECK(!OnlineSocial::FindEmote("teleport"));
+	CHECK(OnlineSocial::EmoteList().find("!dance") != std::string::npos);
+}
+
+TEST("online social: a title is the best one earned, none at first")
+{
+	OnlineExtras::Score score;
+	CHECK(OnlineSocial::TitleOf(nullptr).empty());
+	CHECK(OnlineSocial::TitleOf(&score).empty());
+	score.kills = 25;
+	CHECK(OnlineSocial::TitleOf(&score) == "Scavenger");
+	score.kills = 600;
+	CHECK(OnlineSocial::TitleOf(&score) == "Veteran");
+	score.eventWins = 3;
+	CHECK(OnlineSocial::TitleOf(&score) == "Champion");
+	score.eventWins = 10;
+	CHECK(OnlineSocial::TitleOf(&score) == "Legend");
+	CHECK(OnlineSocial::WithTitle("Veteran", "hello") == "[Veteran] hello");
+	CHECK(OnlineSocial::WithTitle("", "hello") == "hello");
+	CHECK(OnlineSocial::TitleList("Legend").find("Yours: Legend.") != std::string::npos);
+}
+
+TEST("online social: the daily reward is paid once a day, grows with the streak and starts over after a missed day")
+{
+	using OnlineSocial::Reward;
+	OnlineSocial::Logins logins;
+	constexpr std::uint64_t NORA = 0xA11CE;
+	constexpr std::int64_t  DAY = 20'000;
+	CHECK(!logins.Claim(0, DAY));  // no identity: nothing
+	CHECK((logins.Claim(NORA, DAY) == std::optional{ Reward{ 1, 25 } }));
+	CHECK(!logins.Claim(NORA, DAY));  // the same day again
+	CHECK((logins.Claim(NORA, DAY + 1) == std::optional{ Reward{ 2, 50 } }));
+	for (std::int64_t d = 2; d < 6; ++d) {
+		REQUIRE(logins.Claim(NORA, DAY + d));
+	}
+	CHECK((logins.Claim(NORA, DAY + 6) == std::optional{ Reward{ 7, 175 + OnlineSocial::DAILY_WEEK_BONUS } }));  // a week in a row
+	CHECK((logins.Claim(NORA, DAY + 7) == std::optional{ Reward{ 8, 175 } }));  // the pay stops rising
+	CHECK(!logins.Claim(NORA, DAY + 3));  // the clock went back: nothing
+	CHECK((logins.Claim(NORA, DAY + 9) == std::optional{ Reward{ 1, 25 } }));  // missed a day: over again
+	CHECK(OnlineSocial::DAILY_MAX_CAPS <= Protocol::MAX_DAILY_REWARD);
+	CHECK(logins.Status(NORA, DAY + 9).find("Streak: 1 day (best 8)") != std::string::npos);
+	CHECK(logins.Status(NORA, DAY + 11).find("ended at 1 day") != std::string::npos);
+
+	// Saved and read back the same; lines that aren't its own are skipped.
+	OnlineSocial::Logins read;
+	read.Load(logins.Save() + "junk\n12\tx\t1\t1\n0\t1\t1\t1\n");
+	CHECK(read.Size() == 1);
+	CHECK(read.Save() == logins.Save());
+	CHECK(!read.Claim(NORA, DAY + 9));
+	CHECK((read.Claim(NORA, DAY + 10) == std::optional{ Reward{ 2, 50 } }));
+	CHECK(read.Claim(0xFFFF'FFFF'FFFF'FFFFull, DAY));  // the biggest identity is kept
+	OnlineSocial::Logins again;
+	again.Load(read.Save());
+	CHECK(again.Size() == 2);
+}
+
+TEST("online social: in a running server, a joiner gets today's reward once, emotes go to all and chat carries titles")
+{
+	TempSessionFile daily;
+	{
+		Server::Options options;
+		options.dailyFile = daily.path.string();
+		Fixture f{ options };
+		JoinAs(f, 1, "Alice", 0xA11CE);
+		const auto bob = JoinAs(f, 2, "Bob", 0xB0B);
+		const auto alice = Received(f, 1);
+		const auto rewards = Decoded(alice, MT::kDailyReward, [](auto a_data) { return Protocol::DecodeDailyReward(a_data); });
+		REQUIRE(rewards.size() == 1);
+		CHECK(rewards[0] == (Protocol::DailyReward{ 25, 1 }));
+		CHECK(Has(Lines(alice), "[Daily] Day 1 in a row: 25 caps"));
+		Clear(f, { 1, 2 });
+
+		f.fake->Deliver(1, Chat(std::format("!wave {}", bob)));
+		Sync(f, 1);
+		CHECK(Has(Lines(Received(f, 2)), "* Alice waves at Bob."));
+		f.fake->Deliver(1, Chat("!wave 99"));
+		CHECK(Has(Lines(Received(f, 1)), "No other player 99 here"));
+		f.fake->Deliver(1, Chat("!daily"));
+		CHECK(Has(Lines(Received(f, 1)), "Today's reward is paid"));
+		Clear(f, { 1, 2 });
+		f.fake->Deliver(1, Chat("hello"));
+		Sync(f, 1);
+		const auto heard = Lines(Received(f, 2));
+		CHECK(Has(heard, "hello"));
+		CHECK(!Has(heard, "["));  // no title yet
+	}
+	// Stopped: the streaks were written.
+	std::ifstream      in(daily.path);
+	std::ostringstream text;
+	text << in.rdbuf();
+	OnlineSocial::Logins read;
+	read.Load(text.str());
+	CHECK(read.Size() == 2);
+}
+
+TEST("online social: no daily file, no daily reward")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice", 0xA11CE);
+	CHECK(Count(Received(f, 1), MT::kDailyReward) == 0);
+}

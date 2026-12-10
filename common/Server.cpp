@@ -26,6 +26,7 @@
 #include "PartyBook.h"
 #include "PvpRules.h"
 #include "OnlineServer.h"
+#include "OnlineSocial.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
 #include "WorkshopPace.h"
@@ -2188,6 +2189,29 @@ void Server::Run()
 			log(std::format("server: leaderboard read, {} players", leaderboard.Size()));
 		}
 	}
+	// Fallout 4 Online: daily login rewards (common/OnlineSocial.h, Options::dailyFile; empty: none).
+	OnlineSocial::Logins logins;
+	if (!options.dailyFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.dailyFile)) {
+			logins.Load(*text);
+			log(std::format("server: daily login rewards read, {} players", logins.Size()));
+		}
+	}
+	// Today on the server machine's own calendar, as days since 1970.
+	const auto localDay = [] {
+		const std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+		std::tm           local{};
+#ifdef _WIN32
+		localtime_s(&local, &t);
+#else
+		localtime_r(&t, &local);
+#endif
+		const std::chrono::year_month_day date{ std::chrono::year{ local.tm_year + 1900 }, std::chrono::month{ static_cast<unsigned>(local.tm_mon + 1) },
+			std::chrono::day{ static_cast<unsigned>(local.tm_mday) } };
+		return static_cast<std::int64_t>(std::chrono::sys_days{ date }.time_since_epoch().count());
+	};
+	// A player's title (common/OnlineSocial.h): earned on the leaderboard; empty while they have none.
+	const auto titleOf = [&](const Player& a_player) { return OnlineSocial::TitleOf(leaderboard.Find(a_player.helloId)); };
 	// A server line (ChatLine from player 0) to one player.
 	const auto serverLine = [&](std::uint32_t a_id, const std::string& a_text) {
 		if (const auto key = keyOfPlayer(a_id); key != 0) {
@@ -2218,6 +2242,13 @@ void Server::Run()
 		}
 		if (const auto live = serverEvents.Live()) {
 			serverLine(a_player.id, std::format("[Event] {} is on now! Type !events for details.", serverEvents.Defs()[live->first].name));
+		}
+		if (!options.dailyFile.empty()) {
+			if (const auto reward = logins.Claim(a_player.helloId, localDay())) {
+				send(a_player.key, Protocol::Encode(Protocol::DailyReward{ reward->caps, static_cast<std::uint16_t>((std::min)(reward->streak, 0xFFFFu)) }), true);
+				serverLine(a_player.id, OnlineSocial::RewardLine(*reward));
+				log(std::format("server: player {} daily login reward, day {} in a row, {} caps", a_player.id, reward->streak, reward->caps));
+			}
 		}
 	};
 	// Fallout 4 Online: a party's members are told who is in it now (a party of one is none: told an empty list).
@@ -5826,7 +5857,9 @@ void Server::Run()
 			sendServerLines(chatCommands.Run(chatCaller(a_player), text));
 			return;
 		}
-		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, text }, Protocol::MessageType::kChatRelay), true, 0);
+		// Fallout 4 Online: the others read it with the speaker's title before it (common/OnlineSocial.h).
+		const auto said = OnlineSocial::WithTitle(titleOf(a_player), text).substr(0, Protocol::MAX_CHAT_LENGTH);
+		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, said }, Protocol::MessageType::kChatRelay), true, 0);
 		// The game's /stats and /bounty lines carry caps and bounties for the leaderboard (OnlineExtras::ReadChatScore).
 		const auto score = OnlineExtras::ReadChatScore(text);
 		if (score.capsHeld) {
@@ -5998,6 +6031,32 @@ void Server::Run()
 			}
 			return out;
 		});
+		// Fallout 4 Online: emotes, titles and the daily reward (common/OnlineSocial.h).
+		for (const auto& emote : OnlineSocial::EMOTES) {
+			chatCommands.Add(std::string{ emote.word }, "", [&, e = &emote](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+				std::string target;
+				if (std::uint32_t id = 0; !a_args.empty()) {
+					const auto [ptr, ec] = std::from_chars(a_args.data(), a_args.data() + a_args.size(), id);
+					const auto other = ec == std::errc{} && ptr == a_args.data() + a_args.size() ? playerById(id) : nullptr;
+					if (!other || !other->welcomed || other->id == a_caller.id) {
+						return { { a_caller.id, std::format("[Emotes] No other player {} here. Type !players for numbers.", a_args) } };
+					}
+					target = OnlineServer::CleanName(other->name);
+				}
+				return { { 0, OnlineSocial::EmoteLine(*e, OnlineServer::CleanName(a_caller.name), target) } };
+			});
+		}
+		chatCommands.Add("emotes", "!emotes (wave, dance, cheer...)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+			return ChatCommands::Replies{ { a_caller.id, OnlineSocial::EmoteList() } };
+		});
+		chatCommands.Add("titles", "!titles (ranks you can earn)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+			return ChatCommands::Replies{ { a_caller.id, OnlineSocial::TitleList(OnlineSocial::TitleOf(leaderboard.Find(a_caller.identity))) } };
+		});
+		if (!options.dailyFile.empty()) {
+			chatCommands.Add("daily", "!daily (your login streak)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+				return ChatCommands::Replies{ { a_caller.id, logins.Status(a_caller.identity, localDay()) } };
+			});
+		}
 		chatCommands.Add("shield", "!shield", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 			const auto left = shield.Left(a_caller.id, Clock::now());
 			return ChatCommands::Replies{ { a_caller.id, left == 0 ? std::string{ "[Shield] Your spawn protection is off." } :
@@ -6010,6 +6069,9 @@ void Server::Run()
 	const auto        saveLeaderboard = [&] {
         if (!options.leaderboardFile.empty() && leaderboard.TakeDirty() && !writeWhole(options.leaderboardFile, leaderboard.Save())) {
             log("server: could not write the leaderboard file");
+        }
+        if (!options.dailyFile.empty() && logins.TakeDirty() && !writeWhole(options.dailyFile, logins.Save())) {
+            log("server: could not write the daily login rewards file");
         }
 	};
 	const auto extrasTick = [&](Clock::time_point a_now) {
@@ -6047,7 +6109,8 @@ void Server::Run()
 		std::string line = std::format("{} of {} online:", welcomedCount(), options.maxPlayers);
 		for (const auto& [key, player] : players) {
 			if (player.welcomed && !player.kicked) {
-				line += std::format(" {} {},", player.id, OnlineServer::CleanName(player.name));
+				const auto title = titleOf(player);
+				line += std::format(" {} {}{},", player.id, OnlineServer::CleanName(player.name), title.empty() ? std::string{} : std::format(" [{}]", title));
 			}
 		}
 		if (line.ends_with(',')) {

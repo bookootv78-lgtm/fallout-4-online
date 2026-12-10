@@ -10,6 +10,7 @@
 #include "net/Session.h"
 
 #include <ShlObj.h>
+#include <atomic>
 #include <Windows.h>
 #include <filesystem>
 #include <fstream>
@@ -403,9 +404,26 @@ namespace Extras
 		SaveWeekly();
 	}
 
+	namespace
+	{
+		std::atomic<std::uint32_t> dailyCaps{ 0 };  // the server's daily reward, given on the main thread (OnDailyReward)
+	}
+
+	void OnDailyReward(std::uint32_t a_caps)
+	{
+		dailyCaps.fetch_add(a_caps);
+	}
+
 	void Frame()
 	{
 		const auto now = Clock::now();
+		// The server's line in chat says what it is for; the caps go in once the game is settled (not mid-load).
+		if (dailyCaps.load() != 0 && Hud::IsSettled() && RE::PlayerCharacter::GetSingleton() && RE::PlayerCharacter::GetSingleton()->GetParentCell()) {
+			if (const auto caps = dailyCaps.exchange(0); caps != 0) {
+				REX::INFO("Extras: daily login reward, {} caps", caps);
+				GiveCaps(caps);
+			}
+		}
 		CheckBounty(now);
 		WriteStatus(now);
 		ReportCaps(now);
