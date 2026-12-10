@@ -34,6 +34,7 @@
 #include "CallGuardSetup.h"
 #include "CrashWatch.h"
 #include "game/Compass.h"
+#include "game/SyncAnimProbe.h"
 #include "game/ExitInventory.h"
 #include "game/FadeWatch.h"
 #include "game/FrameLoans.h"
@@ -1127,7 +1128,7 @@ namespace Session
 				break;
 			case MessageType::kWorkshopItem:
 				if (const auto msg = Protocol::DecodeWorkshopItem(a_data)) {
-					WorkshopSync::Apply(*msg);
+					WorkshopSync::Apply(*msg, true);
 				}
 				break;
 			case MessageType::kWorkshopItems:
@@ -2317,6 +2318,7 @@ namespace Session
 		MenuBadges::Frame();
 		if (InGame()) {
 			FadeWatch::Frame();
+			SyncAnimProbe::Frame();  // dev channel only (installed); nothing to do otherwise
 		}
 		PERF_NEXT(perf, "Puppets");
 		Puppets::Tick();
