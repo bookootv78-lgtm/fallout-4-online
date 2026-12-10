@@ -37,6 +37,9 @@ namespace AltStart
 	// Fallout 4 Online (a public server's death rule, DeathPenalty): what a player who died starts again with: basic
 	// clothes and a knife, worn and in hand (the Pip-Boy they kept). Main thread.
 	void GiveRespawnKit();
+	// For the autotest (dev channel `online`): the start's phase, whether its ghost (unhittable) is on, the seconds of grace
+	// left, the starter pack, and what the launcher's loading screen was last told. One line of key=value words.
+	[[nodiscard]] std::string Describe();
 
 	// The start is still setting up (the menus waiting or open): the server list waits.
 	[[nodiscard]] bool Busy();
