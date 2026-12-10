@@ -122,6 +122,66 @@ jobs:
           if-no-files-found: warn
           path: build/coverage/report/
 
+  sanitizers:
+    # Fallout 4 Online: the unit tests again, built with AddressSanitizer and UndefinedBehaviorSanitizer, which catch reads
+    # past the end of a buffer, use after free and signed overflow that a plain run passes over. Any report fails the job.
+    name: Unit tests with sanitizers (Linux)
+    needs: gate
+    if: >-
+      !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' &&
+      github.actor == github.repository_owner && needs.gate.outputs.open_pr != 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: xmake-io/github-action-setup-xmake@3a1a5dddfc7fa625d9a698738334bf55655a861a  # v1.2.5
+        with:
+          xmake-version: '3.1.1'
+
+      - name: Install g++ 14
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends g++-14
+
+      - name: Build F4MPTests with ASan + UBSan
+        timeout-minutes: 45
+        run: |
+          export XMAKE_CONFIGDIR="$PWD/build/asan/.xmake-config"
+          xmake f -y -p linux -m releasedbg -o build/asan --cc=gcc-14 --cxx=g++-14 --ld=g++-14 \
+            --cxxflags="-fsanitize=address,undefined -fno-omit-frame-pointer -O1" --ldflags="-fsanitize=address,undefined"
+          xmake build -y F4MPTests
+
+      - name: Run them
+        timeout-minutes: 30
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=0
+        run: |
+          tests=$(find build/asan -type f -name F4MPTests -perm -u+x | head -n 1)
+          set +e
+          "$tests" 2>&1 | tee sanitizers.log
+          code=${PIPESTATUS[0]}
+          set -e
+          reports=$(grep -cE 'runtime error:|ERROR: AddressSanitizer' sanitizers.log || true)
+          echo "### Sanitizers: exit $code, $reports report(s)" >> "$GITHUB_STEP_SUMMARY"
+          grep -E 'runtime error:|ERROR: AddressSanitizer' sanitizers.log | sort | uniq -c | sort -rn | head -40 >> "$GITHUB_STEP_SUMMARY" || true
+          [ "$code" = 0 ] && [ "$reports" = 0 ]
+
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sanitizers
+          retention-days: 7
+          if-no-files-found: ignore
+          path: sanitizers.log
+
   comment:
     name: Coverage comment
     needs: tests

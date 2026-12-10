@@ -21,9 +21,14 @@
 #      nothing; after "!pvp on" a hit lands (chip damage); downed, then helped up by Fake Tester 4; a 7th player is turned
 #      away (6 is the cap); leave the server and join again with the same player number; the server's events and status
 #      files name the players.
-#   6. Playing: walks with W, Tab opens and closes the Pip-Boy, a save is made (then deleted), health above zero, stays up.
-#   7. Screenshot, quits, then: a new crash report is a FAIL.
-#   8. The server-only test (soak.ps1 -Public) with fake players: loot, companions kept, crash and rejoin, late join.
+#   6. Playing: walks with W, Tab opens and closes the Pip-Boy, a save is made, health above zero, stays up. A bad
+#      connection (netsim: 250 ms lag, jitter, 5% loss) for 20 s, and the game must keep answering. Then the fuzz: 300
+#      rounds of broken and random server messages fed to the plugin, which must shrug them off.
+#   7. Screenshot, quits, then: a new crash report is a FAIL; Papyrus script errors (logging on for the run) are listed.
+#   8. The server-only tests: soak.ps1 -Public (loot, companions kept, crash and rejoin, late join) and botsoak.ps1 (a crowd
+#      of Fake Testers for 2 minutes, a server restart halfway, memory growth).
+#   Every save the game makes during the run (autosaves too) is moved to test-results\<time>\saves, so the launcher's
+#   "newest save" is the same after the run as before it.
 #   9. Writes test-results\<time>\report.txt, results.json, screenshot.png, the logs, and test-results\latest.txt.
 #
 # A check the plugin can't answer (an older F4Multiplayer.dll without the `online` test line) is SKIP, not FAIL.
@@ -64,6 +69,8 @@ $saves = Join-Path $docs 'My Games\Fallout4\__MO_Saves'
 $pluginLog = Join-Path $f4se 'F4Multiplayer.log'
 $tokenFile = Join-Path $f4se 'F4Multiplayer_dev.token'
 $launchFile = Join-Path $f4se 'F4Online-launch.txt'
+$papyrusLog = Join-Path $docs 'My Games\Fallout4\Logs\Script\Papyrus.0.log'
+$profileIni = Join-Path $mo2 'profiles\Fallout 4 Online\Fallout4Custom.ini'
 $stamp = $started.ToString('yyyy-MM-dd_HH-mm-ss')
 $outDir = Join-Path $Root "test-results\$stamp"
 New-Item -ItemType Directory -Force $outDir | Out-Null
@@ -173,6 +180,7 @@ $hash = '00000000'
 $hasOnline = $false
 $myId = 0
 $testSave = $null
+$savesBefore = $null
 try {
 	if (-not $NoGame) {
 		# ---- 1. preflight ----
@@ -189,6 +197,14 @@ try {
 		# ---- 2. for this run only ----
 		Save-File $modIni
 		Set-IniKeys $modIni @{ bDevChannel = 'true'; sPlayerName = 'Real Tester' }
+		# Papyrus (the game's script engine) logs its errors for this run. The keys go in [Papyrus] of the profile's custom ini.
+		Save-File $profileIni
+		$ini = if (Test-Path $profileIni) { [IO.File]::ReadAllText($profileIni) } else { '' }
+		if ($ini -notmatch '(?m)^\[Papyrus\]') { $ini = $ini.TrimEnd() + "`r`n[Papyrus]`r`n" }
+		$ini = [regex]::Replace($ini, '(?m)^\s*(bEnableLogging|bEnableTrace|bLoadDebugInformation)\s*=.*\r?\n', '')
+		$ini = [regex]::Replace($ini, '(?m)^\[Papyrus\]\r?\n', "[Papyrus]`r`nbEnableLogging=1`r`nbEnableTrace=1`r`nbLoadDebugInformation=1`r`n")
+		[IO.File]::WriteAllText($profileIni, $ini)
+		$savesBefore = @(Get-ChildItem $saves -File -ErrorAction SilentlyContinue | ForEach-Object Name)
 		if ($useTestServer) {
 			Save-File $serverTxt
 			[IO.File]::WriteAllText($serverTxt, "# Fallout 4 Online autotest (put back after the run)`r`n127.0.0.1:$testPort`r`n")
@@ -390,7 +406,7 @@ try {
 		$testSave = Join-Path $saves 'F4OAutotest.fos'
 		[void](Dev 'console save F4OAutotest')
 		$savedOk = Wait-For 20 { Test-Path $testSave }
-		Check 'the game saves' $savedOk 'in __MO_Saves, deleted after'
+		Check 'the game saves' $savedOk 'moved out of __MO_Saves after the run'
 
 		$health = Health
 		Check 'health above zero' ($health -gt 0) "health $health"
@@ -398,6 +414,27 @@ try {
 		Write-Host "Staying in the world $StaySeconds s"
 		[void](Wait-For $StaySeconds { -not (Game-Running) })
 		Check 'game stays up in the world' (Game-Running)
+
+		# A bad connection for 20 s: friends' movement arrives late, out of order and with gaps.
+		Write-Host 'Bad connection (netsim) for 20 s'
+		$ns = Dev 'netsim 250 60 5 600 3'
+		if ($ns -match '^error') { Skip 'game keeps answering on a bad connection' $ns } else {
+			$slowest = 0
+			$end = (Get-Date).AddSeconds(20)
+			while ((Get-Date) -lt $end -and (Game-Running)) {
+				$t = Get-Date; [void](Dev 'status'); $slowest = [Math]::Max($slowest, ((Get-Date) - $t).TotalMilliseconds); Start-Sleep 1
+			}
+			[void](Dev 'netsim off')
+			Check 'game keeps answering on a bad connection' ((Game-Running) -and $slowest -lt 5000) ("slowest answer {0:N0} ms" -f $slowest)
+		}
+
+		# The fuzz: broken and random server messages; the game must shrug them off.
+		Write-Host 'Fuzz: 300 rounds of broken server messages'
+		$fz = Dev 'fuzz 300 7'
+		Start-Sleep 3
+		Check 'plugin shrugs off broken server messages (fuzz)' (($fz -match 'still here') -and ((Dev 'status') -match 'ingame=true')) $fz
+		$fr = Dev 'frames'
+		if ($fr -notmatch '^error') { Note "frames: $fr" }
 
 		# ---- 7. screenshot, quit, logs ----
 		try {
@@ -423,6 +460,13 @@ try {
 		$log = Read-Text $pluginLog
 		$errors = @([regex]::Matches($log, '(?m)^.*\] \[(E|C)\] .*$') | ForEach-Object { $_.Value.Trim() })
 		if ($errors.Count) { Note "$($errors.Count) error line(s) in F4Multiplayer.log (first: $($errors[0]))" }
+		$pap = Read-Text $papyrusLog
+		if ($pap) {
+			Copy-Item $papyrusLog (Join-Path $outDir 'Papyrus.0.log') -ErrorAction SilentlyContinue
+			$papErrors = @([regex]::Matches($pap, '(?m)^.*error:.*$') | ForEach-Object { $_.Value.Trim() } | Select-Object -Unique)
+			$ours = @($papErrors | Where-Object { $_ -match '(?i)F4MP|Fallout ?4 ?Online|AltStart|Online' })
+			Check 'no Papyrus script errors from Fallout 4 Online' ($ours.Count -eq 0) $(if ($ours.Count) { $ours[0] } else { "$($papErrors.Count) from the game or other mods, listed in Papyrus.0.log" })
+		} else { Skip 'no Papyrus script errors from Fallout 4 Online' 'no Papyrus log written' }
 		foreach ($c in $newCrashes) { Copy-Item (Join-Path $f4se $c) $outDir -ErrorAction SilentlyContinue }
 	}
 } catch {
@@ -438,7 +482,16 @@ try {
 				elseif (Test-Path $path) { Remove-Item $path -Force }
 			} catch { Write-Host "Could not put $path back: $($_.Exception.Message)" -ForegroundColor Red }
 		}
-		if ($testSave) { Remove-Item $testSave, ($testSave -replace '\.fos$', '.f4se') -Force -ErrorAction SilentlyContinue }
+		# Every save made during the run (ours and autosaves) goes to the results, so the next launch loads what it did before.
+		if ($null -ne $savesBefore) {
+			$newSaves = @(Get-ChildItem $saves -File -ErrorAction SilentlyContinue | Where-Object { $savesBefore -notcontains $_.Name })
+			if ($newSaves.Count) {
+				$keep = Join-Path $outDir 'saves'
+				New-Item -ItemType Directory -Force $keep | Out-Null
+				foreach ($f in $newSaves) { Move-Item $f.FullName $keep -Force -ErrorAction SilentlyContinue }
+				Note "$($newSaves.Count) save file(s) made during the run moved to $keep"
+			}
+		}
 		Copy-Item $pluginLog (Join-Path $outDir 'F4Multiplayer.log') -ErrorAction SilentlyContinue
 		Copy-Item $launcherLog (Join-Path $outDir 'launcher-log.txt') -ErrorAction SilentlyContinue
 	}
@@ -454,6 +507,14 @@ if (-not $NoSoak) {
 		$soakOut | Set-Content (Join-Path $outDir 'server-test.txt')
 		$line = ($soakOut -split "`r?`n" | Where-Object { $_ -match 'SOAK (PASS|FAIL)' } | Select-Object -Last 1)
 		Check 'server test with fake players (loot, companions, rejoin, late join)' ($line -match 'PASS') $line
+		$botsoak = Join-Path (Split-Path $soak -Parent) 'botsoak.ps1'
+		if (Test-Path $botsoak) {
+			Write-Host 'Crowd test: Fake Testers for 2 minutes, server restart halfway'
+			$crowdOut = & $shell -NoProfile -ExecutionPolicy Bypass -File $botsoak -Bin $bin -Minutes 2 2>&1 | Out-String
+			$crowdOut | Set-Content (Join-Path $outDir 'crowd-test.txt')
+			$line = ($crowdOut -split "`r?`n" | Where-Object { $_ -match 'BOTSOAK (PASS|FAIL)' } | Select-Object -Last 1)
+			Check 'crowd test (restart, memory, rejoins)' ($line -match 'PASS') $line
+		}
 	} else {
 		Skip 'server test with fake players' 'no F4MPServer.exe + F4MPBot.exe in tests\bin'
 	}

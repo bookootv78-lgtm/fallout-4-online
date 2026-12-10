@@ -36,3 +36,11 @@ then `soak.ps1 -Public` with the freshly built server and bot.
 
 How the game feels, whether two real players see each other move smoothly, whether a fight between two people is fair,
 quest scripts deep into the story. Those still need two people playing together (docs/TWO-PC-TEST.md).
+
+## Also in the loop
+
+- `netsim` (a bad connection for 20 s) and `fuzz` (300 rounds of broken server messages) in the game run.
+- Papyrus logging on for the run; script errors that name Fallout 4 Online fail it.
+- `botsoak.ps1 -Bin tests\bin -Minutes 2`: a crowd of Fake Testers, a server restart halfway, memory growth.
+- Every save the game makes during a run is moved to `test-results\<time>\saves`, so the next launch loads what it did before.
+- CI (tests.yml): the unit tests again under AddressSanitizer + UndefinedBehaviorSanitizer.
