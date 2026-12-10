@@ -6,6 +6,7 @@
 #include "game/Equipment.h"
 #include "game/FrameLoans.h"
 #include "game/Hud.h"
+#include "game/InventoryStacks.h"
 #include "game/ItemCopies.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
@@ -1462,6 +1463,63 @@ namespace Drops
 		devDrop = true;
 	}
 
+	DropAllStep DropSome(std::uint32_t a_max)
+	{
+		DropAllStep        out;
+		const auto         player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !listening) {
+			return out;
+		}
+		constexpr std::uint32_t PIPBOY = 0x00021B3B;
+		// Give-able stacks: what a drop of them would give (DropBook::Judge), the Pip-Boy kept.
+		const auto gives = [&](RE::TESBoundObject* a_object, const RE::ExtraDataList* a_extra, std::int32_t a_count) {
+			if (!a_object || a_object->GetFormID() == PIPBOY) {
+				return false;
+			}
+			DropBook::ItemFacts facts;
+			facts.kind = KindOf(a_object);
+			facts.count = a_count;
+			facts.featured = Featured(a_object);
+			facts.runtimeBase = a_object->IsCreated();
+			facts.questItem = InventoryStacks::QuestItem(a_extra);
+			if (const auto instance = a_extra ? a_extra->GetByType<RE::BGSObjectInstanceExtra>() : nullptr; instance && instance->values) {
+				for (const auto& data : instance->GetIndexData()) {
+					if (!data.disabled && (data.objectID >> 24) == 0xFF) {
+						facts.runtimeMod = true;
+					}
+				}
+			}
+			return DropBook::Judge(facts) == DropBook::Givable::kGive;
+		};
+		std::size_t room = 0;
+		{
+			std::scoped_lock l{ inboxLock };
+			room = MAX_INBOX - (std::min)(MAX_INBOX, leftInbox.size());
+		}
+		room = (std::min)(room, MAX_PENDING - (std::min)(MAX_PENDING, pending.size()));
+		const auto limit = (std::min)(static_cast<std::size_t>(a_max), room / 2);  // half the room: the frame's own drops keep theirs
+		RE::NiPoint3 at = player->data.location;
+		for (std::size_t i = 0; i < limit; ++i) {
+			const auto stack = InventoryStacks::FindStack(player, [&](RE::TESBoundObject* a_object, const RE::ExtraDataList* a_extra) {
+				return gives(a_object, a_extra, 1);
+			});
+			if (!stack || stack->count <= 0) {
+				return out;
+			}
+			// In a small ring around where they fell, so the pile doesn't fly apart.
+			const float angle = static_cast<float>(out.dropped) * 0.9f;
+			const RE::NiPoint3 spot{ at.x + 40.0f * std::cos(angle), at.y + 40.0f * std::sin(angle), at.z + 40.0f };
+			RE::TESObjectREFR::RemoveItemData data{ stack->object, (std::min)(stack->count, Protocol::MAX_DROP_COUNT) };
+			data.stackData.push_back(stack->stack);
+			data.reason = RE::ITEM_REMOVE_REASON::KDropping;
+			data.dropLoc = &spot;
+			player->RemoveItem(data);
+			++out.dropped;
+		}
+		out.left = InventoryStacks::FindStack(player, [&](RE::TESBoundObject* a_object, const RE::ExtraDataList* a_extra) { return gives(a_object, a_extra, 1); }).has_value();
+		return out;
+	}
+
 	void DevLoseNextPlaced()
 	{
 		devLosePlaced = true;
@@ -1833,6 +1891,12 @@ namespace Drops
 		placedPickups.Clear();  // what the last world's player picked up: this one's inventory is the save's
 		std::scoped_lock l{ recordLock };
 		world.Started(a_newGame, a_character, WorldRandom());
+	}
+
+	std::uint64_t WorldKey()
+	{
+		std::scoped_lock l{ recordLock };
+		return world.Key(WorldRandom());
 	}
 
 	bool SameWorldAsTold()

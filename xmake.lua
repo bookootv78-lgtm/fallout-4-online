@@ -119,6 +119,13 @@ target("F4MPCommon")
 if is_plat("windows") then
 target("F4Multiplayer")
 	add_defines('F4MP_BUILD_LABEL="' .. (os.getenv("F4MP_LABEL") or "") .. '"')  -- tools/package.ps1 sets it to the label and commit ("rc3 1a2b3c4"), shown in the log
+	-- Fallout 4 Online: the one server every game connects to (Config::Load). A new address: set F4ONLINE_SERVER and rebuild,
+	-- or name it in the ini's sServerAddress (the launcher writes server.txt's there before each start).
+	-- No address is written in the repository (AGENTS.md): the build takes it from the environment (build.yml: the
+	-- repository variable SERVER_ADDRESS). Without one the game takes it from the ini only, as the launcher writes it.
+	if os.getenv("F4ONLINE_SERVER") and os.getenv("F4ONLINE_SERVER") ~= "" then
+		add_defines('F4ONLINE_SERVER="' .. os.getenv("F4ONLINE_SERVER") .. '"')
+	end
     add_rules("commonlibf4.plugin", {
         name = "F4Multiplayer",
         author = "Jolley71717",

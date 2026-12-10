@@ -262,6 +262,7 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kChat, MT::kChatRelay }) {
 			s.push_back({ "ChatLine", Encode(ChatLine{ 2, "hello wasteland" }, type), D(DecodeChatLine) });
 		}
+		s.push_back({ "StarterPack", Encode(StarterPack{ 7 }), D(DecodeStarterPack) });
 		for (const auto type : { MT::kTrade, MT::kTradeUpdate }) {
 			TradeMsg trade{ TradeOp::kState, 7, 2, 50, { { 0x00023736, 3 } }, 10, { { 0x0001F66A, 20 }, { 0x00059B02, 1 } }, TradeMsg::kMineConfirmed, 0 };
 			s.push_back({ "TradeMsg", Encode(trade, type), D(DecodeTradeMsg) });
@@ -288,10 +289,12 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportQuestDone, MT::kQuestDone }) {
 			s.push_back({ "QuestDone", Encode(QuestDone{ 5, 0x0001ED86 }, type), D(DecodeQuestDone) });
 		}
-		for (const auto type : { MT::kReportQuestStage, MT::kQuestStage }) {
+		for (const auto type : { MT::kReportQuestStage, MT::kQuestStage, MT::kReportPartyStage, MT::kPartyStage }) {
 			s.push_back({ "QuestStage", Encode(QuestStage{ 0x0001ED86, 30 }, type), D(DecodeQuestStage) });
 			s.push_back({ "QuestStage with globals", Encode(QuestStage{ 0x01000805, 8, 0, { { 0x0100D370, 2.0f }, { 0x0103E418, 1.0f } } }, type), D(DecodeQuestStage) });
 		}
+		s.push_back({ "PartyMembers", Encode(PartyMembers{ { 1, 2, 7 } }), D(DecodePartyMembers) });  // Fallout 4 Online
+		s.push_back({ "PartyMembers(none)", Encode(PartyMembers{}), D(DecodePartyMembers) });
 		for (const auto type : { MT::kReportNpcEquipment, MT::kNpcEquipment }) {
 			s.push_back({ "NpcEquipment", Encode(NpcEquipment{ 2, REF_A, { 0x00024F55, 0x000B3F4E } }, type), D(DecodeNpcEquipment) });
 			s.push_back({ "NpcEquipment(robot, in a frame)", Encode(NpcEquipment{ 2, REF_A, { 0x00024F55 }, true, { { 0x0100A1B2, 0, 1 }, { 0x0100A1B3, 2, 0 } }, 0x0002DB1A }, type), D(DecodeNpcEquipment) });
@@ -596,6 +599,7 @@ namespace ProtocolSamples
 		case MT::kPinged:
 		case MT::kChatRelay:
 		case MT::kTradeUpdate:
+		case MT::kStarterPack:
 		case MT::kPartyXp:
 		case MT::kHeartbeatAck:
 		case MT::kQuestDone:
@@ -663,6 +667,9 @@ namespace ProtocolSamples
 		case MT::kLoanAsked:
 		case MT::kFrameLent:
 		case MT::kFrameReturned:
+		case MT::kReportPartyStage:  // Fallout 4 Online
+		case MT::kPartyStage:
+		case MT::kPartyMembers:
 			return true;
 		}
 		return false;

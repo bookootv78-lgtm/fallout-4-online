@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ModRules.h"
+#include "OnlineExtras.h"
 #include "Protocol.h"
 #include "Transport.h"
 
@@ -139,6 +141,58 @@ public:
 		// Where the host's bans are kept (common/BanList.h), read at start and written at each change, so a ban outlives
 		// the server. Empty = bans last until the server stops.
 		std::string banFile;
+
+		// Fallout 4 Online (common/OnlineExtras.h). The leaderboard's file (kills, caps, bounties, event wins by player;
+		// empty: kept for this run only), the status file for the website (written every 10 s; empty: none), the scheduled
+		// events (none unless given: the dedicated server gives OnlineExtras::DefaultEvents), and the version the status
+		// file names.
+		std::string                         leaderboardFile;
+		std::string                         statusFile;
+		std::vector<OnlineExtras::EventDef> events;
+		std::string                         onlineVersion;
+		// Spawn protection (OnlineExtras::Shield): a player who joins can't be hurt by other players for a while. Off unless
+		// given (the dedicated server turns it on).
+		bool spawnShield = false;
+		// ---- Fallout 4 Online: a public 24/7 server (common/OnlineServer.h) ----
+		// Lines said in chat (as "Server") to each player as they join: the rules, the keys, the Discord. Empty = none.
+		std::vector<std::string> welcomeLines;
+		// The server keeps the session's time of day itself, moving at the game's own speed (timeScale game seconds a real
+		// second), whoever is in, instead of following the player here longest. Weather still follows that player.
+		bool  serverClock = false;
+		float timeScale = 20.0f;
+		// At start, every NPC the saved session has dead is alive again (their areas fill again as each game resets them),
+		// and a companion held for someone whose companion died is free again.
+		bool resetDeadOnStart = false;
+		// Companions (and Dogmeat) stay with the first player to recruit them, even while that player is away and across
+		// restarts, until they let them go (or the companion died and a reset came). Kept in this file. Empty = upstream's
+		// rule (held 5 minutes for a player who left).
+		std::string companionsFile;
+		// Mods a joiner must have and may have (common/ModRules.h; --mod-rules FILE). Empty = any, as upstream.
+		ModRules::Rules modRules;
+		// A companion that dies, or lies down this long (not helped up), while someone's is lost to them for good: they can
+		// never recruit them again, and nobody can until the daily reset. 0 = off (a death alone does nothing special).
+		// Needs companionsFile.
+		std::chrono::seconds companionFallAfter{ 0 };
+		// Fallout 4 Online karma (common/KarmaBook.h): what people saw players do and told others, and followers' loyalty
+		// (they quit on a player who runs from them or, if good-natured, who does evil), kept in this file. Empty = off.
+		std::string karmaFile;
+		// Players joining and leaving, one line each ("<time> join|leave <name> <online>/<max>"), for the Discord bridge
+		// (tools/home-server/discord-bridge.ps1). Empty = none.
+		std::string eventsFile;
+		// Admins: "/login <password>" in chat with this password makes that game an admin for good (kept in adminsFile by its
+		// hello identity). Admins use /kick, /ban, /mute, /unmute, /say and /players in chat. Empty password = no admins.
+		std::string adminPassword;
+		std::string adminsFile;
+		// Players near a body take turns looting it, one stack each (common/LootTurns.h). Needs games that know the refusal's
+		// kTurn reason (Fallout 4 Online 0.4.8 and later).
+		bool lootTurns = false;
+		// Fair PvP (common/PvpRules.h): players hurt each other only when both turned it on (!pvp on), with chip damage until
+		// the other fights back, and a knock-down of someone who never did makes the attacker wanted. Games are told friendly
+		// fire is on (so they report hits on players); the server judges each one.
+		bool pvp = false;
+		// Characters made for this server (common/ServerCharacters.h): every player plays a character that was new when it
+		// first came here, and one played somewhere else since is refused. Kept in this file. Empty = any character joins.
+		std::string charactersFile;
 	};
 
 	// The refusal of a hello with Options::hostIdentity that isn't the host's own game (no host token, or not from this

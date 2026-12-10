@@ -230,6 +230,7 @@ namespace LootSync
 			std::uint32_t builtUnknown = 0;    // copies that went with what in them was our player's not known: nothing given
 			std::uint32_t builtRefused = 0;    // the player's moves at those the session didn't number (refused, or unsent): undone
 			std::uint32_t builtRefusedOld = 0; // ...answered for a move not made in the world we have now (a load since): left
+			std::uint32_t turnRefused = 0;     // Fallout 4 Online: our takes from a body refused as not our turn, undone (TurnRefused)
 			std::uint32_t builtStale = 0;      // other players' changes at a piece of ours numbered before its emptying: left out
 			std::uint32_t builtCaughtUp = 0;   // copies brought to the book as they were found behind it (ShowCopies: made again)
 			std::uint32_t reordered = 0;       // friends' changes put in before our own moves of the item there (FriendBeforeOurs)
@@ -751,6 +752,33 @@ namespace LootSync
 			default:
 				break;
 			}
+			return true;
+		}
+
+		// Fallout 4 Online: a take of ours from a body that the server refused as not our turn (StorageReason::kTurn,
+		// common/LootTurns.h), never numbered: forgotten, and undone as a refused move at a built holder is (UndoOwnBuilt): what
+		// our player took leaves their inventory and goes back into the body. False: not such a take of ours (an old one, or not
+		// made in this world), and nothing changed.
+		bool TurnRefused(const Protocol::ContainerChange& a_change, World& a_world)
+		{
+			if (!Protocol::IsValid(a_change) || Protocol::IsBuiltHolder(a_change) || a_change.item == Protocol::CONTAINER_EMPTIED || a_change.count >= 0) {
+				return false;
+			}
+			if (!receiver.Unreport(a_change)) {
+				return false;
+			}
+			++counts.turnRefused;
+			const std::int64_t back = -a_world.ChangePlayer(StorageView::PlayerChange{ a_change.item, a_change.count });  // > 0: into the body
+			if (back <= 0) {
+				return true;  // our player has none of it now (used, dropped): nothing to put back
+			}
+			const Protocol::ContainerChange undo{ a_change.container, a_change.item, static_cast<std::int32_t>((std::min)(back, std::int64_t{ Protocol::MAX_ITEM_COUNT })) };
+			if (Reachable(a_change.container, a_world) && std::ranges::none_of(pending, [&](const Pending& a_pending) { return a_pending.change.container == a_change.container; })) {
+				a_world.Apply(undo);
+				a_world.ItemWorked(undo.container);
+				return true;
+			}
+			Hold({ receiver.Numbers().Next(), undo });
 			return true;
 		}
 

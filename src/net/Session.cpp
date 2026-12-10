@@ -1,6 +1,7 @@
 ﻿#include "net/Session.h"
 #include "game/Online.h"
 #include "game/AltStart.h"
+#include "ServerCharacters.h"
 
 #include "BugReport.h"
 #include "Config.h"
@@ -10,7 +11,9 @@
 #include "MainThread.h"
 #include "Name.h"
 #include "Protocol.h"
+#include "Platform.h"
 #include "Redact.h"
+#include <filesystem>
 #include <mutex>
 #include <set>
 #include "game/UiAddressEntry.h"
@@ -43,10 +46,12 @@
 #include "game/MenuIcons.h"
 #include "game/MirrorFrames.h"
 #include "game/Companions.h"
+#include "game/Karma.h"
 #include "game/SettlementAttacks.h"
 #include "game/RealTime.h"
 #include "game/Conversations.h"
 #include "game/CopyWatch.h"
+#include "game/DeathPenalty.h"
 #include "game/Downed.h"
 #include "game/Drops.h"
 #include "game/EncounterRuns.h"
@@ -65,6 +70,7 @@
 #include "game/LogPace.h"
 #include "game/LooksMenu.h"
 #include "game/MapShare.h"
+#include "game/NoTravel.h"
 #include "game/Destructibles.h"
 #include "game/MovedObjects.h"
 #include "game/WorkshopSync.h"
@@ -264,6 +270,26 @@ namespace Session
 			REX::WARN("Session: bHost turned off: {}. Host a session in the menu hosts again, and is remembered once it works",
 				unfinished ? "the last launch closed while hosting started" : "the last launch, of an older version, crashed with bHost on and no friend in the session");
 			Notify(unfinished ? "session.host_off_unfinished" : "session.host_off_after_crash", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
+		}
+
+		// Fallout 4 Online: the F4SE plugin DLLs beside ours (Data/F4SE/Plugins/*.dll, as F4SE loads them: not in subfolders),
+		// for a server's mod rules (common/ModRules.h). Through Mod Organizer's virtual folder the mods' DLLs are there too.
+		std::vector<std::string> LoadedDlls()
+		{
+			std::vector<std::string> out;
+			std::error_code          ec;
+			for (std::filesystem::directory_iterator it{ Platform::GamePath("Data/F4SE/Plugins"), ec }, end; !ec && it != end; it.increment(ec)) {
+				std::error_code fileEc;
+				if (!it->is_regular_file(fileEc)) {
+					continue;
+				}
+				auto name = it->path().filename().string();
+				if (name.size() > 4 && ModRules::Lower(name).ends_with(".dll") && out.size() < Protocol::MAX_PLUGINS) {
+					out.push_back(std::move(name));
+				}
+			}
+			std::ranges::sort(out);
+			return out;
 		}
 
 		// FNV-1a over the load order, so players with different mods are told up front. The free high-resolution
@@ -670,6 +696,7 @@ namespace Session
 					EncounterRuns::SetLocalPlayer(localId);
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
 					AltStart::OnWelcome(msg->hostId);  // Fallout 4 Online: a new character goes to the host
+					NoTravel::OnWelcome(msg->hostId == 0 && hostedServer == nullptr);  // Fallout 4 Online: no fast travel on a dedicated server
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
 					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
 					Equipment::OnSessionStart();
@@ -741,6 +768,12 @@ namespace Session
 					// Turned away by the host's hand (or not answered in time): the same, the host would be asked every minute.
 					if (msg->reason == Protocol::REJECT_BANNED || msg->reason == Protocol::REJECT_JOIN_REFUSED || msg->reason == Protocol::REJECT_JOIN_TIMEOUT) {
 						removedAfterPoll = true;
+					}
+					// Fallout 4 Online: refused for our character (a server that keeps its own, common/ServerCharacters.h): the
+					// same character would be refused every time, so no trying again; the game offers a new character.
+					if (ServerCharacters::IsRefusal(msg->reason)) {
+						removedAfterPoll = true;
+						AltStart::OnCharacterRefused(msg->reason);
 					}
 				}
 				break;
@@ -865,6 +898,8 @@ namespace Session
 				if (const auto msg = Protocol::DecodeStorageRefusal(a_data)) {
 					if (Protocol::IsBuiltHolderRef(msg->container) && msg->builder != 0) {
 						WorldSync::OnBuiltRefused(*msg);  // a move at a container a player built: undone in its book or its piece
+					} else if (msg->reason == Protocol::StorageReason::kTurn) {
+						WorldSync::OnTurnRefused(*msg);  // Fallout 4 Online: not our turn at a body: put back (the server says why in chat)
 					} else {
 						Storage::OnRefused(*msg);
 					}
@@ -938,6 +973,16 @@ namespace Session
 					if (!WorldSync::ApplyScriptDoor(*msg)) {  // a stage that opens a door (ScriptDoors), not one QuestSync shares
 						QuestSync::Apply(*msg, true);
 					}
+				}
+				break;
+			case MessageType::kPartyStage:  // Fallout 4 Online: a party member's story quest stage
+				if (const auto msg = Protocol::DecodeQuestStage(a_data)) {
+					QuestSync::ApplyParty(*msg);
+				}
+				break;
+			case MessageType::kPartyMembers:  // Fallout 4 Online
+				if (const auto msg = Protocol::DecodePartyMembers(a_data)) {
+					QuestSync::SetParty(msg->playerIds);
 				}
 				break;
 			case MessageType::kRadiantStarted:
@@ -1044,6 +1089,11 @@ namespace Session
 			case MessageType::kChatRelay:  // Fallout 4 Online
 				if (const auto msg = Protocol::DecodeChatLine(a_data)) {
 					Online::ApplyChat(*msg);
+				}
+				break;
+			case MessageType::kStarterPack:  // Fallout 4 Online: our character's own starter pack (ServerCharacters)
+				if (const auto msg = Protocol::DecodeStarterPack(a_data)) {
+					AltStart::OnStarterPack(msg->pack);
 				}
 				break;
 			case MessageType::kTradeUpdate:  // Fallout 4 Online
@@ -1414,9 +1464,12 @@ namespace Session
 			WorldClock::Reset();
 			Voice::Reset();
 			MapShare::Reset();
+			NoTravel::Reset();  // Fallout 4 Online: fast travel back on
+			DeathPenalty::Reset();
 			WorkshopSync::Reset();
 			Conversations::Reset();
 			Companions::Reset();
+			Karma::Reset();
 			SettlementAttacks::Reset();  // our mirrors of the host's attacks end, defused, while the world is still ours to change
 			RealTime::OnSessionEnded();  // friends in VATS and the group's slow motion are forgotten
 			MovedObjects::Reset();
@@ -1905,6 +1958,8 @@ namespace Session
 					hello.world = SessionSteps::OnHello(binding, WorldSync::Loot(), CurrentCharacter());
 					hello.identity = Identity::Get();
 					hello.plugins = plugins;
+					hello.dlls = LoadedDlls();  // Fallout 4 Online
+					hello.dllsSent = true;
 					sentHello = hello;
 					SendOut(Protocol::Encode(hello), true);
 					REX::INFO("[tla] g hello");  // the TLA+ check of a run (Drops.cpp, specs/tla/README.md)
@@ -2133,6 +2188,7 @@ namespace Session
 			ItemRollHook::Frame(hostedServer && hostedServer->Running());  // the respawn epoch leveled items are seeded with
 			Spawns::Frame();
 			Companions::Frame();  // what our Followers aliases hold, and a refused recruit's dismissal
+			Karma::Frame();       // Fallout 4 Online: who saw what our player did, our follower's affinity, how this place sees us
 		} else {
 			Spawns::IdleFrame();  // the hits on our player by our encounter actors, taken as they come
 		}
@@ -2217,6 +2273,8 @@ namespace Session
 		PERF_NEXT(perf, "MapWorkshop");
 		if (welcomed) {
 			MapShare::Frame();
+			NoTravel::Frame();  // Fallout 4 Online
+			DeathPenalty::Frame();
 			WorkshopSync::Frame(hostedServer && hostedServer->Running());
 		} else {
 			WorkshopSync::Sweep();  // copies left to delete when the session ended go once their cell is loaded
@@ -2428,6 +2486,7 @@ namespace Session
 		FrameLoans::OnGameLoaded();  // after Spawns: our frames' spawns are let go
 		TerminalSync::OnGameLoaded();
 		Companions::OnGameLoaded();
+		Karma::OnGameLoaded();
 		SettlementAttacks::OnGameLoaded();
 		LooksMenu::OnGameLoaded();
 		WorldClock::Rebaseline();
@@ -2491,7 +2550,7 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + NoTravel::Describe() + " " + DeathPenalty::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
 		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} ", MainThread::PostedMost()) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 

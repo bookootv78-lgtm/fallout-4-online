@@ -471,3 +471,14 @@ TEST("companion rules: the NPCs another player's are listed for VATS, ours and f
 	book.Reset();
 	CHECK(book.OthersOf(US).empty());
 }
+
+TEST("companion rules: a companion who fell (a public server's, nobody's till the reset) is dismissed from our aliases as a refused one")
+{
+	Book book;
+	(void)book.Look({ { DOGMEAT, Slot::kDogmeat } }, T0);
+	const auto word = book.OnOwner({ DOGMEAT, 0, State::kFallen }, US, T0 + 1s);
+	CHECK(word.verdict == Verdict::kRefused);
+	CHECK(word.playerId == 0u);
+	CHECK(!book.IsOurs(DOGMEAT));
+	CHECK(book.DueDismissal(T0 + 1min).has_value());
+}

@@ -1,4 +1,7 @@
 #include "Server.h"
+
+#include "ChatCommands.h"
+#include "OnlineExtras.h"
 #include "TradeBook.h"
 
 #include "AddressAllowList.h"
@@ -15,6 +18,12 @@
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
 #include "CompanionBook.h"
+#include "KarmaBook.h"
+#include "ServerCharacters.h"
+#include "LootTurns.h"
+#include "PartyBook.h"
+#include "PvpRules.h"
+#include "OnlineServer.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
 #include "WorkshopPace.h"
@@ -39,6 +48,9 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <ctime>
+#include <fstream>
+#include <sstream>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -376,10 +388,18 @@ namespace
 		// Fallout 4 Online: text chat. The times of the player's last lines (CHAT_BURST within CHAT_WINDOW), and the host's mute.
 		std::vector<Clock::time_point> chatTimes;
 		bool                           muted = false;
+		Clock::time_point              shieldToldAt{};  // a hit on a shielded player was refused and they were told (OnlineExtras::Shield)
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
 		bool                       local = false;  // the host's own game (Options::hostIdentity)
+		bool                       admin = false;  // Fallout 4 Online: logged in as an admin (!login), or their identity is in the admins file
+		Clock::time_point          turnToldAt{};   // Fallout 4 Online: when they were last told to take turns looting (LootTurns)
+		bool                       karmaClient = false;    // Fallout 4 Online: their game reports deeds and reads karma lines ("!kr hi")
+		std::uint32_t              karmaPlace = 0;         // the community their game says they are in ("!kr at"; Karma::Book)
+		std::uint8_t               karmaTierSent = 0xFF;   // the standing there they were last told
+		Clock::time_point          karmaDownAt{};          // when the server last saw them down: "!kr dead" counts only after one
+		std::uint32_t              karmaNamed = 0;         // places they named this run (Karma::Book::NameCommunity)
 		std::vector<std::string>   plugins;        // their game's plugins, from their hello: whether it can hold an item put in storage it keeps
 		// Their plugins against the session's table (sessionTableVersion), made once for storage they keep (handleContainer).
 		std::optional<FormIds::Mapper> storageMapper;
@@ -846,6 +866,12 @@ void Server::Run()
 	constexpr std::size_t MAX_DEATH_POSITIONS_SENT = 500;  // the same, for the repeat check (quest << 16 | stage)
 	const auto questKey = [](const Protocol::QuestStage& a_stage) { return (static_cast<std::uint64_t>(a_stage.quest) << 16) | a_stage.stage; };
 	std::optional<Protocol::WorldTime>                    worldTime;    // from the first player
+	OnlineServer::ServerClock                             serverClock{ options.timeScale };  // Fallout 4 Online: Options::serverClock
+	LootTurns::Book                                       lootTurns;  // Fallout 4 Online: Options::lootTurns
+	PvpRules::Book                                        pvp;        // Fallout 4 Online: Options::pvp
+	PartyBook::Book                                       parties;    // Fallout 4 Online: parties (an own-story server's)
+	std::unordered_set<std::uint32_t>                     partyQuests;  // quests whose stages went to a party alone: their rewards too
+	std::unordered_map<std::uint32_t, std::vector<std::uint64_t>> partyRewards;  // reward id -> who it is for (RewardBook::Who)
 	std::map<std::uint32_t, std::uint8_t>                 markers;      // discovered map markers (flags)
 	// NPCs the host's game has had alive in this session (it claimed them or reported their health) or seen
 	// die while another game ran them: its world can't be dead "from its save" about those (see handleDeath).
@@ -1004,6 +1030,117 @@ void Server::Run()
 			noteFill(kDestructions, destructions.size());
 		}
 	}
+	// ---- Fallout 4 Online: a public server's daily reset and kept companions (Options::resetDeadOnStart, companionsFile) ----
+	// The dead come back: the session forgets them, so no game is told to kill them on entry any more. Each game brings them
+	// back as the game does (an area resets after a few days in that game; a friend's game that has one alive runs it, and the
+	// copies lying dead elsewhere are stood up), and characters a story needs dead stay as each game's story has them.
+	std::unordered_set<std::uint32_t> resetDead;
+	if (options.resetDeadOnStart && !deadActors.empty()) {
+		resetDead = deadActors;
+		log(std::format("server: daily reset: {} dead NPC(s) are alive again for the session", deadActors.size()));
+		deadActors.clear();
+		healable.clear();
+		hostDeaths.clear();
+		noteFill(kDeaths, 0);
+	}
+	if (!options.companionsFile.empty()) {
+		companionBook.KeepForever(true);
+		std::size_t kept = 0, freed = 0;
+		if (const auto text = OnlineServer::ReadFile(options.companionsFile)) {
+			for (const auto& held : OnlineServer::ParseCompanions(*text)) {
+				if (held.kind == OnlineServer::HeldCompanion::Kind::kLost) {
+					companionBook.RestoreLost(held.identity, held.refId);  // never theirs again, reset or not
+					continue;
+				}
+				if (resetDead.contains(held.refId) || (held.kind == OnlineServer::HeldCompanion::Kind::kLocked && options.resetDeadOnStart)) {
+					++freed;  // died or fell, and the reset came: anyone's again (but who lost them)
+					continue;
+				}
+				if (held.kind == OnlineServer::HeldCompanion::Kind::kLocked) {
+					companionBook.RestoreLocked(held.refId);
+					continue;
+				}
+				companionBook.Restore(held.refId, held.identity);
+				++kept;
+			}
+		}
+		log(std::format("server: {} companion(s) kept for the players who recruited them first{}", kept, freed ? std::format(", {} freed by the reset", freed) : std::string{}));
+	}
+	// ---- Fallout 4 Online: karma (common/KarmaBook.h, Options::karmaFile): what people saw, what they told, and followers'
+	// loyalty. Off without the file.
+	const bool  karmaOn = !options.karmaFile.empty();
+	Karma::Book karma;
+	if (karmaOn) {
+		if (const auto text = OnlineServer::ReadFile(options.karmaFile)) {
+			karma.Load(*text);
+		}
+		if (options.resetDeadOnStart) {
+			karma.Reset();  // the dead are back, knowing nothing
+		}
+		log(std::format("server: karma on ({} stories still to be told)", karma.PendingCount()));
+	}
+	const auto karmaNow = [] {
+		return static_cast<Karma::Unix>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+	};
+	const auto companionsText = [&] {
+		std::vector<OnlineServer::HeldCompanion> held;
+		for (const auto& [refId, identity] : companionBook.Kept()) {
+			held.push_back({ refId, identity });
+		}
+		for (const auto& [identity, refId] : companionBook.AllLost()) {
+			held.push_back({ refId, identity, OnlineServer::HeldCompanion::Kind::kLost });
+		}
+		for (const auto refId : companionBook.AllLocked()) {
+			held.push_back({ refId, 0, OnlineServer::HeldCompanion::Kind::kLocked });
+		}
+		return OnlineServer::FormatCompanions(held);
+	};
+	std::string companionsWritten = companionsText();
+	const auto  saveCompanions = [&] {
+		if (options.companionsFile.empty()) {
+			return;
+		}
+		auto text = companionsText();
+		if (text == companionsWritten) {
+			return;
+		}
+		if (OnlineServer::WriteFile(options.companionsFile, text)) {
+			companionsWritten = std::move(text);
+		}
+	};
+	// Fallout 4 Online (Options::companionFallAfter): when each claimed companion went down (and is still down).
+	std::unordered_map<std::uint32_t, Clock::time_point> companionDownSince;
+	// Fallout 4 Online: characters made for this server (Options::charactersFile, common/ServerCharacters.h).
+	ServerCharacters::Book characters;
+	if (!options.charactersFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.charactersFile)) {
+			characters.Parse(*text);
+		}
+		log(std::format("server: only characters made for this server join ({} known so far)", characters.Size()));
+	}
+	const auto saveCharacters = [&] {
+		if (!options.charactersFile.empty() && characters.Changed() && OnlineServer::WriteFile(options.charactersFile, characters.Format())) {
+			characters.Written();
+		}
+	};
+	// Once a second: the server's clock moves the session's time on, so a joiner (and the saved session) has it as it is now.
+	const auto tickPublic = [&](Clock::time_point a_now) {
+		if (!options.serverClock) {
+			return;
+		}
+		if (!serverClock.Started() && worldTime) {
+			serverClock.Start(worldTime->gameHour, worldTime->daysPassed, a_now);  // the saved session's time, from where it stopped
+		}
+		if (serverClock.Started()) {
+			if (!worldTime) {
+				worldTime.emplace();
+			}
+			const auto [hour, days] = serverClock.At(a_now);
+			worldTime->gameHour = hour;
+			worldTime->daysPassed = days;
+			worldTime->playerId = 0;
+		}
+	};
 	// Counts every change to what is saved, so one that leaves the counts as they were (a door closed again, a
 	// settlement object moved) is saved too. The time of day isn't counted: it changes every second, and is
 	// written with any other change, on the host's game saves and when the server stops.
@@ -1013,6 +1150,9 @@ void Server::Run()
 	// the time of day alone is never a change, so a save the host's game asked for would otherwise be lost.
 	SaveRetry  saveRetry{ options.saveInterval };
 	const auto touched = [&] { ++revision; };
+	if (!resetDead.empty()) {
+		touched();  // the reset goes to disk with the next save
+	}
 	const auto saveSession = [&](bool a_stopping = false) {
 		if (options.sessionFile.empty() || sessionContentHash == 0) {
 			return true;
@@ -1090,6 +1230,9 @@ void Server::Run()
 
 	const auto resetWorld = [&] {
 		deadActors.clear();
+		if (karmaOn) {
+			karma.Reset();  // Fallout 4 Online: the dead are back, knowing nothing
+		}
 		healable.clear();
 		hostDeaths.clear();
 		containerChanges.clear();
@@ -1275,6 +1418,53 @@ void Server::Run()
 			count += player.welcomed;
 		}
 		return count;
+	};
+
+	// ---- Fallout 4 Online: a public server's events file and admins (Options::eventsFile, adminPassword, adminsFile) ----
+	// One line a join or leave, for the Discord bridge: "<UTC time> join|leave <name> <online>/<max>".
+	const auto logEvent = [&](std::string_view a_what, std::string_view a_name, std::size_t a_online) {
+		if (options.eventsFile.empty()) {
+			return;
+		}
+		std::ofstream out{ options.eventsFile, std::ios::binary | std::ios::app };
+		if (out) {
+			const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+			out << std::format("{:%Y-%m-%dT%H:%M:%SZ} {} {} {}/{}\n", now, a_what, OnlineServer::CleanName(a_name), a_online, options.maxPlayers);
+		}
+	};
+	std::unordered_set<std::uint64_t> admins;
+	if (!options.adminsFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.adminsFile)) {
+			for (const auto id : OnlineServer::ParseIdentities(*text)) {
+				admins.insert(id);
+			}
+		}
+	}
+	const auto saveAdmins = [&] {
+		if (options.adminsFile.empty()) {
+			return;
+		}
+		std::vector<std::uint64_t> sorted(admins.begin(), admins.end());
+		std::ranges::sort(sorted);
+		std::string text = "# Fallout 4 Online: games that logged in as admins (!login), by identity\n";
+		for (const auto id : sorted) {
+			text += std::format("{:016X}\n", id);
+		}
+		OnlineServer::WriteFile(options.adminsFile, text);
+	};
+	// A line in chat from the server (shown as "Server: ..."): to one player, or everyone (a_key 0).
+	const auto serverSay = [&](ConnectionKey a_key, std::string_view a_text) {
+		auto text = std::string{ a_text.substr(0, Protocol::MAX_CHAT_LENGTH) };
+		const auto packet = Protocol::Encode(Protocol::ChatLine{ 0, text }, Protocol::MessageType::kChatRelay);
+		if (a_key != 0) {
+			send(a_key, packet, true);
+		} else {
+			for (const auto& [key, player] : players) {
+				if (player.welcomed) {
+					send(key, packet, true);
+				}
+			}
+		}
 	};
 
 	const auto reject = [&](Player& a_player, std::string_view a_reason) {
@@ -1739,6 +1929,9 @@ void Server::Run()
 			case Protocol::CompanionState::kHeld:
 				log(std::format("server: {:08X} is held for player {}, who left, for {} min", change.refId, change.playerId, std::chrono::duration_cast<std::chrono::minutes>(CompanionBook::HOLD).count()));
 				break;
+			case Protocol::CompanionState::kFallen:
+				log(std::format("server: {:08X} fell: nobody's companion until the daily reset", change.refId));
+				break;
 			case Protocol::CompanionState::kFree:
 				log(std::format("server: {:08X} is nobody's companion now", change.refId));
 				break;
@@ -1747,6 +1940,23 @@ void Server::Run()
 			}
 			broadcast(Protocol::Encode(change), true, a_except);
 		}
+	};
+	// Fallout 4 Online (Options::companionFallAfter): a claimed companion died or lay down too long: lost to its owner for
+	// good, and nobody's until the daily reset.
+	const auto loseCompanion = [&](std::uint32_t a_refId, std::string_view a_how) {
+		if (options.companionsFile.empty() || options.companionFallAfter.count() <= 0) {
+			return;
+		}
+		companionDownSince.erase(a_refId);
+		const auto holder = companionBook.HolderOf(a_refId);
+		if (!holder) {
+			return;
+		}
+		const auto owner = holder->playerId;
+		std::vector<CompanionBook::Change> changes;
+		companionBook.Lose(a_refId, changes);
+		log(std::format("server: player {}'s companion {:08X} {}: lost to them for good, free for others after the daily reset", owner, a_refId, a_how));
+		tellCompanions(changes, 0);
 	};
 
 	// Shared storage (common/StorageBook.h): friends whose view of a container closed (its keeper's world reloaded, or they
@@ -1918,6 +2128,88 @@ void Server::Run()
 
 	// The player is gone: the others are told, the NPCs they ran are free for someone else, and the hits sent to their
 	// game are answered for it.
+	// ---- Fallout 4 Online: leaderboard, scheduled events and spawn protection (common/OnlineExtras.h) ----
+	OnlineExtras::Leaderboard leaderboard;
+	OnlineExtras::Events      serverEvents{ options.events };
+	OnlineExtras::Shield      shield;
+	const auto                wallNow = [] {
+        const auto now = std::chrono::system_clock::now();
+        const auto unix = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+        const std::time_t t = static_cast<std::time_t>(unix);
+        std::tm           local{};
+#ifdef _WIN32
+        localtime_s(&local, &t);
+#else
+        localtime_r(&t, &local);
+#endif
+        return OnlineExtras::Wall{ unix, local.tm_wday, local.tm_hour, local.tm_min, local.tm_sec };
+	};
+	// A file written whole or not at all (a .tmp beside it, then renamed over it).
+	const auto writeWhole = [&](const std::string& a_path, const std::string& a_text) {
+		std::error_code ec;
+		const std::filesystem::path path{ a_path };
+		const auto                  temp = std::filesystem::path{ a_path + ".tmp" };
+		{
+			std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+			if (!out || !(out << a_text) || !out.flush()) {
+				return false;
+			}
+		}
+		std::filesystem::rename(temp, path, ec);
+		return !ec;
+	};
+	if (!options.leaderboardFile.empty()) {
+		std::ifstream in(options.leaderboardFile, std::ios::binary);
+		if (in) {
+			std::ostringstream text;
+			text << in.rdbuf();
+			leaderboard.Load(text.str());
+			log(std::format("server: leaderboard read, {} players", leaderboard.Size()));
+		}
+	}
+	// A server line (ChatLine from player 0) to one player.
+	const auto serverLine = [&](std::uint32_t a_id, const std::string& a_text) {
+		if (const auto key = keyOfPlayer(a_id); key != 0) {
+			send(key, Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kChatRelay), true);
+		}
+	};
+	// A kill the session believes (a death's KillerOf): on the leaderboard, and for the event running now.
+	const auto extrasKill = [&](std::uint32_t a_killer) {
+		if (a_killer == 0) {
+			return;
+		}
+		const auto key = keyOfPlayer(a_killer);
+		const auto it = key != 0 ? players.find(key) : players.end();
+		if (it == players.end() || !it->second.welcomed) {
+			return;
+		}
+		leaderboard.Kill(it->second.helloId, it->second.name);
+		serverEvents.Kill(it->second.helloId, it->second.name);
+	};
+	// A player welcomed: their shield goes up (longer the first time they ever join), and they are told.
+	const auto extrasJoined = [&](const Player& a_player) {
+		const bool first = !leaderboard.Known(a_player.helloId);
+		leaderboard.Joined(a_player.helloId, a_player.name);
+		if (options.spawnShield) {
+			shield.Start(a_player.id, Clock::now(), first);
+			const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(first ? OnlineExtras::Shield::FIRST_JOIN : OnlineExtras::Shield::REJOIN).count();
+			serverLine(a_player.id, std::format("[Shield] Spawn protection: other players can't hurt you for {} minutes (it ends if you attack someone).", minutes));
+		}
+		if (const auto live = serverEvents.Live()) {
+			serverLine(a_player.id, std::format("[Event] {} is on now! Type !events for details.", serverEvents.Defs()[live->first].name));
+		}
+	};
+	// Fallout 4 Online: a party's members are told who is in it now (a party of one is none: told an empty list).
+	const auto tellParty = [&](const std::vector<std::uint32_t>& a_members) {
+		const Protocol::PartyMembers now{ a_members.size() < 2 ? std::vector<std::uint32_t>{} : a_members };
+		const auto                   packet = Protocol::Encode(now);
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && std::ranges::find(a_members, other.id) != a_members.end()) {
+				send(key, packet, true);
+			}
+		}
+	};
+
 	const auto leave = [&](const Player& a_player) {
 		if (a_player.welcomed) {
 			log(std::format("[tla] s leave player={}", a_player.id));  // the TLA+ check of a run (tlaDrop below)
@@ -1925,8 +2217,12 @@ void Server::Run()
 				member->second.lastSeen = Clock::now();
 			}
 			log(std::format("server: player {} left", a_player.id));
+			logEvent("leave", a_player.name, welcomedCount() - 1);
+			pvp.Left(a_player.id);
+			tellParty(parties.Leave(a_player.id));  // Fallout 4 Online
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			sendTrades(tradeBook.Left(a_player.id));  // Fallout 4 Online
+			shield.End(a_player.id);
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
 			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
 				log(std::format("server: player {} left within {} s of being sent {} reward(s): sent again when they come back", a_player.id,
@@ -2146,6 +2442,14 @@ void Server::Run()
 			}
 			return;
 		}
+		// Fallout 4 Online (Options::modRules): the mods this server lets in.
+		if (!local && !options.modRules.Empty()) {
+			if (const auto blocked = ModRules::Check(options.modRules, hello->plugins, hello->dlls, hello->dllsSent, Protocol::LIGHT_PLUGINS)) {
+				log(std::format("server: a joiner is blocked ({}): {}", describe(a_player.key), *blocked));
+				reject(a_player, *blocked);
+				return;
+			}
+		}
 		if (welcomedCount() == 0) {
 			// A server in a host's game waits for that game: the first arrival decides the session's load
 			// order (and a different one wipes the saved session), so a friend whose Join lands while the
@@ -2292,7 +2596,7 @@ void Server::Run()
 				hostId = other.id;
 			}
 		}
-		send(a_player.key, Protocol::Encode(Protocol::Welcome{ a_player.id, sessionId, options.friendlyFire, options.sharedStory, options.rules.Clamped(), hostId }), true);
+		send(a_player.key, Protocol::Encode(Protocol::Welcome{ a_player.id, sessionId, options.friendlyFire || options.pvp, options.sharedStory, options.rules.Clamped(), hostId }), true);
 		// The level and legendary chance the session's NPCs are rolled at, before any of them (none with the rule "own").
 		{
 			const auto rules = options.rules.Clamped();
@@ -2309,6 +2613,7 @@ void Server::Run()
 			}
 		}
 		giveWorldState(a_player, hello->world.sessionId == sessionId ? hello->world.containerFrom : 0);
+		extrasJoined(a_player);  // Fallout 4 Online: spawn protection, the leaderboard's join count
 
 		for (auto& [key, other] : players) {
 			if (!other.welcomed || key == a_player.key) {
@@ -2414,6 +2719,11 @@ void Server::Run()
 			if (entry->giver == RewardBook::Who(a_player.helloId, a_player.id)) {
 				continue;
 			}
+			// Fallout 4 Online: a party's reward is its members' alone (those in the party when it was turned in).
+			if (const auto party = partyRewards.find(entry->id);
+				party != partyRewards.end() && std::ranges::find(party->second, RewardBook::Who(a_player.helloId, a_player.id)) == party->second.end()) {
+				continue;
+			}
 			const auto& reward = entry->reward;
 			send(a_player.key, Protocol::Encode(Protocol::QuestReward{ entry->id, entry->playerId, reward.kind, reward.quest, reward.source, reward.xp, reward.items, rewardLedger.Run() },
 				Protocol::MessageType::kQuestReward), true);
@@ -2464,12 +2774,22 @@ void Server::Run()
 
 		// Not to the host's own game: its clock is the session's, and a saved time would turn its clock back to
 		// when the session was last saved. (A dedicated server has no such game; it restores the saved time.)
+		tickPublic(Clock::now());  // Fallout 4 Online: the server's clock as it is now
 		if (worldTime && !a_player.local) {
 			send(a_player.key, Protocol::Encode(*worldTime, Protocol::MessageType::kWorldTime), true);
 		}
 
 		log(std::format("server: player {} {} from {} ({} online)", a_player.id, returning ? "came back" : "joined", describe(a_player.key),
 			welcomedCount()));
+		// Fallout 4 Online: the server's welcome (its rules, the keys), an admin's own game known again, and the join for Discord.
+		for (const auto& line : options.welcomeLines) {
+			serverSay(a_player.key, line);
+		}
+		a_player.admin = a_player.helloId != 0 && admins.contains(a_player.helloId);
+		if (a_player.admin) {
+			serverSay(a_player.key, "You are an admin here (!help lists your commands).");
+		}
+		logEvent(returning ? "rejoin" : "join", a_player.name, welcomedCount());
 		// The host's game: the host controls' state, for its menu.
 		if (local) {
 			send(a_player.key, Protocol::Encode(hostInfo(Protocol::HostResult::kNone, Protocol::HostAction::kKick)), true);
@@ -2690,6 +3010,7 @@ void Server::Run()
 		a_death.killerId = friendsKill(a_player, a_death, now);
 		a_death.playerId = a_player.id;
 		broadcast(Protocol::Encode(a_death, Protocol::MessageType::kActorDied), true, a_player.key);
+		extrasKill(Protocol::KillerOf(a_death));  // Fallout 4 Online
 		sendOwners({ { a_death.refId, 0 } }, 0);
 		endLoansOfGoneSpawns();
 	};
@@ -2878,6 +3199,10 @@ void Server::Run()
 			}
 		}
 		deadActors.insert(death->refId);
+		loseCompanion(death->refId, "died");  // Fallout 4 Online
+		if (karmaOn) {
+			karma.Died(death->refId);  // Fallout 4 Online: a witness who died tells nobody
+		}
 		if (a_player.local && !friendNear(a_player, *death)) {
 			hostDeaths.insert(death->refId);  // the host's world's own, seen by no friend: never sent back to it (sendWorldState)
 		}
@@ -2914,6 +3239,7 @@ void Server::Run()
 		death->killerId = friendsKill(a_player, *death, diedNow);
 		death->playerId = a_player.id;
 		broadcast(Protocol::Encode(*death, Protocol::MessageType::kActorDied), true, a_player.key);
+		extrasKill(Protocol::KillerOf(*death));  // Fallout 4 Online: the leaderboard and the event running now
 		// Its next life (a cell reset) is another roll, the same in every game: each is told the count, the reporter too.
 		if (const auto life = rollLives.find(death->refId); life != rollLives.end() || rollLives.size() < Protocol::MAX_SESSION_ROLLS) {
 			auto& lives = rollLives[death->refId];
@@ -2928,6 +3254,152 @@ void Server::Run()
 		const auto key = keyOfPlayer(a_id);
 		const auto it = key != 0 ? players.find(key) : players.end();
 		return it != players.end() ? &it->second : nullptr;
+	};
+
+	// ---- Fallout 4 Online: karma's part of the session (common/KarmaBook.h) ----
+	// A line for the player's game alone (Karma::MARK first): a new game acts on it and never shows it; only sent to games
+	// that said they read them ("!kr hi"), so an old one never shows it either.
+	const auto karmaTell = [&](const Player& a_player, const std::string& a_text) {
+		if (a_player.karmaClient) {
+			serverLine(a_player.id, std::string{ Karma::MARK } + a_text);
+		}
+	};
+	// Their standing in the community they're in, told to their game when it changed (or always: a_force).
+	const auto karmaStanding = [&](Player& a_player, bool a_force) {
+		if (!karmaOn || a_player.helloId == 0 || a_player.karmaPlace == 0) {
+			return;
+		}
+		const auto tier = static_cast<std::uint8_t>(karma.Standing(a_player.helloId, a_player.karmaPlace, karmaNow()));
+		if (!a_force && tier == a_player.karmaTierSent) {
+			return;
+		}
+		a_player.karmaTierSent = tier;
+		karmaTell(a_player, std::format("s {:X} {}", a_player.karmaPlace, tier));
+	};
+	// Followers who had enough: free for anyone, let go by their player's game, and off home to talk.
+	const auto karmaQuits = [&](const std::vector<Karma::Quit>& a_quits) {
+		for (const auto& quit : a_quits) {
+			const auto holder = companionBook.HolderOf(quit.companion);
+			const auto owner = holder && !holder->gone && holder->identity == quit.identity ? playerById(holder->playerId) : nullptr;
+			std::vector<CompanionBook::Change> changes;
+			if (holder && holder->identity == quit.identity) {
+				companionBook.Free(quit.companion, changes);
+			}
+			const auto told = karma.Left(quit, karmaNow());
+			log(std::format("server: {:08X} ({}) quit on player identity {:016X}: free for anyone, won't follow them for {} days{}", quit.companion,
+				Karma::CompanionName(quit.companion), quit.identity, Karma::SPURNED_FOR / Karma::DAY,
+				told.empty() ? std::string{} : std::format(", told {:08X} ({}) {} thing(s) they saw", quit.home, karma.CommunityName(quit.home), told.size())));
+			tellCompanions(changes, 0);
+			if (owner) {
+				karmaTell(*owner, std::format("q {:X}", quit.companion));
+				// Their game lets them go as it does a fallen companion (kFallen).
+				send(owner->key, Protocol::Encode(Protocol::CompanionOwner{ quit.companion, 0, Protocol::CompanionState::kFallen }), true);
+				serverLine(owner->id, std::format("[Karma] {} has had enough of you and left.{}", Karma::CompanionName(quit.companion),
+										  told.empty() ? std::string{} : std::format(" They're going back to {}, and they'll talk.", karma.CommunityName(quit.home))));
+				karmaStanding(*owner, false);
+			}
+		}
+	};
+	// A follower down: did their player stay with them, or run? Judged from where the follower lay (npcSpots) and where
+	// their player is now (their state), each report and each second (a player who runs far enough stops having the
+	// follower loaded, so no report comes then).
+	struct KarmaDown
+	{
+		std::uint32_t     ownerId = 0;
+		bool              far = false;
+		bool              fled = false;
+		Clock::time_point farSince{};
+	};
+	std::unordered_map<std::uint32_t, KarmaDown> karmaDown;
+	const auto karmaNear = [&](const Player& a_owner, std::uint32_t a_refId, float a_range) {
+		const auto spot = npcSpots.find(a_refId);
+		if (spot == npcSpots.end() || !a_owner.hasState) {
+			return true;  // not known: no blame
+		}
+		const auto& state = a_owner.state;
+		if (state.cell != spot->second.cell || state.worldspace != spot->second.worldspace) {
+			return false;
+		}
+		const float dx = state.x - spot->second.x, dy = state.y - spot->second.y, dz = state.z - spot->second.z;
+		return dx * dx + dy * dy + dz * dz <= a_range * a_range;
+	};
+	const auto karmaJudgeDown = [&](std::uint32_t a_refId, KarmaDown& a_down, Clock::time_point a_now) {
+		const auto owner = playerById(a_down.ownerId);
+		if (a_down.fled || !owner || owner->helloId == 0) {
+			return;
+		}
+		if ((owner->status && owner->status->downed) || karmaNear(*owner, a_refId, Karma::ABANDON_RANGE)) {
+			a_down.far = false;  // close by, or down themselves: nobody blames them
+			return;
+		}
+		if (!a_down.far) {
+			a_down.far = true;
+			a_down.farSince = a_now;
+			return;
+		}
+		if (a_now - a_down.farSince < std::chrono::seconds(Karma::ABANDON_AFTER)) {
+			return;
+		}
+		a_down.fled = true;
+		log(std::format("server: player {} left their follower {:08X} ({}) down and ran: loyalty {} -> {}", owner->id, a_refId, Karma::CompanionName(a_refId),
+			karma.Loyalty(owner->helloId, a_refId), (std::max)(0, karma.Loyalty(owner->helloId, a_refId) - Karma::ABANDON_COST)));
+		serverLine(owner->id, std::format("[Karma] {} saw you leave them behind.", Karma::CompanionName(a_refId)));
+		karmaQuits(karma.Abandoned(owner->helloId, a_refId, karmaNow()));
+	};
+	const auto karmaCompanionState = [&](std::uint32_t a_refId, bool a_down) {
+		const auto holder = companionBook.HolderOf(a_refId);
+		auto       it = karmaDown.find(a_refId);
+		if (!holder || holder->gone) {
+			if (it != karmaDown.end()) {
+				karmaDown.erase(it);
+			}
+			return;
+		}
+		if (!a_down) {
+			if (it != karmaDown.end()) {
+				const auto owner = playerById(it->second.ownerId);
+				if (!it->second.fled && owner && owner->helloId != 0 && karmaNear(*owner, a_refId, Karma::STOOD_BY_RANGE)) {
+					karma.StoodBy(owner->helloId, a_refId);
+					log(std::format("server: player {} stayed with their follower {:08X} until they got up: loyalty {}", owner->id, a_refId, karma.Loyalty(owner->helloId, a_refId)));
+				}
+				karmaDown.erase(it);
+			}
+			return;
+		}
+		if (it == karmaDown.end()) {
+			it = karmaDown.emplace(a_refId, KarmaDown{ holder->playerId }).first;
+		}
+		karmaJudgeDown(a_refId, it->second, Clock::now());
+	};
+	Clock::time_point karmaSecond{};
+	Clock::time_point karmaSaved{};
+	const auto        karmaTick = [&](Clock::time_point a_now) {
+        if (!karmaOn || a_now - karmaSecond < std::chrono::seconds(1)) {
+            return;
+        }
+        karmaSecond = a_now;
+        if (const auto told = karma.Tick(karmaNow()); told != 0) {
+            log(std::format("server: karma: {} stor{} reached the people they were about", told, told == 1 ? "y" : "ies"));
+        }
+        for (auto it = karmaDown.begin(); it != karmaDown.end();) {
+            if (!companionBook.HolderOf(it->first)) {
+                it = karmaDown.erase(it);
+                continue;
+            }
+            karmaJudgeDown(it->first, it->second, a_now);
+            ++it;
+        }
+        for (auto& [key, player] : players) {
+            if (player.welcomed) {
+                karmaStanding(player, false);
+            }
+        }
+        if (a_now - karmaSaved >= std::chrono::seconds(30) && karma.TakeDirty()) {
+            karmaSaved = a_now;
+            if (!OnlineServer::WriteFile(options.karmaFile, karma.Save())) {
+                log("server: could not write the karma file");
+            }
+        }
 	};
 
 	// A health report (kReportHealth: its health now, passed on as kActorHealth), or what the sender took off an NPC
@@ -3190,6 +3662,28 @@ void Server::Run()
 					refuse(Protocol::StorageReason::kClosed);
 					return;
 				}
+			}
+		}
+		// Fallout 4 Online (Options::lootTurns): a take from a body, while another player near it hasn't had their turn yet,
+		// is refused, and their game puts it back (LootSync's TurnRefused).
+		if (options.lootTurns && !built && !keeper && !a_late && change->count < 0 && change->item != Protocol::CONTAINER_EMPTIED &&
+			Protocol::IsShareableRef(change->container) && deadActors.contains(change->container)) {
+			std::vector<std::uint32_t> near;
+			for (const auto& [key, other] : players) {
+				if (other.welcomed && !other.kicked && other.id != a_player.id && nearPlayerLately(a_player, other, LootTurns::REACH)) {
+					near.push_back(other.id);
+				}
+			}
+			std::uint32_t waitFor = 0;
+			if (!lootTurns.Pick(change->container, a_player.id, near, now, &waitFor)) {
+				refuse(Protocol::StorageReason::kTurn);
+				const auto other = playerById(waitFor);
+				if (now - a_player.turnToldAt >= std::chrono::seconds(3)) {
+					a_player.turnToldAt = now;
+					serverSay(a_player.key, std::format("Take turns: {} picks next (or wait {} seconds).", other ? OnlineServer::CleanName(other->name) : std::string{ "a friend" },
+						LootTurns::WAIT.count()));
+				}
+				return;
 			}
 		}
 		// Their game hasn't settled its moves since their world last loaded (Protocol::StorageSettle): nothing it does at
@@ -4510,10 +5004,32 @@ void Server::Run()
 			return;
 		}
 		std::vector<CompanionBook::Change> changes;
+		// Fallout 4 Online (karma): a follower who quit on this player, or a good-natured one where their name is bad, won't
+		// join. Their game is answered as for a fallen companion (it lets them go), and told why.
+		if (report->recruited && karmaOn && !companionBook.Owns(report->refId, a_player.id)) {
+			const auto refusal = karma.CanRecruit(a_player.helloId, report->refId, a_player.karmaPlace, karmaNow());
+			if (refusal != Karma::Refusal::kNone) {
+				const auto name = Karma::CompanionName(report->refId);
+				log(std::format("server: player {} recruited {:08X} ({}): refused, {}", a_player.id, report->refId, name,
+					refusal == Karma::Refusal::kSpurned ? "they quit on them not long ago" : "they've heard what this player did here"));
+				karmaTell(a_player, std::format("n {:X} {}", report->refId, refusal == Karma::Refusal::kSpurned ? "spurned" : "heard"));
+				send(a_player.key, Protocol::Encode(Protocol::CompanionOwner{ report->refId, 0, Protocol::CompanionState::kFallen }), true);
+				serverLine(a_player.id, refusal == Karma::Refusal::kSpurned ?
+											std::format("[Karma] {} wants nothing to do with you. Not yet.", name) :
+											std::format("[Karma] {} has heard what people in {} say about you, and won't come along.", name, karma.CommunityName(a_player.karmaPlace)));
+				return;
+			}
+		}
 		if (report->recruited) {
 			const auto answer = companionBook.Recruit(report->refId, a_player.id, a_player.helloId, Clock::now(), changes);
+			if (karmaOn && answer.playerId == a_player.id && answer.state == Protocol::CompanionState::kOwner) {
+				karma.Recruited(report->refId, a_player.karmaPlace);  // where they'd go back to
+			}
 			if (answer.state == Protocol::CompanionState::kFull) {
 				log(std::format("server: player {} recruited {:08X}: refused, they have {} companions already", a_player.id, report->refId, CompanionBook::MAX_PER_PLAYER));
+			} else if (answer.state == Protocol::CompanionState::kFallen) {
+				log(std::format("server: player {} recruited {:08X}: refused, {}", a_player.id, report->refId,
+					companionBook.LostBy(a_player.helloId, report->refId) ? "they lost them for good" : "they fell and are nobody's until the daily reset"));
 			} else if (answer.playerId != a_player.id) {
 				log(std::format("server: player {} recruited {:08X}: refused, it is player {}'s companion{}", a_player.id, report->refId, answer.playerId,
 					answer.state == Protocol::CompanionState::kHeld ? " (held for them while they are away)" : ""));
@@ -4907,12 +5423,23 @@ void Server::Run()
 				return true;
 			}
 			it->second.down = a_state.life == Protocol::ActorLife::kDown;
+			// Fallout 4 Online (Options::companionFallAfter): a claimed companion's time down, for the tick.
+			if (options.companionFallAfter.count() > 0) {
+				if (!it->second.down || !companionBook.HolderOf(a_state.refId)) {
+					companionDownSince.erase(a_state.refId);
+				} else {
+					companionDownSince.try_emplace(a_state.refId, Clock::now());
+				}
+			}
 			// Where it is, for a death another player reports of it (handleDeath). NPCs nobody runs now make room first.
 			if (npcSpots.size() >= MAX_NPC_SPOTS && !npcSpots.contains(a_state.refId)) {
 				std::erase_if(npcSpots, [&](const auto& a_entry) { return !actorOwners.contains(a_entry.first); });
 			}
 			if (npcSpots.size() < MAX_NPC_SPOTS || npcSpots.contains(a_state.refId)) {
 				npcSpots[a_state.refId] = { a_player.id, a_state.cell, a_state.worldspace, a_state.x, a_state.y, a_state.z };
+			}
+			if (karmaOn) {
+				karmaCompanionState(a_state.refId, it->second.down);  // Fallout 4 Online: did their player stay, or run?
 			}
 			return false;
 		});
@@ -4926,7 +5453,7 @@ void Server::Run()
 			return;
 		}
 		const auto hit = Protocol::DecodePlayerHit(a_data);
-		if (!hit || hit->playerId == a_player.id || (hit->byPlayer && !options.friendlyFire)) {
+		if (!hit || hit->playerId == a_player.id || (hit->byPlayer && !options.friendlyFire && !options.pvp)) {
 			return;
 		}
 		// A dead NPC hurts nobody. One the session knows is dead can still be alive for a moment in the
@@ -4981,7 +5508,15 @@ void Server::Run()
 		}
 		// No single hit beyond what the strongest weapon does, and no more per second from one
 		// reporter than a fight can produce; the rest is dropped.
-		const float damage = (std::min)(hit->damage, MAX_HIT_DAMAGE);
+		float damage = (std::min)(hit->damage, MAX_HIT_DAMAGE);
+		// Fallout 4 Online (Options::pvp): a player's hit on a player lands only by the PvP rules, chip damage until fought back.
+		if (hit->byPlayer && options.pvp && !options.friendlyFire) {
+			const float share = pvp.Hit(a_player.id, victim->id, Clock::now());
+			if (share <= 0.0f) {
+				return;
+			}
+			damage *= share;
+		}
 		if (a_player.rate.hitDamage + damage > MAX_HIT_DAMAGE_PER_SECOND) {
 			++hitBudgetDropped;
 			if (const auto now = Clock::now(); now - hitBudgetLogged >= DROPPED_DEATH_LOG_INTERVAL) {
@@ -4990,6 +5525,23 @@ void Server::Run()
 					std::exchange(hitBudgetDropped, 0)));
 			}
 			return;
+		}
+		// Fallout 4 Online: spawn protection. A hit on a shielded player is dropped (the attacker told, at most every 10 s);
+		// a shielded player who attacks gives their shield up.
+		if (hit->byPlayer) {
+			switch (shield.Judge(a_player.id, victim->id, Clock::now())) {
+			case OnlineExtras::Shield::Hit::kVictimShielded:
+				if (const auto now = Clock::now(); now - a_player.shieldToldAt >= std::chrono::seconds(10)) {
+					a_player.shieldToldAt = now;
+					serverLine(a_player.id, std::format("[Shield] {} has spawn protection for {} more seconds.", victim->name, shield.Left(victim->id, now)));
+				}
+				return;
+			case OnlineExtras::Shield::Hit::kAttackerShielded:
+				serverLine(a_player.id, "[Shield] You attacked another player, so your spawn protection is off.");
+				break;
+			case OnlineExtras::Shield::Hit::kAllowed:
+				break;
+			}
 		}
 		a_player.rate.hitDamage += damage;
 		for (const auto& [key, other] : players) {
@@ -5030,10 +5582,53 @@ void Server::Run()
 			return;
 		}
 		status->playerId = a_player.id;
+		// Fallout 4 Online: only characters made for this server (ServerCharacters), judged when the character or its level
+		// changes. The host's own game is never refused.
+		if (!options.charactersFile.empty() && !a_player.local &&
+			(!a_player.status || a_player.status->character != status->character || a_player.status->level != status->level)) {
+			const auto verdict = characters.Check(status->character, status->level, a_player.helloId,
+				std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+			if (verdict == ServerCharacters::Verdict::kNew) {
+				log(std::format("server: player {} started a new character for this server ({} characters)", a_player.id, characters.Size()));
+			}
+			// Its own starter pack (the game gives it once, and ignores this after).
+			if (verdict == ServerCharacters::Verdict::kNew || verdict == ServerCharacters::Verdict::kOk) {
+				if (const auto pack = characters.PackOf(status->character); pack != ServerCharacters::NO_PACK && pack <= Protocol::MAX_STARTER_PACK) {
+					send(a_player.key, Protocol::Encode(Protocol::StarterPack{ pack }), true);
+				}
+			}
+			saveCharacters();
+			if (const auto refusal = ServerCharacters::RefusalFor(verdict); !refusal.empty()) {
+				log(std::format("server: player {} refused: {} (level {})", a_player.id,
+					verdict == ServerCharacters::Verdict::kRefusedOld        ? "a character not made for this server" :
+					verdict == ServerCharacters::Verdict::kRefusedElsewhere ? "their character gained levels away from this server" :
+																			  "their game sends no character (too old)",
+					status->level));
+				reject(a_player, refusal);
+				return;
+			}
+		}
 		// The session's NPC level and legendary chance follow the players' levels and difficulties: looked at again only
 		// when this status brings a new one (a status comes several times a second from each player).
 		const bool levelled = !a_player.status || a_player.status->level != status->level || a_player.status->legendaryMult != status->legendaryMult;
+		// Fallout 4 Online (Options::pvp): a player knocked down by another: wanted, or a wanted player brought down.
+		if (options.pvp && status->downed && !(a_player.status && a_player.status->downed)) {
+			if (const auto down = pvp.Downed(a_player.id, Clock::now())) {
+				const auto attacker = playerById(down->attacker);
+				const auto who = attacker ? OnlineServer::CleanName(attacker->name) : std::string{ "Someone" };
+				if (down->madeWanted) {
+					log(std::format("server: player {} downed player {}, who never fought back: wanted", down->attacker, a_player.id));
+					serverSay(0, std::format("{} is WANTED for attacking {}, who wasn't fighting back. Players with PvP on can hit them at full damage.", who,
+						OnlineServer::CleanName(a_player.name)));
+				} else if (down->endedWanted) {
+					serverSay(0, std::format("{} brought down the wanted player {}.", who, OnlineServer::CleanName(a_player.name)));
+				}
+			}
+		}
 		a_player.status = *status;
+		if (status->downed) {
+			a_player.karmaDownAt = Clock::now();  // Fallout 4 Online karma: a death ("!kr dead") follows a down
+		}
 		broadcast(Protocol::Encode(*status, Protocol::MessageType::kPlayerStatus), true, a_player.key);
 		if (levelled) {
 			updateSessionLevel(0);
@@ -5055,11 +5650,45 @@ void Server::Run()
 			return;
 		}
 		time->playerId = a_player.id;
+		// Fallout 4 Online (Options::serverClock): the time of day is the server's own, moving on whoever is in; the player
+		// here longest only brings the weather. Told to everyone, that player too, as the clock of nobody's game (id 0).
+		if (options.serverClock) {
+			if (!serverClock.Started()) {
+				serverClock.Start(worldTime ? worldTime->gameHour : time->gameHour, worldTime ? worldTime->daysPassed : time->daysPassed, Clock::now());
+			}
+			const auto [hour, days] = serverClock.At(Clock::now());
+			time->gameHour = hour;
+			time->daysPassed = days;
+			time->playerId = 0;
+			worldTime = *time;
+			broadcast(Protocol::Encode(*time, Protocol::MessageType::kWorldTime), false, 0);
+			return;
+		}
 		worldTime = *time;
 		broadcast(Protocol::Encode(*time, Protocol::MessageType::kWorldTime), false, a_player.key);
 	};
 
 	// ---- Fallout 4 Online: text chat and trading ----
+	// Commands typed in chat ("!top"), answered by the server itself (common/ChatCommands.h). Filled further down.
+	ChatCommands::Table chatCommands;
+	const auto sendServerLines = [&](const ChatCommands::Replies& a_replies) {
+		for (const auto& reply : a_replies) {
+			auto text = reply.text;
+			if (text.size() > Protocol::MAX_CHAT_LENGTH) {
+				text.resize(Protocol::MAX_CHAT_LENGTH);
+			}
+			const auto packet = Protocol::Encode(Protocol::ChatLine{ 0, text }, Protocol::MessageType::kChatRelay);
+			if (reply.to == 0) {
+				broadcast(packet, true, 0);
+			} else if (const auto key = keyOfPlayer(reply.to); key != 0) {
+				send(key, packet, true);
+			}
+		}
+	};
+	// Who a player is to the chat commands. admin: the admin commands' own (not set here yet).
+	const auto chatCaller = [&](const Player& a_player) {
+		return ChatCommands::Caller{ a_player.id, a_player.helloId, a_player.name, a_player.admin };
+	};
 	const auto handleChat = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!a_player.welcomed) {
 			return;
@@ -5089,8 +5718,388 @@ void Server::Run()
 			text.resize(Protocol::MAX_CHAT_LENGTH);
 		}
 		a_player.chatTimes.push_back(now);
+		// "!something": a command for the server, answered by it and never passed on to the others.
+		if (ChatCommands::Table::IsCommand(text)) {
+			sendServerLines(chatCommands.Run(chatCaller(a_player), text));
+			return;
+		}
 		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, text }, Protocol::MessageType::kChatRelay), true, 0);
+		// The game's /stats and /bounty lines carry caps and bounties for the leaderboard (OnlineExtras::ReadChatScore).
+		const auto score = OnlineExtras::ReadChatScore(text);
+		if (score.capsHeld) {
+			leaderboard.Caps(a_player.helloId, a_player.name, *score.capsHeld);
+		}
+		if (score.bountyPaid) {
+			leaderboard.Bounty(a_player.helloId, a_player.name, *score.bountyPaid);
+			leaderboard.Caps(a_player.helloId, a_player.name, 0);
+		}
 	};
+
+	// ---- Fallout 4 Online: the leaderboard's, events' and shield's chat commands, and their tick ----
+	{
+		const auto topLines = [&](OnlineExtras::Stat a_stat, std::uint32_t a_to) {
+			const auto  top = leaderboard.Top(a_stat, 5);
+			std::string line = std::format("[Top {}]", OnlineExtras::StatName(a_stat));
+			if (top.empty()) {
+				line += " nobody yet.";
+			}
+			for (std::size_t i = 0; i < top.size(); ++i) {
+				line += std::format(" {}. {} ({}){}", i + 1, top[i].name, top[i].Get(a_stat), i + 1 < top.size() ? "," : "");
+			}
+			return ChatCommands::Replies{ { a_to, line } };
+		};
+		chatCommands.Add("top", "!top [kills|caps|bounties|events]", [&, topLines](const ChatCommands::Caller& a_caller, std::string_view a_args) {
+			if (a_args.empty()) {
+				auto out = topLines(OnlineExtras::Stat::kKills, a_caller.id);
+				out.push_back({ a_caller.id, "Also: !top caps, !top bounties, !top events." });
+				return out;
+			}
+			const auto stat = OnlineExtras::ParseStat(ChatCommands::Lower(a_args));
+			if (!stat) {
+				return ChatCommands::Replies{ { a_caller.id, "Try !top kills, !top caps, !top bounties or !top events." } };
+			}
+			return topLines(*stat, a_caller.id);
+		});
+		chatCommands.Add("me", "!me", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+			const auto* mine = leaderboard.Find(a_caller.identity);
+			if (!mine) {
+				return ChatCommands::Replies{ { a_caller.id, "You're not on the leaderboard yet." } };
+			}
+			const auto rank = [&](OnlineExtras::Stat a_stat) {
+				const auto r = leaderboard.Rank(a_caller.identity, a_stat);
+				return r == 0 ? std::string{} : std::format(" (#{})", r);
+			};
+			return ChatCommands::Replies{ { a_caller.id, std::format("[You] {} kills{}, {} caps{}, {} bounties{}, {} event wins{}.", mine->kills, rank(OnlineExtras::Stat::kKills),
+															 mine->caps, rank(OnlineExtras::Stat::kCaps), mine->bounties, rank(OnlineExtras::Stat::kBounties), mine->eventWins,
+															 rank(OnlineExtras::Stat::kEventWins)) } };
+		});
+		chatCommands.Add("events", "!events", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+			ChatCommands::Replies out;
+			for (auto& line : serverEvents.Describe(wallNow())) {
+				out.push_back({ a_caller.id, std::move(line) });
+			}
+			return out;
+		});
+		// The game's own report of the caps it holds (src/game/Extras.cpp ReportCaps, every few minutes): no answer, not in !help.
+		chatCommands.Add("caps", "", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) {
+			std::uint32_t caps = 0;
+			const auto [ptr, ec] = std::from_chars(a_args.data(), a_args.data() + a_args.size(), caps);
+			if (ec == std::errc{} && ptr == a_args.data() + a_args.size() && caps <= 10'000'000) {
+				leaderboard.Caps(a_caller.identity, a_caller.name, caps);
+			}
+			return ChatCommands::Replies{};
+		});
+		// ---- karma (common/KarmaBook.h): the game's hidden reports, and what a player can ask ----
+		// "!kr hi" (this game reads karma lines), "!kr at <place> <name>" (where its player is now), "!kr d <a|m> <victim>
+		// <place> <witness>..." (its player attacked or killed someone who wasn't hostile, and who saw), "!kr af <follower>
+		// <delta>" (the game's own affinity of its follower moved). No answer, not in !help, never passed on.
+		chatCommands.Add("kr", "", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+			const auto player = playerById(a_caller.id);
+			if (!karmaOn || !player || player->helloId == 0) {
+				return {};
+			}
+			std::vector<std::string_view> words;
+			for (std::size_t at = 0; at < a_args.size();) {
+				const auto space = a_args.find(' ', at);
+				const auto end = space == std::string_view::npos ? a_args.size() : space;
+				if (end > at) {
+					words.push_back(a_args.substr(at, end - at));
+				}
+				at = end + 1;
+			}
+			const auto hex = [&](std::size_t a_i) -> std::uint32_t {
+				std::uint32_t value = 0;
+				if (a_i >= words.size() || std::from_chars(words[a_i].data(), words[a_i].data() + words[a_i].size(), value, 16).ec != std::errc{}) {
+					return 0;
+				}
+				return value;
+			};
+			if (words.empty()) {
+				return {};
+			}
+			if (words[0] == "hi") {
+				player->karmaClient = true;
+				player->karmaTierSent = 0xFF;
+				karmaTell(*player, "ok");  // the game reports from now on
+				karmaStanding(*player, true);
+			} else if (words[0] == "at" && words.size() >= 2) {
+				const auto place = hex(1);
+				if (words.size() >= 3 && !karma.Named(place) && player->karmaNamed < 30) {
+					const auto nameAt = static_cast<std::size_t>(words[2].data() - a_args.data());
+					karma.NameCommunity(place, a_args.substr(nameAt));
+					++player->karmaNamed;
+				}
+				if (place != player->karmaPlace) {
+					player->karmaPlace = place;
+					karmaStanding(*player, true);
+				}
+			} else if (words[0] == "d" && words.size() >= 4) {
+				const auto act = Karma::ParseAct(words[1]);
+				if (!act) {
+					return {};
+				}
+				std::vector<std::uint32_t> witnesses, companions;
+				for (std::size_t i = 4; i < words.size(); ++i) {
+					const auto ref = hex(i);
+					(companionBook.Owns(ref, player->id) ? companions : witnesses).push_back(ref);
+				}
+				log(std::format("server: player {} {} {:08X} in {:08X}, seen by {} people{}", player->id, *act == Karma::Act::kMurder ? "murdered" : "attacked", hex(2), hex(3),
+					witnesses.size(), companions.empty() ? std::string{} : std::format(" and {} of their followers", companions.size())));
+				karmaQuits(karma.Deed(player->helloId, *act, hex(2), hex(3), std::move(witnesses), companions, karmaNow()));
+			} else if (words[0] == "dead") {
+				// mic: a player who dies starts over as somebody new (all but their level): nobody knows them, followers too.
+				// Only after the server saw them down lately (a death is a down that ended in a respawn), once per down.
+				if (player->karmaDownAt == Clock::time_point{} || Clock::now() - player->karmaDownAt > std::chrono::minutes(3)) {
+					log(std::format("server: player {} says they died, but wasn't seen down: karma kept", player->id));
+					return {};
+				}
+				player->karmaDownAt = {};
+				std::erase_if(karmaDown, [&](const auto& a_entry) { return a_entry.second.ownerId == player->id; });
+				karma.Forget(player->helloId);
+				log(std::format("server: player {} died: karma starts over, nobody knows them now", player->id));
+				player->karmaTierSent = 0xFF;
+				karmaStanding(*player, true);
+			} else if (words[0] == "af" && words.size() >= 3) {
+				const auto ref = hex(1);
+				int        delta = 0;
+				if (std::from_chars(words[2].data(), words[2].data() + words[2].size(), delta).ec == std::errc{} && companionBook.Owns(ref, player->id)) {
+					karmaQuits(karma.Affinity(player->helloId, ref, std::clamp(delta, -1000, 1000), karmaNow()));
+				}
+			}
+			return {};
+		});
+		chatCommands.Add("karma", "!karma (what people say about you)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
+			if (!karmaOn) {
+				return { { a_caller.id, "[Karma] Karma is off on this server." } };
+			}
+			ChatCommands::Replies out;
+			const auto            standings = karma.Standings(a_caller.identity, karmaNow());
+			if (standings.empty()) {
+				out.push_back({ a_caller.id, "[Karma] Nobody has heard anything bad about you." });
+			} else {
+				std::string line = "[Karma]";
+				for (const auto& [place, tier] : standings) {
+					const auto item = std::format(" {}: {}.", karma.CommunityName(place), Karma::TierWord(tier));
+					if (line.size() + item.size() > 150) {
+						out.push_back({ a_caller.id, line });
+						line = "[Karma]";
+					}
+					line += item;
+				}
+				out.push_back({ a_caller.id, line });
+			}
+			for (const auto& change : companionBook.All()) {
+				if (companionBook.Owns(change.refId, a_caller.id)) {
+					out.push_back({ a_caller.id, std::format("[Karma] {}'s loyalty: {}/100.", Karma::CompanionName(change.refId), karma.Loyalty(a_caller.identity, change.refId)) });
+				}
+			}
+			return out;
+		});
+		chatCommands.Add("shield", "!shield", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+			const auto left = shield.Left(a_caller.id, Clock::now());
+			return ChatCommands::Replies{ { a_caller.id, left == 0 ? std::string{ "[Shield] Your spawn protection is off." } :
+																	 std::format("[Shield] Spawn protection: {} min {} s left.", left / 60, left % 60) } };
+		});
+	}
+	Clock::time_point extrasSecond{};
+	Clock::time_point statusWritten{};
+	Clock::time_point leaderboardSaved{};
+	const auto        saveLeaderboard = [&] {
+        if (!options.leaderboardFile.empty() && leaderboard.TakeDirty() && !writeWhole(options.leaderboardFile, leaderboard.Save())) {
+            log("server: could not write the leaderboard file");
+        }
+	};
+	const auto extrasTick = [&](Clock::time_point a_now) {
+		if (a_now - extrasSecond < std::chrono::seconds(1)) {
+			return;
+		}
+		extrasSecond = a_now;
+		const auto wall = wallNow();
+		sendServerLines(serverEvents.Tick(wall, [&](std::uint64_t a_identity, const std::string& a_name) { leaderboard.EventWin(a_identity, a_name); }));
+		for (const auto id : shield.Expired(a_now)) {
+			serverLine(id, "[Shield] Your spawn protection has ended. Stay safe out there.");
+		}
+		if (a_now - leaderboardSaved >= std::chrono::seconds(60)) {
+			leaderboardSaved = a_now;
+			saveLeaderboard();
+		}
+		if (!options.statusFile.empty() && a_now - statusWritten >= std::chrono::seconds(10)) {
+			statusWritten = a_now;
+			std::vector<OnlineExtras::OnlinePlayer> online;
+			for (const auto& [key, player] : players) {
+				if (player.welcomed) {
+					online.push_back({ player.name, player.status ? player.status->level : std::uint16_t{ 0 }, shield.On(player.id, a_now) });
+				}
+			}
+			std::ranges::sort(online, [](const auto& a_l, const auto& a_r) { return a_l.name < a_r.name; });
+			if (!writeWhole(options.statusFile, OnlineExtras::StatusJson(options.onlineVersion, options.maxPlayers, online, leaderboard, serverEvents, wall))) {
+				log("server: could not write the status file");
+			}
+		}
+	};
+	// ---- Fallout 4 Online: admins ("!login <password>" once, then known by their game's identity: Options::adminPassword,
+	// adminsFile) remove and silence players and speak as the server. Kick and ban go through the console's own commands
+	// (Server::Console), so they are done, logged and saved as the console does them.
+	chatCommands.Add("players", "!players (who is on)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
+		std::string line = std::format("{} of {} online:", welcomedCount(), options.maxPlayers);
+		for (const auto& [key, player] : players) {
+			if (player.welcomed && !player.kicked) {
+				line += std::format(" {} {},", player.id, OnlineServer::CleanName(player.name));
+			}
+		}
+		if (line.ends_with(',')) {
+			line.pop_back();
+		}
+		return { { a_caller.id, line } };
+	});
+	chatCommands.Add("login", options.adminPassword.empty() ? "" : "!login <password> (admins)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+		const auto player = playerById(a_caller.id);
+		if (!player || options.adminPassword.empty() || a_args != options.adminPassword) {
+			log(std::format("server: player {} tried to log in as an admin: wrong password", a_caller.id));
+			return { { a_caller.id, "Wrong admin password." } };
+		}
+		player->admin = true;
+		if (player->helloId != 0 && admins.insert(player->helloId).second) {
+			saveAdmins();
+		}
+		log(std::format("server: player {} logged in as an admin", a_caller.id));
+		return { { a_caller.id, "You are an admin now, on this PC from now on. !help lists your commands." } };
+	});
+	const auto adminOnPlayer = [&](std::string_view a_what, const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+		const auto id = OnlineServer::Number(a_args);
+		const auto target = id ? playerById(*id) : nullptr;
+		if (!target || !target->welcomed || target->kicked) {
+			return { { a_caller.id, "No such player (!players lists their numbers)." } };
+		}
+		if (target->admin && a_what != "unmute") {
+			return { { a_caller.id, "That player is an admin." } };
+		}
+		const auto name = OnlineServer::CleanName(target->name);
+		if (a_what == "mute" || a_what == "unmute") {
+			target->muted = a_what == "mute";
+			log(std::format("server: player {} {} by an admin (player {})", target->id, target->muted ? "muted" : "unmuted", a_caller.id));
+			return { { a_caller.id, std::format("{} {}.", name, target->muted ? "is muted" : "can chat again") } };
+		}
+		log(std::format("server: admin player {} asks to {} player {}", a_caller.id, a_what, target->id));
+		Console(std::format("{} {}", a_what, target->id));
+		return { { a_caller.id, std::format("{} {}.", name, a_what == "ban" ? "is banned" : "is kicked") } };
+	};
+	for (const std::string_view what : { "kick", "ban", "mute", "unmute" }) {
+		chatCommands.Add(what, std::format("!{} <n>", what), [&, what](const ChatCommands::Caller& a_caller, std::string_view a_args) { return adminOnPlayer(what, a_caller, a_args); }, true);
+	}
+	if (options.pvp) {
+		chatCommands.Add("pvp", "!pvp on|off (fight other players)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+			const auto now = Clock::now();
+			if (a_args != "on" && a_args != "off") {
+				return { { a_caller.id, std::format("PvP is {} for you. !pvp on to fight players who have it on too, !pvp off to stop.", pvp.On(a_caller.id) ? "on" : "off") } };
+			}
+			switch (pvp.Set(a_caller.id, a_args == "on", now)) {
+			case PvpRules::Toggle::kInFight:
+				return { { a_caller.id, "You're in a fight: PvP can go off a minute after the last hit." } };
+			case PvpRules::Toggle::kWanted:
+				return { { a_caller.id, "You're wanted: PvP stays on until someone brings you down or it wears off." } };
+			default:
+				break;
+			}
+			log(std::format("server: player {} turned PvP {}", a_caller.id, a_args));
+			return { { 0, std::format("{} turned PvP {}.", OnlineServer::CleanName(a_caller.name), a_args) } };
+		});
+		chatCommands.Add("wanted", "!wanted (who is wanted)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
+			const auto  now = Clock::now();
+			std::string line;
+			for (const auto& [key, player] : players) {
+				if (player.welcomed && pvp.Wanted(player.id, now)) {
+					line += (line.empty() ? "" : ", ") + OnlineServer::CleanName(player.name);
+				}
+			}
+			return { { a_caller.id, line.empty() ? std::string{ "Nobody is wanted." } : "Wanted: " + line } };
+		});
+	}
+	// Fallout 4 Online: parties. On a server where each player has their own story, party members on the same story
+	// quest move it along together and each gets its rewards (handlePartyStage, handleQuestReward).
+	if (!options.sharedStory) {
+		chatCommands.Add("party", "!party invite <n>, !party accept, !party leave (share story quests you're both on)",
+			[&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+				const auto now = Clock::now();
+				const auto space = a_args.find(' ');
+				const auto verb = a_args.substr(0, space);
+				const auto rest = space == std::string_view::npos ? std::string_view{} : a_args.substr(space + 1);
+				const auto nameOf = [&](std::uint32_t a_id) {
+					const auto player = playerById(a_id);
+					return player ? OnlineServer::CleanName(player->name) : std::string{ "a player" };
+				};
+				if (verb == "invite") {
+					const auto id = OnlineServer::Number(rest);
+					const auto target = id ? playerById(*id) : nullptr;
+					if (!target || !target->welcomed || target->kicked) {
+						return { { a_caller.id, "No such player (!players lists their numbers)." } };
+					}
+					switch (parties.Invite(a_caller.id, target->id, now)) {
+					case PartyBook::Answer::kSelf:
+						return { { a_caller.id, "You can't invite yourself." } };
+					case PartyBook::Answer::kAlreadyIn:
+						return { { a_caller.id, std::format("{} is in your party already.", nameOf(target->id)) } };
+					case PartyBook::Answer::kInAnother:
+						return { { a_caller.id, std::format("{} is in another party.", nameOf(target->id)) } };
+					case PartyBook::Answer::kTheirFull:
+						return { { a_caller.id, std::format("Your party is full ({} players).", PartyBook::MAX_MEMBERS) } };
+					default:
+						break;
+					}
+					return { { a_caller.id, std::format("You invited {} to your party.", nameOf(target->id)) },
+						{ target->id, std::format("{} invites you to their party: type !party accept within 2 minutes.", OnlineServer::CleanName(a_caller.name)) } };
+				}
+				if (verb == "accept") {
+					const auto inviter = parties.InviterOf(a_caller.id);
+					const auto before = parties.MembersOf(a_caller.id);
+					if (parties.Accept(a_caller.id, now) != PartyBook::Answer::kDone) {
+						return { { a_caller.id, "Nobody invited you to a party (or it was over 2 minutes ago, or that party is full)." } };
+					}
+					if (!before.empty()) {
+						auto stay = before;
+						std::erase(stay, a_caller.id);
+						tellParty(stay);
+					}
+					const auto members = parties.MembersOf(a_caller.id);
+					tellParty(members);
+					log(std::format("server: player {} joined player {}'s party ({} in it)", a_caller.id, inviter.value_or(0), members.size()));
+					ChatCommands::Replies out;
+					for (const auto member : members) {
+						out.push_back({ member, std::format("{} joined the party. Story quests you're both on move along together.", OnlineServer::CleanName(a_caller.name)) });
+					}
+					return out;
+				}
+				if (verb == "leave") {
+					const auto stay = parties.Leave(a_caller.id);
+					if (stay.empty()) {
+						return { { a_caller.id, "You aren't in a party." } };
+					}
+					tellParty(stay);
+					send(keyOfPlayer(a_caller.id), Protocol::Encode(Protocol::PartyMembers{}), true);
+					ChatCommands::Replies out{ { a_caller.id, "You left the party." } };
+					for (const auto member : stay) {
+						out.push_back({ member, std::format("{} left the party.", OnlineServer::CleanName(a_caller.name)) });
+					}
+					return out;
+				}
+				const auto members = parties.MembersOf(a_caller.id);
+				if (members.empty()) {
+					return { { a_caller.id, "You aren't in a party. !party invite <n> asks a player (!players lists their numbers)." } };
+				}
+				std::string line = "Your party:";
+				for (const auto member : members) {
+					line += " " + nameOf(member);
+				}
+				return { { a_caller.id, line } };
+			});
+	}
+	chatCommands.Add("say", "!say <text>", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+		if (a_args.empty()) {
+			return { { a_caller.id, "!say <text>" } };
+		}
+		return { { 0, std::string{ a_args } } };
+	}, true);
+
 	const auto handleTrade = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -5567,10 +6576,56 @@ void Server::Run()
 		const auto packet = Protocol::Encode(Protocol::QuestReward{ entry->id, a_player.id, report->kind, report->quest, report->source, report->xp, report->items, rewardLedger.Run() },
 			Protocol::MessageType::kQuestReward);
 		const auto id = entry->id;
+		// Fallout 4 Online: on an own-story server a quest the party moved along together rewards the party alone,
+		// each member getting all of it (not split, unlike kills).
+		const bool forParty = !options.sharedStory && partyQuests.contains(report->quest);
+		if (forParty) {
+			auto& whom = partyRewards[id];
+			for (const auto& [key, other] : players) {
+				if (other.welcomed && parties.Together(a_player.id, other.id)) {
+					whom.push_back(RewardBook::Who(other.helloId, other.id));
+				}
+			}
+		}
 		for (const auto& [key, other] : players) {
-			if (other.welcomed && key != a_player.key) {
+			if (other.welcomed && key != a_player.key && (!forParty || parties.Together(a_player.id, other.id))) {
 				send(key, packet, true);
 				rewardLedger.Sent(id, RewardBook::Who(other.helloId, other.id), Clock::now());
+			}
+		}
+	};
+
+	// Fallout 4 Online: on an own-story server, a story quest stage a party member did goes to the others in their party
+	// alone (their games move it along only if they are on that quest too: QuestSync). Relayed, never kept: the session's
+	// own story stays each player's own.
+	const auto handlePartyStage = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player) || options.sharedStory) {
+			return;
+		}
+		auto stage = Protocol::DecodeQuestStage(a_data);
+		if (!stage || !Protocol::IsShareableRef(stage->quest)) {
+			return;
+		}
+		if (const auto refusal = StageAuthority::Judge(questOf(stage->quest), stage->stage, a_player.local); refusal != StageAuthority::Refusal::kNone) {
+			refusedOnce(a_player, std::format("party quest stage ({})", StageAuthority::Why(refusal)), std::format("{:08X} stage {}", stage->quest, stage->stage));
+			return;
+		}
+		const auto now = Clock::now();
+		if (!a_player.local && !spend(a_player, &RateBudget::questStages, now)) {
+			refusedOnce(a_player, "party quest stages past their budget", std::format("{:08X} stage {} (and any more until it refills)", stage->quest, stage->stage));
+			return;
+		}
+		rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, now);
+		const auto members = parties.MembersOf(a_player.id);
+		if (members.size() < 2) {
+			return;
+		}
+		partyQuests.insert(stage->quest);
+		stage->playerId = a_player.id;
+		const auto packet = Protocol::Encode(*stage, Protocol::MessageType::kPartyStage);
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && key != a_player.key && std::ranges::find(members, other.id) != members.end()) {
+				send(key, packet, true);
 			}
 		}
 	};
@@ -6065,8 +7120,14 @@ void Server::Run()
 		};
 		std::uint32_t id = 0;
 		if (command == "help") {
-			log("server: console: players | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock | "
+			log("server: console: players | say <text> | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock | "
 				"allowed | allow <address | range | all> | disallow <n | address | range>");
+		} else if (command == "say" && words.size() > 1) {
+			// Fallout 4 Online: a line in everyone's chat from the server (the daily restart's warnings say it this way).
+			auto text = a_line.substr(a_line.find("say") + 3);
+			text.remove_prefix((std::min)(text.size(), text.find_first_not_of(" \t")));
+			serverSay(0, text);
+			log("server: console: said in chat");
 		} else if (command == "players") {
 			log(std::format("server: console: {} in the session{}{}", welcomedCount(), locked ? ", locked" : "", password.empty() ? ", no password" : ", password set"));
 			const auto now = Clock::now();
@@ -6342,6 +7403,9 @@ void Server::Run()
 		case MessageType::kReportQuestStage:
 			handleQuestStage(a_player, a_data);
 			break;
+		case MessageType::kReportPartyStage:
+			handlePartyStage(a_player, a_data);
+			break;
 		case MessageType::kReportRadiantStart:
 			handleRadiantStart(a_player, a_data);
 			break;
@@ -6594,7 +7658,7 @@ void Server::Run()
 							tellHost(Protocol::HostResult::kNone, Protocol::HostAction::kKick);  // one fewer waits
 						}
 						// The clock belonged to someone who's gone; the next player brings their own.
-						if (welcomedCount() == 0) {
+						if (welcomedCount() == 0 && !options.serverClock) {
 							worldTime.reset();
 						}
 					}
@@ -6610,17 +7674,30 @@ void Server::Run()
 		nextTick = now + TICK_INTERVAL;
 		++tick;
 		sendTrades(tradeBook.Tick(now));  // Fallout 4 Online: trades that waited too long
+		extrasTick(now);  // Fallout 4 Online: events, shields running out, the leaderboard and status files
 		{
 			// Companions held for players gone CompanionBook::HOLD are free (a second's lateness is nothing to a 5-minute hold).
 			std::vector<CompanionBook::Change> freed;
 			companionBook.Expire(now, freed);
 			tellCompanions(freed, 0);
 		}
+		karmaTick(now);  // Fallout 4 Online: stories reach people, followers judge, the karma file
+		// Fallout 4 Online: a claimed companion down this long, not helped up, fell for good (Options::companionFallAfter).
+		for (auto it = companionDownSince.begin(); it != companionDownSince.end();) {
+			const auto [refId, since] = *it++;
+			if (now - since >= options.companionFallAfter) {
+				loseCompanion(refId, std::format("lay down {} s without help", options.companionFallAfter.count()));
+			}
+		}
 		if (const auto dropped = attackBook.Expire(now); dropped != 0) {
 			log(std::format("server: {} of the host's attacks never told over in {} h are forgotten", dropped, std::chrono::duration_cast<std::chrono::hours>(AttackBook::Book::LIVE_FOR).count()));
 		}
 		if (tick % 64 == 0) {
 			objectMovers.Prune(now);  // moves over (about once a second)
+			saveCompanions();         // Fallout 4 Online: who keeps which companion, when it changed
+			lootTurns.Prune(now);
+			pvp.Prune(now);
+			tickPublic(now);          // Fallout 4 Online: the server's clock
 		}
 
 		for (const auto& line : TakeConsole()) {
@@ -6733,6 +7810,11 @@ void Server::Run()
 			}
 		}
 	}
+	saveLeaderboard();  // Fallout 4 Online
+	if (karmaOn && karma.TakeDirty() && !OnlineServer::WriteFile(options.karmaFile, karma.Save())) {
+		log("server: could not write the karma file");  // Fallout 4 Online: what the last seconds changed
+	}
+	saveCompanions();  // Fallout 4 Online
 	// One last try, whatever the wait: the file may be free again by now.
 	if (!saveSession(true)) {
 		log("server: could not save the session when the server stopped; the last save that worked is what it keeps");

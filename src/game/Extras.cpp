@@ -6,6 +6,7 @@
 #include "game/Online.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
+#include "game/Tips.h"
 #include "net/Session.h"
 
 #include <ShlObj.h>
@@ -26,7 +27,7 @@ namespace Extras
 		std::uint32_t sessionKills = 0;
 
 		// Fallout 4 Online's own version (the launcher's, launcher/Launcher.cs VERSION), for the status file.
-		constexpr auto ONLINE_VERSION = "0.4.5";
+		constexpr auto ONLINE_VERSION = "0.4.8";
 
 		// ---- files beside the mod's log (Documents\My Games\Fallout4\F4SE), the folder asked of Windows once ----
 		const std::filesystem::path& F4seFolder()
@@ -325,6 +326,23 @@ namespace Extras
 		}
 	}
 
+	namespace
+	{
+		// 0.4.7: the caps we hold, told to the server every few minutes for its leaderboard ("!caps N": a server command,
+		// answered by nobody and shown to nobody; common/OnlineExtras.h). A server without the command answers it with its
+		// "unknown command" line, so only once one is joined, and not more often than this.
+		Clock::time_point capsReported{};
+
+		void ReportCaps(Clock::time_point a_now)
+		{
+			if (a_now - capsReported < std::chrono::minutes(3) || Session::GetStatus().link != Session::Status::Link::kJoined) {
+				return;
+			}
+			capsReported = a_now;
+			Online::SendChat(std::format("!caps {}", Online::Caps()));
+		}
+	}
+
 	bool Command(const std::string& a_text)
 	{
 		if (a_text.empty() || a_text[0] != '/') {
@@ -353,9 +371,16 @@ namespace Extras
 		} else if (word == "challenge") {
 			ShowChallenge();
 		} else if (word == "preset") {
-			Preset(arg);
+			// Fallout 4 Online: the launcher's game plays on the one server only, which sets the rules; nobody hosts.
+			if (const auto& settings = Config::Get(); settings.onlineOnly && !settings.serverAddress.empty()) {
+				Hud::Notify(Text::Get("extras.preset_server"));
+			} else {
+				Preset(arg);
+			}
 		} else if (word == "photo") {
 			TogglePhoto();
+		} else if (word == "tips") {
+			Tips::Command(arg);
 		} else {
 			Hud::Notify(Text::Get("extras.commands"));
 		}
@@ -383,6 +408,7 @@ namespace Extras
 		const auto now = Clock::now();
 		CheckBounty(now);
 		WriteStatus(now);
+		ReportCaps(now);
 		const auto key = Config::Get().keyPhoto;
 		if (key != 0) {
 			const bool down = (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;

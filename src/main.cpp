@@ -13,6 +13,8 @@
 #include "game/LooksMenu.h"
 #include "game/AltStart.h"
 #include "game/Extras.h"
+#include "game/Tips.h"
+#include "game/PlayersHud.h"
 #include "RewardBook.h"
 #include "game/QuestRewards.h"
 #include "game/Rolls.h"
@@ -276,6 +278,8 @@ namespace
 	static_assert(17 + 16 * 262 + 1 + FrameLoan::MAX_FORFEITS * 262 <= LOAN_MAX_LENGTH);
 	constexpr std::uint32_t ALTSTART_RECORD = 'ASTR';  // Fallout 4 Online: the starter pack taken (AltStart)
 	constexpr std::uint32_t ALTSTART_VERSION = 1;
+	constexpr std::uint32_t TIPS_RECORD = 'TIPS';  // Fallout 4 Online: which new player's tips this character has seen (Tips)
+	constexpr std::uint32_t TIPS_VERSION = 1;
 	constexpr std::uint32_t LOOKS_RECORD = 'LOOK';
 	constexpr std::uint32_t LOOKS_VERSION = 1;
 	constexpr std::uint32_t LOOKS_MAX_LENGTH = 2 + 4 * 512;  // LooksSave::Encode: a count and at most BodyMorphs::MAX_SAVED IDs
@@ -339,6 +343,9 @@ namespace
 		}
 		if (const auto alt = AltStart::SaveRecord(); !alt.empty() && a_intfc->OpenRecord(ALTSTART_RECORD, ALTSTART_VERSION)) {
 			a_intfc->WriteRecordData(alt.data(), static_cast<std::uint32_t>(alt.size()));
+		}
+		if (const auto tips = Tips::SaveRecord(); !tips.empty() && a_intfc->OpenRecord(TIPS_RECORD, TIPS_VERSION)) {
+			a_intfc->WriteRecordData(tips.data(), static_cast<std::uint32_t>(tips.size()));
 		}
 		// The form IDs LooksMenu may still keep a friend's looks under in this same save (LooksMenu): cleared after its load.
 		if (const auto looks = LooksMenu::SaveRecord(); !looks.empty() && a_intfc->OpenRecord(LOOKS_RECORD, LOOKS_VERSION)) {
@@ -416,6 +423,11 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					AltStart::LoadRecord(bytes);
 				}
+			} else if (type == TIPS_RECORD && version == TIPS_VERSION && length <= 16) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					Tips::LoadRecord(bytes);
+				}
 			} else if (type == LOOKS_RECORD && version == LOOKS_VERSION && length <= LOOKS_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
@@ -463,6 +475,7 @@ namespace
 		RemotePlayers::RevertRecord();
 		LooksMenu::RevertRecord();
 		AltStart::RevertRecord();
+		Tips::RevertRecord();
 		Storage::RevertRecord();
 		FrameLoans::RevertRecord();
 		WeaponFire::RevertGhostRecord();
@@ -862,6 +875,8 @@ namespace
 				if (a_onMain) {
 					AltStart::Frame();  // Fallout 4 Online: the fast start
 					Extras::Frame();    // Fallout 4 Online 0.4.0: bounties, photo mode, status file
+					Tips::Frame();      // Fallout 4 Online: tips for new players
+					PlayersHud::Frame();  // Fallout 4 Online: who is online, top left
 					GateInput();
 					SyncAnimMark::Frame();  // a game that starts with the player marked as in a synced animation gets no input
 					MemoryLounger::Frame();  // a press on a memory's lounger that took the controls and never seated the player

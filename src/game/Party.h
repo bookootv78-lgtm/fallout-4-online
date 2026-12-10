@@ -42,6 +42,8 @@ namespace Party
 	[[nodiscard]] std::vector<std::string> PanelPlayers();
 	// One player's row of it, "" if they're gone.
 	[[nodiscard]] std::string PanelPlayer(std::uint32_t a_id);
+	// A player's level, as their last status said; nothing before one came. Main thread.
+	[[nodiscard]] std::optional<std::uint16_t> LevelOf(std::uint32_t a_id);
 
 	// What the hotkeys do, also reachable from dev commands.
 	void ShowPlayerList();

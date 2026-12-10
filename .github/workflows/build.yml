@@ -36,6 +36,7 @@ jobs:
     timeout-minutes: 60
     env:
       REF: ${{ inputs.ref || github.sha }}
+      F4ONLINE_SERVER: ${{ vars.SERVER_ADDRESS }}  # Fallout 4 Online's one server (xmake.lua); a repository variable, never committed
     steps:
       - name: Refuse a ref that is not this repository's own
         if: github.event_name == 'workflow_dispatch'

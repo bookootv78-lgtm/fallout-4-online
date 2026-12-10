@@ -55,6 +55,17 @@ namespace Drops
 	// (the console's drop runs with no menu open).
 	void DevDropNext();
 
+	// Fallout 4 Online (a public server's death rule, DeathPenalty): drops up to a_max more stacks of what our player
+	// carries where they stand, each as a drop anyone in the session may take (an item a drop never gives stays with
+	// them: keys, notes, holotapes, books, bobbleheads, magazines, quest items, the Pip-Boy, items only our game has).
+	// A few at a time, as the drops' own queue has room. left: stacks still to drop after these. Main thread.
+	struct DropAllStep
+	{
+		std::uint32_t dropped = 0;
+		bool          left = false;
+	};
+	DropAllStep DropSome(std::uint32_t a_max);
+
 	// Dev only (`drops loseplaced`): our next swap's kPlaced isn't sent, as one lost with the link (then `net drop`: the item
 	// must come back to our world as we leave).
 	void DevLoseNextPlaced();
@@ -109,6 +120,10 @@ namespace Drops
 	// After OnWorldStarted: whether the started world is the one our last record to the server spoke for (a death reload,
 	// a quickload), so the server tags what we reported before the load the same either side of the load's request.
 	bool SameWorldAsTold();
+
+	// Fallout 4 Online: our world's key (made now if nothing gave it one yet), sent with our status so a server that keeps
+	// its own characters knows which one we play (common/ServerCharacters.h). Any thread.
+	[[nodiscard]] std::uint64_t WorldKey();
 
 	// The session ended: copies deleted, everything but the record forgotten (it describes our world).
 	void Reset();

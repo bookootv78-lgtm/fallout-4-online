@@ -222,9 +222,10 @@ namespace CompanionRules
 				return { Verdict::kFree };
 			case State::kOwner:
 			case State::kHeld:
+			case State::kFallen:  // Fallout 4 Online: nobody's till the reset (playerId 0): ours is refused as another's would be
 				break;
 			}
-			const bool held = a_word.state == State::kHeld;
+			const bool held = a_word.state == State::kHeld || a_word.state == State::kFallen;
 			if (a_word.playerId == a_localId && !held) {
 				if (entry && !entry->ours) {
 					entry->ours = true;

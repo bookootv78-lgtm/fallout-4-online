@@ -572,6 +572,8 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportQuestStage:
 		case MessageType::kQuestStage:
+		case MessageType::kReportPartyStage:  // Fallout 4 Online
+		case MessageType::kPartyStage:
 			Apply<QuestStage>(a_packet, ctx, DecodeQuestStage, [&](QuestStage& m) { return detail::MapQuestStage(ctx, m); }, typed);
 			break;
 		case MessageType::kReportShot:
@@ -599,6 +601,8 @@ namespace FormTranslate
 			break;
 		case MessageType::kChat:
 		case MessageType::kChatRelay:
+		case MessageType::kPartyMembers:  // Fallout 4 Online: player ids only
+		case MessageType::kStarterPack:
 			break;  // Fallout 4 Online: text only
 		case MessageType::kTrade:
 		case MessageType::kTradeUpdate:

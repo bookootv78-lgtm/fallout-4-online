@@ -2,6 +2,7 @@
 #include "game/Extras.h"
 
 #include "game/Hud.h"
+#include "game/Karma.h"
 #include "game/RemotePlayers.h"
 #include "Text.h"
 
@@ -182,6 +183,9 @@ namespace Online
 
 	void ApplyChat(const Protocol::ChatLine& a_line)
 	{
+		if (a_line.playerId == 0 && Karma::OnServerLine(a_line.text)) {
+			return;  // Fallout 4 Online karma: a line for our game alone, never shown
+		}
 		const auto who = a_line.playerId == 0 ? Text::Get("online.server") : NameOf(a_line.playerId);
 		auto       line = std::format("{}: {}", who, a_line.text);
 		chat.push_back(line);

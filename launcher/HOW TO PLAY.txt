@@ -1,27 +1,31 @@
-FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.6)
+FALLOUT 4 ONLINE - HOW TO PLAY (v0.4.7)
 =======================================
-Co-op Fallout 4 for you and your friends. Every game is open: no passwords and no join codes.
-Anyone can join anyone. Everyone needs their own copy of Fallout 4 on Steam (version 1.11.240),
+Co-op Fallout 4 on ONE server that runs all the time. Everybody plays on that same server, and the game connects
+to it by itself when you start. There is nothing to host, no other servers to pick and no address to type.
+Everyone needs their own copy of Fallout 4 on Steam (version 1.11.240),
 and Steam must be running and signed in.
 
 PLAYING
 -------
-1. Double-click "Fallout 4 Online" on the desktop. That's it: it starts Steam if needed and goes straight
-   into the game on the group's server. No launcher, no intro video, no main menu. Your newest Fallout 4 Online
-   save loads by itself (or a new character starts if you have none).
-2. Want the launcher window (Change server, Import a character, How to play)? Hold Shift while you
+1. Double-click "Fallout 4 Online" on the desktop. That's it: the Fallout 4 Online loading screen shows while it
+   starts Steam if needed, starts the game and loads your character, and it goes away once you are in the world
+   on the server. No main menu. Your newest Fallout 4 Online save loads by itself (or a new character starts if
+   you have none).
+2. Want the launcher window (Import a character, How to play)? Hold Shift while you
    double-click the shortcut, or use "Fallout 4 Online Settings" in the Start menu.
    Your player name is your Steam name (change it in the game: F1, Settings).
-3. In the game: F1 = multiplayer menu (game list, chat, trade, players, settings), Y = chat.
-   Want a private game with friends instead? In the game press F1: Host, or Join to see everyone's open games.
+3. In the game: F1 = multiplayer menu (chat, trade, players, settings), Y = chat. If you lose the connection,
+   F1 has "Join" the server again.
+   There is no hosting and no joining other people's games: everyone is on the one server.
    Do NOT use "Join Game" from the Steam friends list: Steam would start your normal Fallout 4 without
-   the mod. Use the launcher or F1, Join while you are already in this game.
+   the mod. Use the desktop shortcut.
 
-THE SERVER (v0.4.5)
--------------------
-The group's dedicated server runs all the time, so nobody has to keep their own game open as host.
-- The launcher shows the server's address above the button. It comes from server.txt in this folder.
-  If it's empty or wrong, click "Change server" at the bottom and type the address the server's owner gave you.
+THE SERVER
+----------
+There is one Fallout 4 Online server. It runs all the time on the server owner's PC, so nobody keeps a game open
+as host.
+- There is only this server: no hosting your own game, no server list and no other servers. Its address comes
+  with the install and every update (server.txt in this folder), so there is nothing to type.
 - Double-click the shortcut (or click CONNECT TO SERVER): your game starts and connects to the server by itself.
 - Your character is still your own save on your PC. The server keeps the shared world (kills, loot, doors, quests).
 - On the server nobody is "host": there are no host controls in F1. The server's owner kicks and bans from the server PC.
@@ -31,9 +35,8 @@ The group's dedicated server runs all the time, so nobody has to keep their own 
 NEW CHARACTER (FAST START)
 --------------------------
 A new character skips the whole pre-war opening and Vault 111:
-- You start in Boston, in Diamond City (everyone starts at the same safe place). If you JOIN, you are moved next
-  to the host once you are in their game.
-- Nothing can hurt you for the first 30 seconds (and again for 30 seconds after you arrive at the host).
+- You start in Boston, in Diamond City (everyone starts at the same safe place).
+- Nothing can hurt you for the first 30 seconds.
 - Then you make your character: looks, then name and S.P.E.C.I.A.L.
 - Then you pick ONE starter pack (once per character, it can't be picked again):
     Gunslinger - 10mm pistol and 120 rounds, 50 caps
@@ -42,31 +45,49 @@ A new character skips the whole pre-war opening and Vault 111:
     Medic      - pipe gun and 60 .38 rounds, extra stimpaks, RadAway, Rad-X and Med-X
     Settler    - lead pipe, steel, wood, cloth, food and water, 50 caps
   Every pack also has a leather chest piece, 3 stimpaks and 2 purified water.
-- The nearest settlement is marked on your map (walk there to unlock fast travel to it).
+- The nearest settlement is marked on your map (walk there: there is no fast travel on the server).
 - The main quest goes on as normal: your first objective is to go home to Sanctuary (Codsworth).
 To play the game's own opening instead, set bAltStart = false in
 MO2\overwrite\F4SE\Plugins\F4Multiplayer.ini.
 
-PLAYING TOGETHER (v0.4.2)
--------------------------
-- Downed: at 0 health you go down for 30 seconds. A friend stands next to you for 2 seconds to help you up;
-  it uses one of THEIR stimpaks (no stimpak, no help).
-- Shared quests, kill XP (half of a friend's kills), the group's map: places a friend discovers show on your
-  map, but you can only fast travel there after you find them yourself.
-- Enemies get 25% tougher for each extra player (host setting iGroupDifficulty).
-- Friendly fire is off (host: F1, Host controls). Names and health show over friends' heads.
-- F8 = ping (enemy, item or spot on everyone's compass). F7 = teleport to a friend. F6 = player list.
+PLAYING TOGETHER
+----------------
+- Downed: at 0 health you go down for 30 seconds. Another player stands next to you for 2 seconds to help you
+  up; it uses one of THEIR stimpaks (no stimpak, no help).
+- Shared kill XP (half of a nearby player's kills) and a shared map: places another player discovers show on
+  your map.
+- No fast travel on the server: no map fast travel and no F7 teleport. You walk everywhere.
+- Enemies get tougher for each extra player nearby (the server sets how much).
+- Players can only hurt each other after both typed !pvp on (see SERVER COMMANDS). Names and health show over
+  other players' heads.
+- F8 = ping (enemy, item or spot on everyone's compass). F6 = player list.
 - F11 = photo mode (hides the HUD, free camera; F11 again to leave).
 
 CHAT COMMANDS (press Y, type, Enter)
 ------------------------------------
-/stats      your level, caps, kills and play time, posted for the party
-/quests     your active quests, posted for the party
+/stats      your level, caps, kills and play time, posted in chat
+/quests     your active quests, posted in chat
 /bounty     marks the nearest enemy as a bounty; you get caps when it's dead
 /need /greed /pass   loot roll (need 1-100 beats greed 1-50)
 /challenge  this week's challenge (kill enemies in co-op, caps reward once a week)
-/preset casual | normal | hard   (host) rule presets: downed time, enemy toughness, revive health, XP share
 /photo      photo mode on/off
+
+SERVER COMMANDS (type them in chat; only you see the answer)
+-------------------------------------------------------------
+!help       the list
+!top        the leaderboard: !top kills, !top caps, !top bounties, !top events
+            (caps and bounties count from your /stats and /bounty)
+!me         your own scores and places
+!events     the server's events: a world boss hour every evening at 8 PM and a raid on Saturdays at 9 PM
+            (the server's time). Chat warns 30, 10 and 1 minutes before and names where to meet. The most
+            kills during the event wins.
+!shield     spawn protection left: other players can't hurt you for 10 minutes the first time you join the
+            server and 2 minutes each time after. Attacking another player ends it.
+
+UPDATES AND CRASHES (v0.4.7)
+----------------------------
+The launcher checks for a new version each time you start it and updates itself. After a crash, it sends the
+crash log to the server's owner by itself (your Windows user name and PC name are taken out first).
 
 IMPORT A CHARACTER
 ------------------
@@ -74,16 +95,10 @@ In the launcher click "Import a character..." and pick a save of your normal Fal
 copy's saves (your original is not changed) and loads the next time you start the game from the launcher. Items from mods this
 copy doesn't have are lost in the copy.
 
-HOST STATUS FILE
-----------------
-While you host, Documents\My Games\Fallout4\F4SE\FalloutOnline-status.json lists the players (updated every
-10 seconds) for a website or a Discord bot.
+PORT FORWARDING? Not for players. Only the server's PC opens a port. You don't change anything on your router.
 
-PORT FORWARDING? Not for players. Games hosted in game (F1, Host) go through Steam (Steam's relay network), so nobody opens
-ports or changes their router.
-
-FRIEND SETUP (once)
--------------------
+SETUP (once)
+------------
 1. Run "Fallout4Online-Setup.exe" and click Install (pick a drive with about 40 GB free).
 2. When it finishes, Fallout 4 Online opens and sets itself up:
    - It finds your Steam Fallout 4 and copies it into this folder (your Steam copy is not changed).
@@ -126,5 +141,6 @@ TROUBLE?
 --------
 - "Steam is not running": start Steam and sign in.
 - Setup stopped or something is missing: click "Finish setup" in the launcher.
-- The game list is empty: press Refresh. Make sure the host is in the world and hosting.
+- Can't connect to the server: it may be restarting or the server PC may be off. Wait a minute and press F1,
+  "Join" again (or restart from the shortcut). Ask in the community Discord if it stays down.
 - Everyone must have the same Fallout 4 Online version.

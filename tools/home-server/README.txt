@@ -18,12 +18,42 @@ test-server.ps1. All of them go in one folder on the server PC.
    (all options are listed at the top of server/main.cpp in the source).
 4. ROUTER: if the script says the router didn't accept UPnP, open the router's page and forward UDP port 7779 to this
    PC's local address (the script prints it), and reserve that address for this PC.
-5. PLAYERS: in the launcher, Change server... > myf4server.duckdns.org, then PLAY ON SERVER.
-   Players in the SAME house as the server may need the server PC's local address (e.g. 192.168.1.50) instead,
-   because many routers can't loop back to their own public address.
+5. PLAYERS: nothing to type. There is one server and every player's launcher connects to it by itself: its
+   address goes in server.txt in the installer (makensis -DSERVER_ADDRESS=...) and in every update zip. Players
+   can't host and can't pick another server.
+   A player in the SAME house as the server may need the server PC's local address (e.g. 192.168.1.50) in their
+   server.txt instead, because many routers can't loop back to their own public address.
 
-Host controls: run C:\F4MPServer\server-console.cmd as administrator. Type help, players, kick <n>, ban <n>, bans,
-unban <n>. Close the window and the background server starts again.
+PUBLIC SERVER (Fallout 4 Online 0.4.7): the install sets these up by itself.
+- Rules: each player plays the story on their own, enemies are tougher for groups, at most 6 players.
+- The server keeps the time of day itself (the same for everyone, moving on even with nobody on).
+- Every day at 5 AM (this PC's time) the server warns everyone, restarts, and the dead come back. The world, bans and
+  companions are copied to backups\ first (the last 7 kept). -RestartAt "" turns the restart off.
+- Companions and Dogmeat stay with whoever recruits them first, even while they're away, until they send them away
+  (or the companion fell and a daily reset came). A companion who dies, or lies down 60 seconds without a stimpak
+  (--companion-fall 60), is lost for good to the player who had them; others can recruit them after the reset.
+  Kept in companions.txt.
+- Karma (karma.txt): people only know what they saw, or what someone told them. Attack or kill someone who wasn't
+  hostile and the people who could see it (not animals) tell their own town later: one witness is a rumour, two or
+  more make it known, and witnesses who die first tell nobody. Towns don't share news by themselves; a follower who
+  quits goes back to where they were recruited and tells what they saw. A town that distrusts you shows it on the way
+  in and Charisma is lower there; good-natured followers won't join you there. Old news fades after 3 days and is
+  gone after 7. Followers have loyalty: running while they're down, or (Preston, Piper, Nick, Codsworth, Curie,
+  Hancock, Deacon, Danse, MacCready) watching you do evil costs it; at zero they quit, are free for anyone else, and
+  won't follow you for 3 days. Everyone: !karma.
+- Server characters: everyone plays a character made for this server. A character from single player or from
+  before (above level 2 the first time it joins) is refused, and so is one that gained levels away from the server;
+  the game then offers to start a new character. Kept in characters.txt (delete a line to let that character be
+  judged again, delete the file to start over). Saved to backups\ with the world.
+- welcome.txt: said in chat to everyone who joins. Edit it in Notepad; the next restart uses it.
+- Admins: admin-password.txt holds the admin password (made at random by the install, printed at its end). In the
+  game's chat type !login <password> once; from then on that PC is an admin. Admins: !players, !kick <n>, !ban <n>,
+  !mute <n>, !unmute <n>, !say <text>. Everyone: !help, !players.
+- Discord: in Discord, Server Settings > Integrations > Webhooks > New Webhook > Copy Webhook URL. Paste it as the only
+  line of discord-webhook.txt in the server's folder. Joins and leaves show in that channel within a minute.
+
+Admin console: run C:\F4MPServer\server-console.cmd as administrator. Type help, players, kick <n>, ban <n>, bans,
+unban <n>, say <text>. Close the window and the background server starts again.
 Logs: C:\F4MPServer\server.log. World: C:\F4MPServer\session.dat (back it up now and then). Bans: bans.txt.
 Updating: when a new Fallout 4 Online version comes out, run install-server.ps1 again with the new F4MPServer.exe.
 Every player must use the same version (major.minor) as the server.

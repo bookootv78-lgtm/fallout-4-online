@@ -6,9 +6,11 @@
 #include "Readable.h"
 #include "game/CopyDown.h"
 #include "game/Extras.h"
+#include "game/Karma.h"
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
 #include "game/CopyWatch.h"
+#include "game/Downed.h"
 #include "game/DamageHold.h"
 #include "game/Dialogue.h"
 #include "game/DeathReports.h"
@@ -378,6 +380,7 @@ namespace WorldSync
 			++reported;
 			if (a_death.killed) {
 				Extras::OnOwnKill();  // Fallout 4 Online: stats and the weekly challenge
+				Karma::OnOwnKill(a_death.refId);  // Fallout 4 Online: a murder, if they weren't hostile (Karma.cpp judges)
 			}
 		}
 
@@ -1376,6 +1379,10 @@ namespace WorldSync
 				CopyWatch::NoteHit(a_event);
 				const auto target = a_event.target.get();
 				const auto cause = a_event.cause.get();
+				if (target && target->IsPlayerRef() && target != cause) {
+					const auto base = cause ? cause->GetObjectReference() : nullptr;
+					Downed::NoteHitOnUs(cause ? cause->GetFormID() : 0, base ? base->GetFormID() : 0, a_event.usesHitData ? a_event.hitData.totalDamage : -1.0f);
+				}
 				if (!target || !cause) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
@@ -1432,6 +1439,9 @@ namespace WorldSync
 					Destructibles::OnHit(target->GetFormID());
 				}
 				const auto victim = target->As<RE::Actor>();
+				if (byPlayer && victim && target != cause) {
+					Karma::OnOwnHit(victim->GetFormID());  // Fallout 4 Online: an attack on someone calm (Karma.cpp judges)
+				}
 				if (victim && Puppets::IsPuppet(victim) && (byPlayer || IsShareableRef(attacker) || Protocol::IsSpawnRef(attacker))) {
 					if ((!byPlayer || friendlyFire) && a_event.usesHitData) {
 						// An infinite blow (a console or script kill) still lands: sent as the largest number, which the server
@@ -4221,6 +4231,15 @@ namespace WorldSync
 	{
 		MainThread::Assert("WorldSync::OnBuiltRefused");
 		BuiltUndo({ a_refusal.container, a_refusal.item, a_refusal.count, a_refusal.builder }, "was refused");
+	}
+
+	void OnTurnRefused(const Protocol::StorageRefusal& a_refusal)
+	{
+		MainThread::Assert("WorldSync::OnTurnRefused");
+		const Protocol::ContainerChange take{ a_refusal.container, a_refusal.item, a_refusal.count };
+		if (loot.TurnRefused(take, engine)) {
+			REX::INFO("WorldSync: our take from {:08X} ({} of {:08X}) wasn't our turn: put back", take.container, -take.count, take.item);
+		}
 	}
 
 	void Unsent(std::span<const std::uint8_t> a_packet)
