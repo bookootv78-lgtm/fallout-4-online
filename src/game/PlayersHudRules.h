@@ -24,8 +24,10 @@ namespace PlayersHudRules
 		bool                         self = false;
 	};
 
+	// A name as it shows: control characters (a line break from a player's name would break the list) dropped, and cut.
 	[[nodiscard]] inline std::string Cut(std::string a_name)
 	{
+		std::erase_if(a_name, [](unsigned char c) { return c < 0x20 || c == 0x7F; });
 		if (a_name.size() > NAME_LENGTH) {
 			a_name.resize(NAME_LENGTH - 3);
 			a_name += "...";
