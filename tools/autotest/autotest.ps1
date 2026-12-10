@@ -435,6 +435,30 @@ try {
 		[void](Wait-For $StaySeconds { -not (Game-Running) })
 		Check 'game stays up in the world' (Game-Running)
 
+		# Input must not leak through the Pip-Boy: with a weapon drawn and the Pip-Boy open (FallSouls keeps it unpaused), clicks
+		# and the wheel must not fire or zoom. Every projectile launch is written to the plugin log meanwhile (launchlog).
+		Write-Host 'Pip-Boy input leak: clicks and wheel with a weapon drawn'
+		$drawn = (Dev 'draw on') -notmatch '^error'
+		Start-Sleep 2
+		if (-not ($drawn -and (Dev 'equipped') -match 'drawn=true')) { Skip 'no firing or zoom through the open Pip-Boy' 'no weapon to draw' } else {
+			$viewBefore = Dev 'status'
+			[void](Dev 'key 09 120')
+			$pipOpen = Wait-For 8 { (Dev 'menus') -match 'open=[^ ]*PipboyMenu' }
+			$logAt = Size-Of $pluginLog
+			[void](Dev 'launchlog 50')
+			if ($pipOpen) {
+				foreach ($i in 1..3) { [void](Dev 'click 120'); Start-Sleep -Milliseconds 600 }
+				[void](Dev 'mouse wheel 120'); Start-Sleep -Milliseconds 600; [void](Dev 'mouse wheel -120'); Start-Sleep 2
+			}
+			[void](Dev 'launchlog 0'); [void](Dev 'log flush')
+			$launches = @([regex]::Matches((Since-Offset $pluginLog $logAt), '(?m)launchlog #\d+:')).Count
+			[void](Dev 'key 09 120')
+			[void](Wait-For 8 { (Dev 'menus') -notmatch 'open=[^ ]*PipboyMenu' })
+			[void](Dev 'draw off')
+			if (-not $pipOpen) { Skip 'no firing or zoom through the open Pip-Boy' 'the Pip-Boy did not open' }
+			else { Check 'no firing through the open Pip-Boy (3 clicks, wheel)' ($launches -eq 0) "$launches projectile launch(es) logged" }
+		}
+
 		# A bad connection for 20 s: friends' movement arrives late, out of order and with gaps.
 		Write-Host 'Bad connection (netsim) for 20 s'
 		$ns = Dev 'netsim 250 60 5 600 3'
