@@ -928,6 +928,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "online.you", {}, "You" },
 		{ "online.server", {}, "Server" },
 		{ "online.no_travel", {}, "No fast travel or teleporting on this server: walk there" },
+		{ "online.companion_fell", { { "npc", "Dogmeat" } }, "Dogmeat fell: nobody can recruit them until the daily reset, and whoever lost them never can again" },
 		{ "online.trade_asking", { { "player", "X" } }, "Asked X to trade." },
 		{ "online.trade_asked", { { "player", "X" } }, "X wants to trade. Open the menu to answer." },
 		{ "online.trade_done", { { "player", "X" } }, "Trade with X done." },

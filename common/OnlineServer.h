@@ -117,8 +117,16 @@ namespace OnlineServer
 	// Two hex numbers a line: a companion's reference and the hello identity of the player who keeps them.
 	struct HeldCompanion
 	{
+		enum class Kind : std::uint8_t
+		{
+			kKept,    // "<ref> <identity>": kept for the first player to recruit them
+			kLost,    // "lost <ref> <identity>": they fell while that player's; never that player's again
+			kLocked,  // "locked <ref>": fell; nobody's until the daily reset
+		};
+
 		std::uint32_t refId = 0;
 		std::uint64_t identity = 0;
+		Kind          kind = Kind::kKept;
 
 		bool operator==(const HeldCompanion&) const = default;
 	};
@@ -133,13 +141,24 @@ namespace OnlineServer
 			while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
 				line.remove_suffix(1);
 			}
+			HeldCompanion held;
+			if (line.starts_with("lost ")) {
+				held.kind = HeldCompanion::Kind::kLost;
+				line.remove_prefix(5);
+			} else if (line.starts_with("locked ")) {
+				held.kind = HeldCompanion::Kind::kLocked;
+				line.remove_prefix(7);
+				if (std::from_chars(line.data(), line.data() + line.size(), held.refId, 16).ec == std::errc{} && held.refId != 0) {
+					out.push_back(held);
+				}
+				continue;
+			}
 			const auto space = line.find(' ');
 			if (line.empty() || line[0] == '#' || space == std::string_view::npos) {
 				continue;
 			}
-			HeldCompanion held;
-			const auto    ref = line.substr(0, space);
-			const auto    id = line.substr(space + 1);
+			const auto ref = line.substr(0, space);
+			const auto id = line.substr(space + 1);
 			if (std::from_chars(ref.data(), ref.data() + ref.size(), held.refId, 16).ec != std::errc{} ||
 				std::from_chars(id.data(), id.data() + id.size(), held.identity, 16).ec != std::errc{} || held.refId == 0 || held.identity == 0) {
 				continue;
@@ -151,9 +170,20 @@ namespace OnlineServer
 
 	[[nodiscard]] inline std::string FormatCompanions(const std::vector<HeldCompanion>& a_held)
 	{
-		std::string out = "# Fallout 4 Online: companions kept for the first player to recruit them (reference, player identity)\n";
+		std::string out = "# Fallout 4 Online: companions kept for the first player to recruit them (reference, player identity),\n"
+		                  "# lost for good by a player whose companion fell (lost reference identity), and fallen till the reset (locked reference)\n";
 		for (const auto& held : a_held) {
-			out += std::format("{:08X} {:016X}\n", held.refId, held.identity);
+			switch (held.kind) {
+			case HeldCompanion::Kind::kKept:
+				out += std::format("{:08X} {:016X}\n", held.refId, held.identity);
+				break;
+			case HeldCompanion::Kind::kLost:
+				out += std::format("lost {:08X} {:016X}\n", held.refId, held.identity);
+				break;
+			case HeldCompanion::Kind::kLocked:
+				out += std::format("locked {:08X}\n", held.refId);
+				break;
+			}
 		}
 		return out;
 	}
