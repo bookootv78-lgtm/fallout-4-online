@@ -6,6 +6,7 @@
 #include "Readable.h"
 #include "game/CopyDown.h"
 #include "game/Extras.h"
+#include "game/Karma.h"
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
 #include "game/CopyWatch.h"
@@ -378,6 +379,7 @@ namespace WorldSync
 			++reported;
 			if (a_death.killed) {
 				Extras::OnOwnKill();  // Fallout 4 Online: stats and the weekly challenge
+				Karma::OnOwnKill(a_death.refId);  // Fallout 4 Online: a murder, if they weren't hostile (Karma.cpp judges)
 			}
 		}
 
@@ -1432,6 +1434,9 @@ namespace WorldSync
 					Destructibles::OnHit(target->GetFormID());
 				}
 				const auto victim = target->As<RE::Actor>();
+				if (byPlayer && victim && target != cause) {
+					Karma::OnOwnHit(victim->GetFormID());  // Fallout 4 Online: an attack on someone calm (Karma.cpp judges)
+				}
 				if (victim && Puppets::IsPuppet(victim) && (byPlayer || IsShareableRef(attacker) || Protocol::IsSpawnRef(attacker))) {
 					if ((!byPlayer || friendlyFire) && a_event.usesHitData) {
 						// An infinite blow (a console or script kill) still lands: sent as the largest number, which the server

@@ -5,6 +5,7 @@
 #include "game/Dialogue.h"
 #include "game/GameStop.h"
 #include "game/Hud.h"
+#include "game/Karma.h"
 #include "game/NpcSync.h"
 #include "game/Papyrus.h"
 #include "game/QuestSync.h"
@@ -348,8 +349,11 @@ namespace Companions
 		case CompanionRules::Verdict::kRefused:
 			REX::INFO("Companions: {:08X} ({}) is player {}'s{}; our recruit is refused: dismissing our copy", a_owner.refId, name, word.playerId, word.held ? ", held while they are away" : "");
 			// Fallout 4 Online: nobody's and held (player 0): they fell (a public server's CompanionBook::Lose).
-			Hud::Notify(word.playerId == 0 ? Text::Format("online.companion_fell", { { "npc", name } }) :
-			                                 Text::Format("companion.theirs", { { "player", PlayerName(word.playerId) }, { "npc", name } }));
+			// Karma (Karma::Explains): they quit on us, or won't join; the server's own line says why.
+			if (word.playerId != 0 || !Karma::Explains(a_owner.refId)) {
+				Hud::Notify(word.playerId == 0 ? Text::Format("online.companion_fell", { { "npc", name } }) :
+				                                 Text::Format("companion.theirs", { { "player", PlayerName(word.playerId) }, { "npc", name } }));
+			}
 			break;
 		case CompanionRules::Verdict::kKept:
 			REX::INFO("Companions: {:08X} ({}) is player {}'s{}; its own quest keeps it ours here and no alias of ours holds it: nothing to dismiss, reported again once they let it go",

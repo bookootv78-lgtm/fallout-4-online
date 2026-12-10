@@ -170,6 +170,9 @@ public:
 		// never recruit them again, and nobody can until the daily reset. 0 = off (a death alone does nothing special).
 		// Needs companionsFile.
 		std::chrono::seconds companionFallAfter{ 0 };
+		// Fallout 4 Online karma (common/KarmaBook.h): what people saw players do and told others, and followers' loyalty
+		// (they quit on a player who runs from them or, if good-natured, who does evil), kept in this file. Empty = off.
+		std::string karmaFile;
 		// Players joining and leaving, one line each ("<time> join|leave <name> <online>/<max>"), for the Discord bridge
 		// (tools/home-server/discord-bridge.ps1). Empty = none.
 		std::string eventsFile;
