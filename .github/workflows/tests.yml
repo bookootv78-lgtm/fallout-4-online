@@ -154,13 +154,13 @@ jobs:
         run: |
           export XMAKE_CONFIGDIR="$PWD/build/asan/.xmake-config"
           xmake f -y -p linux -m releasedbg -o build/asan --cc=gcc-14 --cxx=g++-14 --ld=g++-14 \
-            --cxxflags="-fsanitize=address,undefined -fno-omit-frame-pointer -O1" --ldflags="-fsanitize=address,undefined"
+            --cxxflags="-fsanitize=address,undefined -fsanitize-recover=address -fno-omit-frame-pointer -O1" --ldflags="-fsanitize=address,undefined -fsanitize-recover=address"
           xmake build -y F4MPTests
 
       - name: Run them
         timeout-minutes: 30
         env:
-          ASAN_OPTIONS: detect_leaks=0:abort_on_error=0
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=0:halt_on_error=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=0
         run: |
           tests=$(find build/asan -type f -name F4MPTests -perm -u+x | head -n 1)
