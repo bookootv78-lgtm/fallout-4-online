@@ -556,6 +556,19 @@ namespace AltStart
 
 		// The launcher's start: no main menu. The newest save of this copy, or a new game started in the world (coc), which
 		// the steps above then treat as a new character.
+		// The main menu is up. The book (OpenMenus) is filled from the menus' own events from game data ready on, and with
+		// the 0.4.6 mods the main menu shows before the data is ready (13 s before, on mic's PC, 2026-12-10): no event ever
+		// said it opened, the book said "closed" and the skip never ran. So: no main menu seen yet, no loading screen and
+		// no world is the main menu too.
+		bool AtMainMenu()
+		{
+			if (OpenMenus::MainMenuOpen()) {
+				return true;
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			return OpenMenus::MainMenus() == 0 && !MenuOpen(OpenMenus::Menu::kLoading) && !(player && player->GetParentCell());
+		}
+
 		// 0.4.7: the launcher's loading screen (launcher/Splash.cs) covers the game until the character stands in the world,
 		// and reads how far the start is from this file: menu, loading, world, joined, or stuck (the skip gave up: the main
 		// menu is the player's). Only with the launcher's start (bOnlineOnly, bAutoStart).
@@ -589,7 +602,7 @@ namespace AltStart
 			}
 			if (MenuOpen(OpenMenus::Menu::kLoading)) {
 				TellLauncher("loading");
-			} else if (OpenMenus::MainMenuOpen()) {
+			} else if (AtMainMenu()) {
 				TellLauncher("menu");
 			} else if (InWorld()) {
 				const auto status = Session::GetStatus();
@@ -604,9 +617,9 @@ namespace AltStart
 				menuDone = true;
 				return;
 			}
-			if (!OpenMenus::MainMenuOpen() || MenuOpen(OpenMenus::Menu::kLoading)) {
+			if (!AtMainMenu() || MenuOpen(OpenMenus::Menu::kLoading)) {
 				mainMenuSince = {};
-				if (skipTries > 0 && !OpenMenus::MainMenuOpen()) {
+				if (skipTries > 0 && !AtMainMenu()) {
 					menuDone = true;  // the skip took: in the world (or on its way there)
 				}
 				return;
