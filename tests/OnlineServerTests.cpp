@@ -328,3 +328,90 @@ TEST("online server: the daily reset brings the dead back, and frees a kept comp
 	CHECK(std::ranges::contains(kept, OnlineServer::HeldCompanion{ DOGMEAT, 0xA1 }));
 	CHECK(std::ranges::contains(kept, OnlineServer::HeldCompanion{ PIPER, 0xB2 }));
 }
+
+TEST("online server: a companion who fell is lost for good to its owner, and nobody's until the reset")
+{
+	CompanionBook::Book book;
+	book.KeepForever(true);
+	std::vector<CompanionBook::Change> changes;
+	const auto                         now = CompanionBook::Clock::time_point{} + 1h;
+	CHECK(book.Recruit(PIPER, 1, 0xA1, now, changes).state == Protocol::CompanionState::kOwner);
+	changes.clear();
+	CHECK(book.Lose(PIPER, changes) == 0xA1u);
+	REQUIRE(changes.size() == 1);
+	CHECK((changes[0].refId == PIPER && changes[0].playerId == 0 && changes[0].state == Protocol::CompanionState::kHeld));
+	// Nobody now, Alice least of all.
+	for (const auto [player, identity] : { std::pair{ 2u, 0xB2ull }, std::pair{ 1u, 0xA1ull } }) {
+		const auto answer = book.Recruit(PIPER, player, identity, now, changes);
+		CHECK((answer.playerId == 0 && answer.state == Protocol::CompanionState::kHeld));
+	}
+	CHECK(book.All().size() == 1);
+	CHECK(book.Lose(DOGMEAT, changes) == 0u);  // nobody's: nothing to lose
+	// The reset: Bob may, Alice never.
+	changes.clear();
+	CHECK(book.Unlock(changes) == 1u);
+	CHECK(book.Recruit(PIPER, 1, 0xA1, now, changes).state == Protocol::CompanionState::kHeld);
+	CHECK(book.Recruit(PIPER, 2, 0xB2, now, changes).state == Protocol::CompanionState::kOwner);
+	CHECK(book.LostBy(0xA1, PIPER));
+	CHECK(!book.LostBy(0xB2, PIPER));
+}
+
+TEST("online server: the companions file keeps who lost which companion, and who is fallen till the reset")
+{
+	using Kind = OnlineServer::HeldCompanion::Kind;
+	const std::vector<OnlineServer::HeldCompanion> held{ { DOGMEAT, 0xA1 }, { PIPER, 0xB2, Kind::kLost }, { PIPER, 0, Kind::kLocked } };
+	CHECK(OnlineServer::ParseCompanions(OnlineServer::FormatCompanions(held)) == held);
+	CHECK(OnlineServer::ParseCompanions("lost 0002F1F8\nlocked zz\nlocked 0\n").empty());
+}
+
+TEST("online server: a claimed companion lying down too long falls: its owner loses them, and the reset frees them for others")
+{
+	TempSessionFile session;
+	TempFile        companions;
+	Server::Options options;
+	options.sessionFile = session.path.string();
+	options.companionsFile = companions.path.string();
+	options.companionFallAfter = std::chrono::seconds(60);
+	{
+		Fixture f{ options };
+		f.HoldClock();
+		JoinAs(f, 1, "Alice", 0xA1);
+		JoinAs(f, 2, "Bob", 0xB2);
+		f.fake->Deliver(1, Protocol::Encode(Protocol::CompanionReport{ PIPER, true }));
+		f.fake->Deliver(1, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { PIPER, Protocol::ClaimReason::kUnowned } }));
+		Protocol::ActorState down;
+		down.refId = PIPER;
+		down.life = Protocol::ActorLife::kDown;
+		f.fake->Deliver(1, Protocol::Encode(std::vector<Protocol::ActorState>{ down }, MT::kActorStates));
+		Sync(f, 1);
+		CHECK(!f.Logged("fell"));
+		f.Advance(61s);
+		Sync(f, 1), Sync(f, 2);
+		CHECK(f.LoggedSoon("player 1's companion 0002F1F8 lay down 60 s without help: lost to them for good"));
+		// Bob can't have her before the reset.
+		f.fake->Deliver(2, Protocol::Encode(Protocol::CompanionReport{ PIPER, true }));
+		Sync(f, 2);
+		f.Advance(2s);
+		Sync(f, 2);
+	}
+	{
+		using Kind = OnlineServer::HeldCompanion::Kind;
+		const auto kept = OnlineServer::ParseCompanions(companions.Text());
+		CHECK(std::ranges::contains(kept, OnlineServer::HeldCompanion{ PIPER, 0xA1, Kind::kLost }));
+		CHECK(std::ranges::contains(kept, OnlineServer::HeldCompanion{ PIPER, 0, Kind::kLocked }));
+	}
+	// The daily reset: Bob recruits her; Alice never again.
+	options.resetDeadOnStart = true;
+	{
+		Fixture f{ options };
+		CHECK(f.LoggedSoon("0 companion(s) kept for the players who recruited them first, 1 freed by the reset"));
+		JoinAs(f, 1, "Alice", 0xA1);
+		JoinAs(f, 2, "Bob", 0xB2);
+		f.fake->Deliver(1, Protocol::Encode(Protocol::CompanionReport{ PIPER, true }));
+		Sync(f, 1);
+		CHECK(f.LoggedSoon("recruited 0002F1F8: refused"));
+		f.fake->Deliver(2, Protocol::Encode(Protocol::CompanionReport{ PIPER, true }));
+		Sync(f, 2);
+		CHECK(f.LoggedSoon("0002F1F8 is player 2's companion"));
+	}
+}

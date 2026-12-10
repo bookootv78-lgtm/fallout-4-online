@@ -22,12 +22,18 @@ namespace Fallout4Online
 		}
 
 		static readonly string[] STEPS = { "Checking for updates", "Starting Steam", "Starting Fallout 4", "Loading your character", "Joining the server" };
+		static readonly string[] LABELS = { "UPDATES", "STEAM", "GAME", "CHARACTER", "SERVER" };
+		// Under the steps: what to expect (the launcher sets it: a new character or a saved one).
+		public string Note = "";
+		public const string NOTE_NEW = "The first load can take a few minutes. You'll spawn directly in Diamond City to create your character.";
+		public const string NOTE_SAVED = "Loading can take a minute or two. You'll pick up right where you left off, on the server.";
 		static readonly string[] TIPS = {
 			"There is no fast travel on the server: the Commonwealth is walked, together.",
 			"Go down in a fight and a friend can revive you with a stimpak.",
 			"Press F1 in the game for the Fallout 4 Online menu.",
 			"Type !help in the chat for the server's commands.",
-			"Loot is shared: near a body, players take turns.",
+			"Lost the connection? Press F1 and Join the server again.",
+			"Diamond City is where every new character starts, safe for the first 30 seconds.",
 			"F11 is photo mode.",
 		};
 
@@ -91,11 +97,11 @@ namespace Fallout4Online
 
 		protected override void OnPaint(PaintEventArgs e)
 		{
-			Render(e.Graphics, ClientSize.Width, ClientSize.Height, (float)clock.Elapsed.TotalSeconds, status, detail, step, fading, CanHide);
+			Render(e.Graphics, ClientSize.Width, ClientSize.Height, (float)clock.Elapsed.TotalSeconds, status, detail, Note, step, fading, CanHide);
 		}
 
 		// The whole screen at a_t seconds (also used to make preview pictures).
-		internal static void Render(Graphics g, int W, int H, float t, string status, string detail, int step, bool fading, bool a_canHide)
+		internal static void Render(Graphics g, int W, int H, float t, string status, string detail, string a_note, int step, bool fading, bool a_canHide)
 		{
 			g.SmoothingMode = SmoothingMode.AntiAlias;
 			g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
@@ -107,45 +113,95 @@ namespace Fallout4Online
 			}
 			using (var line = new Pen(Color.FromArgb(9, 255, 255, 255))) for (int y = 0; y < H; y += 4) g.DrawLine(line, 0, y, W, y);
 
-			float width = Math.Min(W * 0.42f, 760f), height = Logo.Height(width);
-			float top = H * 0.44f - height / 2;
+			float width = Math.Min(W * 0.36f, 680f), height = Logo.Height(width);
+			float top = H * 0.4f - height / 2;
 			float bottom = Logo.Draw(g, new RectangleF((W - width) / 2, top, width, height), t, (t * 0.7f) % 1f);
 
 			// what is happening, under the logo once the intro stands
 			float show = Logo.Clamp((t - Logo.INTRO + 0.3f) / 0.5f);
 			if (show <= 0) return;
 			int a = (int)(255 * show);
-			float y0 = bottom + H * 0.06f, barWidth = width * 0.8f, barX = (W - barWidth) / 2;
-			using (var font = new Font("Segoe UI Semibold", Math.Max(11f, H / 70f)))
+			float y0 = bottom + H * 0.055f, barWidth = Math.Min(width * 0.9f, 640f), barX = (W - barWidth) / 2;
+			using (var font = new Font("Segoe UI Semibold", Math.Max(11f, H / 72f)))
 			using (var brush = new SolidBrush(Color.FromArgb(a, Logo.PAPER))) {
 				var dots = new string('.', 1 + (int)(t * 2) % 3);
 				var text = status.ToUpperInvariant() + (fading ? "" : dots);
 				var size = g.MeasureString(status.ToUpperInvariant() + "...", font);
 				g.DrawString(text, font, brush, (W - size.Width) / 2, y0);
-				y0 += size.Height + 10;
+				y0 += size.Height + H * 0.012f;
 			}
-			// the steps as a bar of five segments, the current one sweeping
-			float seg = barWidth / STEPS.Length, h = Math.Max(4f, H / 220f);
-			for (int i = 0; i < STEPS.Length; i++) {
-				var rect = new RectangleF(barX + i * seg + 3, y0, seg - 6, h);
-				using (var back = new SolidBrush(Color.FromArgb(a / 5, Logo.AMBER))) g.FillRectangle(back, rect);
-				if (i < step || fading) using (var full = new SolidBrush(Color.FromArgb(a, Logo.AMBER))) g.FillRectangle(full, rect);
-				else if (i == step) {
-					float p = (t * 0.6f) % 1f;
-					using (var lit = new LinearGradientBrush(new RectangleF(rect.X - 1, rect.Y, rect.Width + 2, rect.Height), Color.Transparent, Color.Transparent, 0f)) {
-						var blend = new ColorBlend(3) { Colors = new[] { Color.FromArgb(0, Logo.AMBER), Color.FromArgb(a, Logo.AMBER), Color.FromArgb(0, Logo.AMBER) }, Positions = new[] { 0f, Math.Max(0.01f, Math.Min(0.99f, p)), 1f } };
-						lit.InterpolationColors = blend;
-						g.FillRectangle(lit, rect);
+
+			// the steps: a thin track that fills as the start goes on, a node per step and its name under it
+			float track = Math.Max(3f, H / 300f), node = Math.Max(9f, H / 95f);
+			float done = fading ? STEPS.Length - 1 : Math.Min(step + 0.5f + 0.4f * (float)Math.Sin(t * 2.2) * 0.25f, STEPS.Length - 1);
+			float fillTo = barX + barWidth * done / (STEPS.Length - 1);
+			using (var back = new SolidBrush(Color.FromArgb(a / 6, Logo.PAPER))) g.FillRectangle(back, barX, y0 + node / 2 - track / 2, barWidth, track);
+			using (var fill = new LinearGradientBrush(new RectangleF(barX - 1, y0, Math.Max(2, fillTo - barX + 2), node), Color.FromArgb(a / 3, Logo.AMBER), Color.FromArgb(a, Logo.AMBER), 0f))
+				g.FillRectangle(fill, barX, y0 + node / 2 - track / 2, Math.Max(0, fillTo - barX), track);
+			using (var glow = new SolidBrush(Color.FromArgb(a / 4, Logo.AMBER))) g.FillEllipse(glow, fillTo - node, y0 + node / 2 - node, node * 2, node * 2);
+			using (var label = new Font("Segoe UI Semibold", Math.Max(7.5f, H / 125f)))
+				for (int i = 0; i < STEPS.Length; i++) {
+					float cx = barX + barWidth * i / (STEPS.Length - 1);
+					bool past = i < step || fading, now = i == step && !fading;
+					var c = past || now ? Logo.AMBER : Color.FromArgb(70, 76, 90);
+					using (var ring = new Pen(Color.FromArgb(a, c), Math.Max(1.5f, node / 6)))
+					using (var inner = new SolidBrush(Color.FromArgb(a, past ? Logo.AMBER : Logo.INK))) {
+						g.FillEllipse(inner, cx - node / 2, y0, node, node);
+						g.DrawEllipse(ring, cx - node / 2, y0, node, node);
 					}
+					if (now) {
+						float pulse = (t * 1.2f) % 1f, r = node * (0.6f + pulse);
+						using (var halo = new Pen(Color.FromArgb((int)(a * (1 - pulse) * 0.8f), Logo.AMBER), 1.5f)) g.DrawEllipse(halo, cx - r, y0 + node / 2 - r, r * 2, r * 2);
+					}
+					var name = LABELS[i];
+					var ls = g.MeasureString(name, label);
+					using (var brush = new SolidBrush(Color.FromArgb(now ? a : past ? a * 7 / 10 : a * 4 / 10, now ? Logo.AMBER : Logo.PAPER)))
+						g.DrawString(name, label, brush, cx - ls.Width / 2, y0 + node + H * 0.008f);
+				}
+			y0 += node + H * 0.05f;
+
+			// what to expect, and anything the launcher adds
+			using (var font = new Font("Segoe UI", Math.Max(9.5f, H / 88f)))
+			using (var brush = new SolidBrush(Color.FromArgb(a * 7 / 10, Logo.PAPER))) {
+				foreach (var line in new[] { a_note, detail }) {
+					if (string.IsNullOrEmpty(line)) continue;
+					var ls = g.MeasureString(line, font);
+					g.DrawString(line, font, brush, (W - ls.Width) / 2, y0);
+					y0 += ls.Height + 4;
 				}
 			}
-			y0 += h + 14;
-			using (var font = new Font("Segoe UI", Math.Max(9.5f, H / 90f)))
-			using (var brush = new SolidBrush(Color.FromArgb(a * 6 / 10, Logo.PAPER))) {
-				if (detail.Length > 0) { var s = g.MeasureString(detail, font); g.DrawString(detail, font, brush, (W - s.Width) / 2, y0); }
-				var tip = a_canHide && !fading ? "Taking long? Click anywhere to hide this screen: the game goes on behind it." : "TIP   " + TIPS[(int)(t / 7) % TIPS.Length];
-				var ts = g.MeasureString(tip, font);
-				g.DrawString(tip, font, brush, (W - ts.Width) / 2, H - ts.Height - H * 0.06f);
+
+			// the tip bar: a panel at the bottom with an amber TIP badge, the tips fading one into the next, and a dot per tip
+			float pw = Math.Min(W * 0.62f, 1040f), ph = Math.Max(44f, H / 18f), px = (W - pw) / 2, py = H - ph - H * 0.055f;
+			using (var panel = MainForm.Rounded(Rectangle.Round(new RectangleF(px, py, pw, ph)), (int)(ph / 2)))
+			using (var fill = new SolidBrush(Color.FromArgb(a * 85 / 100, 20, 24, 32)))
+			using (var edge = new Pen(Color.FromArgb(a / 3, Logo.AMBER), 1f)) { g.FillPath(fill, panel); g.DrawPath(edge, panel); }
+			using (var badgeFont = new Font("Segoe UI Black", Math.Max(8f, ph / 4.4f)))
+			using (var tipFont = new Font("Segoe UI", Math.Max(9.5f, ph / 3.3f))) {
+				string badge = a_canHide && !fading ? "TAKING LONG?" : "TIP";
+				var bs = g.MeasureString(badge, badgeFont);
+				float bw = bs.Width + ph * 0.5f, bh = ph * 0.52f, bx = px + ph * 0.3f, by = py + (ph - bh) / 2;
+				using (var pill = MainForm.Rounded(Rectangle.Round(new RectangleF(bx, by, bw, bh)), (int)(bh / 2)))
+				using (var amber = new SolidBrush(Color.FromArgb(a, Logo.AMBER))) g.FillPath(amber, pill);
+				using (var ink = new SolidBrush(Color.FromArgb(a, Logo.INK))) g.DrawString(badge, badgeFont, ink, bx + (bw - bs.Width) / 2, by + (bh - bs.Height) / 2);
+				const float EACH = 7f;
+				int index = (int)(t / EACH) % TIPS.Length;
+				float into = t % EACH, fade = Math.Min(Logo.Clamp(into / 0.6f), Logo.Clamp((EACH - into) / 0.6f));
+				string text = a_canHide && !fading ? "Click anywhere to hide this screen. The game keeps loading behind it." : TIPS[index];
+				if (a_canHide && !fading) fade = 1;
+				float textX = bx + bw + ph * 0.35f, dotsW = TIPS.Length * ph * 0.22f;
+				var ts = g.MeasureString(text, tipFont);
+				using (var brush = new SolidBrush(Color.FromArgb((int)(a * fade * 0.9f), Logo.PAPER)))
+				using (var clip = new Region(new RectangleF(textX, py, pw - (textX - px) - dotsW - ph * 0.5f, ph))) {
+					var state = g.Save();
+					g.Clip = clip;
+					g.DrawString(text, tipFont, brush, textX, py + (ph - ts.Height) / 2);
+					g.Restore(state);
+				}
+				for (int i = 0; i < TIPS.Length; i++) {
+					float d = ph * 0.11f, dx = px + pw - ph * 0.45f - dotsW + i * ph * 0.22f, dy = py + ph / 2 - d / 2;
+					using (var dot = new SolidBrush(Color.FromArgb(i == index ? a : a / 4, i == index ? Logo.AMBER : Logo.PAPER))) g.FillEllipse(dot, dx, dy, d, d);
+				}
 			}
 		}
 

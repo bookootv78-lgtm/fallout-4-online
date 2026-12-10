@@ -177,6 +177,10 @@ public:
 		// restarts, until they let them go (or the companion died and a reset came). Kept in this file. Empty = upstream's
 		// rule (held 5 minutes for a player who left).
 		std::string companionsFile;
+		// A companion that dies, or lies down this long (not helped up), while someone's is lost to them for good: they can
+		// never recruit them again, and nobody can until the daily reset. 0 = off (a death alone does nothing special).
+		// Needs companionsFile.
+		std::chrono::seconds companionFallAfter{ 0 };
 		// Players joining and leaving, one line each ("<time> join|leave <name> <online>/<max>"), for the Discord bridge
 		// (tools/home-server/discord-bridge.ps1). Empty = none.
 		std::string eventsFile;
