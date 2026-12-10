@@ -15,8 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: "48460333314"
-      TAG: dll-server-characters-8826e6c
+      RUN_ID: "48465209642"
+      TAG: dll-server-characters-a98bd68
     steps:
       - name: Fetch the artifact
         run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-online-server-characters -D out && ls -la out
