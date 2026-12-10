@@ -123,7 +123,7 @@ jobs:
   # session that can't reach the artifact store) can fetch the plugin, server and bot. Replaced on every build.
   autotest-release:
     needs: build
-    if: always() && github.actor == github.repository_owner && startsWith(github.ref_name, 'test/')
+    if: ${{ !cancelled() && github.actor == github.repository_owner && startsWith(github.ref_name, 'test/') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
