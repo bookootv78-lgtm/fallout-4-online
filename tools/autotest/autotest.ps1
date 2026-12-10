@@ -2,7 +2,10 @@
 #
 #   RUN-AUTOTEST.cmd                     (double-click; it runs this)
 #   powershell -ExecutionPolicy Bypass -File autotest.ps1 [-Root <Fallout 4 Online folder>] [-LiveServer] [-NoGame] [-NoSoak]
-#                                         [-WorldMinutes 6] [-StaySeconds 20] [-KeepGame]
+#                                         [-WorldMinutes 6] [-StaySeconds 20] [-KeepGame] [-Dll <a build's F4Multiplayer.dll>]
+#
+# -Dll tests a build without installing it: that F4Multiplayer.dll replaces the installed one for this run only, and the
+# installed one is put back byte for byte at the end. tests\bin\F4Multiplayer.dll is used this way when it is there.
 #
 # The player in the game is "Real Tester"; the fake players (F4MPBot) are "Fake Tester 1", "Fake Tester 2"...
 # By default the game joins a private test server this script starts on this PC (127.0.0.1, port 7862, nobody else can
@@ -41,7 +44,8 @@ param(
 	[switch]$NoSoak,
 	[int]$WorldMinutes = 6,
 	[int]$StaySeconds = 20,
-	[switch]$KeepGame
+	[switch]$KeepGame,
+	[string]$Dll = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -77,6 +81,7 @@ New-Item -ItemType Directory -Force $outDir | Out-Null
 $bin = @((Join-Path $PSScriptRoot 'bin'), (Join-Path $Root 'tests\bin')) |
 	Where-Object { (Test-Path (Join-Path $_ 'F4MPServer.exe')) -and (Test-Path (Join-Path $_ 'F4MPBot.exe')) } | Select-Object -First 1
 $testPort = 7862
+if (-not $Dll -and $bin -and (Test-Path (Join-Path $bin 'F4Multiplayer.dll'))) { $Dll = Join-Path $bin 'F4Multiplayer.dll' }
 $useTestServer = -not $LiveServer -and [bool]$bin
 
 # ---- checks ----
@@ -195,6 +200,12 @@ try {
 		if ($results | Where-Object { $_.state -eq 'FAIL' }) { throw 'preflight failed' }
 
 		# ---- 2. for this run only ----
+		if ($Dll) {
+			$Dll = (Resolve-Path $Dll).Path
+			Save-File $pluginDll
+			Copy-Item $Dll $pluginDll -Force
+			Note "testing the build $Dll ($((Get-Item $Dll).Length) bytes) in place of the installed plugin, for this run only"
+		}
 		Save-File $modIni
 		Set-IniKeys $modIni @{ bDevChannel = 'true'; sPlayerName = 'Real Tester' }
 		# Papyrus (the game's script engine) logs its errors for this run. The keys go in [Papyrus] of the profile's custom ini.
