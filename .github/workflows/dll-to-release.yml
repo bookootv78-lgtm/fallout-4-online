@@ -15,8 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: "48448743683"
-      TAG: dll-straight-in-8f72961
+      RUN_ID: "48453398858"
+      TAG: dll-straight-in-15bdc5b
     steps:
       - name: Fetch the artifact
         run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-launcher-straight-in -D out && ls -la out
