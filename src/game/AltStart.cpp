@@ -31,6 +31,7 @@ namespace AltStart
 		constexpr std::uint32_t VAULT_SUIT = 0x0001EED7;         // Vault 111 jumpsuit
 		constexpr std::uint32_t PIPBOY = 0x00021B3B;
 		constexpr auto          GRACE = 30s;
+		constexpr std::string_view MARKET_CELL = "coc DiamondCityOrigin";  // inside Diamond City's walls, at the market
 		constexpr auto          SETTLE = 3s;   // in the world this long before anything is done
 		constexpr auto          MENU_WAIT = 8s;  // a menu asked for that never opens is let go after this
 
@@ -443,8 +444,28 @@ namespace AltStart
 		// The player stands outside in Diamond City's land (within about 80 m of its marker): read from the player's own cell
 		// and position, never from a timer or a flag of ours. An interior (the pre-war house, a vault) and the pre-war
 		// worldspace never count.
+		// Inside the walls: the market's own worldspace, told by its name (as the location's marker is). The start and
+		// every respawn go there, not to the gate outside: mic's level 1 character was killed at the gate 4 to 6 s after
+		// each grace period ended (two different attackers, in the log's "what the down found").
+		bool InMarket()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto cell = player ? player->GetParentCell() : nullptr;
+			const auto world = cell && !cell->IsInterior() ? cell->worldSpace : nullptr;
+			return world && SameName(RE::TESFullName::GetFullName(*world), "Diamond City");
+		}
+
+		// The market could not be reached by its cell's name (two tries): the gate outside is the start, as it was.
+		bool marketFailed = false;
+
 		bool AtDiamondCity()
 		{
+			if (InMarket()) {
+				return true;
+			}
+			if (!marketFailed) {
+				return false;
+			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto world = WorldspaceOf(player);
 			if (!player || !world || world == PREWAR_WORLDSPACE) {
@@ -469,7 +490,13 @@ namespace AltStart
 			lastMove = Clock::now();
 			REX::INFO("AltStart: moving to Diamond City (try {}); the player is now in {}", tries, WhereIs());
 			StopIntroQuests();
-			if (const auto marker = DiamondCityMarker()) {
+			if (!marketFailed && tries > 2) {
+				marketFailed = true;
+				REX::WARN("AltStart: the market was not reached by its cell's name in {} tries: the gate outside is the start", tries - 1);
+			}
+			if (!marketFailed) {
+				Run(std::string{ MARKET_CELL });
+			} else if (const auto marker = DiamondCityMarker()) {
 				Run(std::format("player.moveto {:08X}", marker->GetFormID()));
 			} else {
 				REX::WARN("AltStart: Diamond City's marker was not found: trying its cell by name");
@@ -920,6 +947,29 @@ namespace AltStart
 		}
 		REX::INFO("AltStart: a respawn: unhittable for the grace period");
 		StartGrace();
+	}
+
+	bool MoveToStart()
+	{
+		if (!marketFailed) {
+			REX::INFO("AltStart: to the market inside Diamond City; the player is now in {}", WhereIs());
+			Run(std::string{ MARKET_CELL });
+			return true;
+		}
+		if (const auto marker = DiamondCityMarker()) {
+			REX::INFO("AltStart: to Diamond City's gate ({:08X}); the player is now in {}", marker->GetFormID(), WhereIs());
+			Run(std::format("player.moveto {:08X}", marker->GetFormID()));
+			return true;
+		}
+		return false;
+	}
+
+	void StartNotReached()
+	{
+		if (!marketFailed) {
+			marketFailed = true;
+			REX::WARN("AltStart: the market was not reached by its cell's name: the gate outside is the start from now");
+		}
 	}
 
 	std::uint32_t StartMarker()

@@ -1135,9 +1135,8 @@ namespace Downed
 			// then the move (below, once it says so).
 			if (DeathPenalty::Active()) {
 				DeathPenalty::Begin();
-			} else if (const auto marker = AltStart::StartMarker()) {
-				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", marker).c_str());
-				REX::INFO("Downed: respawned: health restored, moved to Diamond City ({:08X})", marker);
+			} else if (AltStart::MoveToStart()) {
+				REX::INFO("Downed: respawned: health restored, moved to Diamond City");
 				respawnMoveCheck = now + std::chrono::seconds(3);
 				respawnMoves = 1;
 			} else {
@@ -1149,9 +1148,8 @@ namespace Downed
 		}
 		if (DeathPenalty::MoveDue()) {
 			AltStart::Protect();  // the grace period again, for the arrival
-			if (const auto marker = AltStart::StartMarker()) {
-				RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", marker).c_str());
-				REX::INFO("Downed: died: moved to Diamond City ({:08X})", marker);
+			if (AltStart::MoveToStart()) {
+				REX::INFO("Downed: died: moved to Diamond City");
 				respawnMoveCheck = now + std::chrono::seconds(3);
 				respawnMoves = 1;
 			} else {
@@ -1162,10 +1160,13 @@ namespace Downed
 		// The move did not take (made under a message box, the first one left mic where they fell): made again, 3 times at most.
 		if (respawnMoveCheck && now >= *respawnMoveCheck && !Hud::LoadingScreenUp()) {
 			respawnMoveCheck.reset();
-			if (const auto marker = AltStart::StartMarker(); marker && !AltStart::AtStart() && self.Now() == DownRules::Self::Phase::kUp) {
+			if (!AltStart::AtStart() && self.Now() == DownRules::Self::Phase::kUp) {
 				if (respawnMoves < 3) {
 					++respawnMoves;
-					RE::Console::ExecuteCommand(std::format("player.moveto {:08X}", marker).c_str());
+					if (respawnMoves == 3) {
+						AltStart::StartNotReached();  // two moves to the market did not take: the last one goes to the gate
+					}
+					AltStart::MoveToStart();
 					REX::WARN("Downed: still not in Diamond City 3 s after the respawn's move: moving again (move {})", respawnMoves);
 					respawnMoveCheck = now + std::chrono::seconds(3);
 				} else {

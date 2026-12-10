@@ -23,6 +23,10 @@ namespace AltStart
 	void OnWelcome(std::uint32_t a_hostId);
 
 	// Diamond City's map marker reference (where everyone starts and where a respawn puts you), or 0 if not found.
+	// Moves our player to the start: the market inside Diamond City, or the gate outside once the market could not be
+	// reached. False: nowhere to move to. StartNotReached: a caller's moves there did not take; the gate from now.
+	bool MoveToStart();
+	void StartNotReached();
 	[[nodiscard]] std::uint32_t StartMarker();
 
 	// Whether our player stands at the start (Diamond City), and the grace period (unhittable for 30 s) begun again:
