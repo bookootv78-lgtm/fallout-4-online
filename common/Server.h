@@ -1,7 +1,7 @@
 #pragma once
 
-#include "OnlineExtras.h"
 #include "ModRules.h"
+#include "OnlineExtras.h"
 #include "Protocol.h"
 #include "Transport.h"
 
