@@ -2,10 +2,11 @@
 
 Fallout 4 Online is a fork of F4Multiplayer by Jolley71717 (GPL-3.0).
 
-Upstream: https://github.com/Jolley71717/F4Multiplayer (commit 754ae482697b25498eea232753e0e80939e02270, version 0.29.9)
+Upstream: https://github.com/Jolley71717/F4Multiplayer, merged up to commit 5339cd9189 (version 0.29.10 plus upstream's
+fixes of 2026-12-09). The fork first branched from commit 754ae482697b25498eea232753e0e80939e02270 (version 0.29.9).
 
 **This is a modified version.** Fallout 4 Online changed the files listed below, starting with v0.2.0. Everything
-else is the upstream source as of that commit. All of the original LICENSE (GPL-3.0), EXCEPTIONS and credit files
+else is the upstream source as of the commit it was last merged up to. All of the original LICENSE (GPL-3.0), EXCEPTIONS and credit files
 are kept unchanged. All changes are released under the same GPL-3.0 (with the upstream EXCEPTIONS).
 
 Every changed file compared with upstream 0.29.9 (as of the code health pass after Fallout 4 Online v0.4.5):
@@ -22,7 +23,8 @@ Every changed file compared with upstream 0.29.9 (as of the code health pass aft
   `src/game/OpenMenus.h`, `tests/ProtocolSamples.h`, `tests/TextTests.cpp`, `tests/HostControlsTests.cpp`,
   `tests/SessionRulesTests.cpp`, `tests/UiSettingsRowsTests.cpp`.
 
-You can see the exact changes with `git diff 754ae482 HEAD`. Each version is also tagged (`v0.3.1-online` to
+You can see the exact changes with `git diff upstream/main HEAD` (upstream/main at 5339cd9189), or the changes up
+to the 0.29.10 merge with `git diff 754ae482 HEAD`. Each version is also tagged (`v0.3.1-online` to
 `v0.4.3-online`).
 
 ## Changes in Fallout 4 Online v0.2.0
@@ -87,3 +89,19 @@ installer/Fallout4Online-Setup.nsi. src/game/Extras.cpp: /preset (a host's rule 
 rules when the game plays on the server (new text key extras.preset_server in src/TextEnglish.h, dist/lang/en.txt,
 dist/lang/en-gb.txt and tests/TextTests.cpp). F4Multiplayer's hosting and joining code stays in the source: the
 server and the networking are built on it, and the launcher's game just doesn't offer it.
+
+## Upstream F4Multiplayer 0.29.10 merged (Fallout 4 Online v0.4.9)
+
+F4Multiplayer 0.29.10 (2026-12-08) and the fixes upstream merged on 2026-12-09 were merged in unchanged, by
+Jolley71717 and F4Multiplayer's contributors (GPL-3.0): server-side checks against modified clients (shared kill XP,
+quest completions and terminal choices, the session clock, takes from containers another player built, remote
+explosions, locks and equipment removal, companion claims), a per-settlement build share (`--max-share`), smoother
+stand-in movement at ledges and after jumps, and armor-mod and armor-only outfit fixes on stand-ins. Every fork
+feature (chat, trading, fast start, Downed/respawn, extras, launcher) is kept. Where both changed the same lines: src/game/Companions.cpp (a fallen companion's notice
+comes at the refusal, the owner's at the dismissal), common/Server.cpp (--server-clock first, else upstream's clock pace;
+upstream's kill credit and the fork's leaderboard both count a kill; the console's say and clock both kept). The
+protocol version is now 0.29.10, which still joins 0.29.x.
+
+Ideas looked at, no code copied: Skyrim Together Reborn 1.8.4 (TiltedEvolution, GPL-3.0) fixes for clicks leaking
+through unpaused menus, a leaked ExtraDataList lock and a server switch that turns typed console commands off.
+
