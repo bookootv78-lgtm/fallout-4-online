@@ -136,6 +136,15 @@ namespace Karma
 	inline constexpr int           SAW_MURDER_COST = 25;   // good-natured followers only
 	inline constexpr std::size_t   MAX_WITNESSES = 16;
 	inline constexpr std::size_t   MAX_PENDING = 1000;     // deeds waiting to be told, server-wide
+	inline constexpr std::size_t   MAX_PENDING_PER_PLAYER = 40;  // of one player's: a game can't crowd out the others' (its oldest goes)
+	inline constexpr std::size_t   MAX_NAMES = 500;        // places with a name
+	inline constexpr std::size_t   MAX_HOMES = 200;
+	inline constexpr std::size_t   MAX_DEAD = 20000;
+	inline constexpr std::size_t   MAX_PAIRS = 5000;       // player-follower pairs kept (loyalty, grudges, memories)
+	// Loyalty a follower can gain from the game's affinity reports in AFFINITY_WINDOW (losses aren't limited: a game
+	// lying about them only hurts its own player).
+	inline constexpr int           AFFINITY_GAIN_CAP = 10;
+	inline constexpr Unix          AFFINITY_WINDOW = 10 * 60;
 	inline constexpr std::size_t   MAX_HEARD_PER_PLAYER = 300;
 	inline constexpr std::size_t   MAX_MEMORIES = 50;      // per player and follower
 	inline constexpr std::size_t   MAX_NAME = 40;
@@ -236,11 +245,14 @@ namespace Karma
 					clean.push_back(static_cast<char>(c));
 				}
 			}
-			if (!clean.empty() && names.size() < 2000) {
+			// Only an unnamed place: a game can't rename one another game named.
+			if (!clean.empty() && names.size() < MAX_NAMES && !names.contains(a_community)) {
 				names[a_community] = std::move(clean);
 				dirty = true;
 			}
 		}
+
+		[[nodiscard]] bool Named(std::uint32_t a_community) const { return names.contains(a_community); }
 
 		[[nodiscard]] std::string CommunityName(std::uint32_t a_community) const
 		{
@@ -272,8 +284,15 @@ namespace Karma
 			if (a_witnesses.size() > MAX_WITNESSES) {
 				a_witnesses.resize(MAX_WITNESSES);
 			}
-			if (a_witnesses.empty() || a_community == 0 || pending.size() >= MAX_PENDING) {
+			if (a_witnesses.empty() || a_community == 0) {
 				return quits;  // nobody saw it (or nobody to tell): nobody will know
+			}
+			// One player's untold deeds are capped on their own (their oldest goes), so no game fills the book for others.
+			const auto mine = std::ranges::count_if(pending, [&](const Pending& a_deed) { return a_deed.identity == a_identity; });
+			if (static_cast<std::size_t>(mine) >= MAX_PENDING_PER_PLAYER) {
+				pending.erase(std::ranges::find_if(pending, [&](const Pending& a_deed) { return a_deed.identity == a_identity; }));
+			} else if (pending.size() >= MAX_PENDING) {
+				return quits;
 			}
 			pending.push_back({ a_identity, a_act, a_community, a_now, std::move(a_witnesses) });
 			dirty = true;
@@ -286,7 +305,7 @@ namespace Karma
 			if (a_refId == 0) {
 				return;
 			}
-			if (dead.insert(a_refId).second && dead.size() > 20000) {
+			if (dead.insert(a_refId).second && dead.size() > MAX_DEAD) {
 				dead.erase(dead.begin());
 			}
 			for (auto& deed : pending) {
@@ -327,6 +346,13 @@ namespace Karma
 						dirty = true;
 					}
 				}
+				std::erase_if(heard, [](const auto& a_entry) { return a_entry.second.empty(); });
+				if (std::erase_if(spurned, [&](const auto& a_entry) { return a_now >= a_entry.second; }) != 0) {
+					dirty = true;
+				}
+				std::erase_if(gains, [&](const auto& a_entry) { return a_now - a_entry.second.since >= AFFINITY_WINDOW; });
+				// Loyalty back at the start is the same as none kept.
+				std::erase_if(loyalty, [](const auto& a_entry) { return a_entry.second == LOYALTY_START; });
 			}
 			return told;
 		}
@@ -385,10 +411,19 @@ namespace Karma
 		}
 
 		// The game's own affinity for the follower moved by a_delta (likes and dislikes: only for what they saw).
-		std::vector<Quit> Affinity(std::uint64_t a_identity, std::uint32_t a_companion, int a_delta)
+		std::vector<Quit> Affinity(std::uint64_t a_identity, std::uint32_t a_companion, int a_delta, Unix a_now)
 		{
 			std::vector<Quit> quits;
-			Change(a_identity, a_companion, std::clamp(a_delta / 5, -10, 10), quits);
+			int               change = std::clamp(a_delta / 5, -10, 10);
+			if (change > 0) {
+				auto& gain = gains[{ a_identity, a_companion }];
+				if (a_now - gain.since >= AFFINITY_WINDOW) {
+					gain = { a_now, 0 };
+				}
+				change = (std::min)(change, AFFINITY_GAIN_CAP - gain.gained);
+				gain.gained += (std::max)(change, 0);
+			}
+			Change(a_identity, a_companion, change, quits);
 			return quits;
 		}
 
@@ -411,7 +446,7 @@ namespace Karma
 		// Where a follower was recruited (the first time we hear of it): where they go back to and talk if they quit.
 		void Recruited(std::uint32_t a_companion, std::uint32_t a_community)
 		{
-			if (a_companion != 0 && a_community != 0 && !homes.contains(a_companion) && homes.size() < 1000) {
+			if (a_companion != 0 && a_community != 0 && !homes.contains(a_companion) && homes.size() < MAX_HOMES) {
 				homes[a_companion] = a_community;
 				dirty = true;
 			}
@@ -432,7 +467,9 @@ namespace Karma
 			if (const auto it = spurned.find({ a_identity, a_companion }); it != spurned.end() && a_now < it->second) {
 				return Refusal::kSpurned;
 			}
-			if (GoodNatured(a_companion) && a_community != 0 && Standing(a_identity, a_community, a_now) >= Tier::kDistrusted) {
+			// Where the player says they are, and where the follower comes from (a game can't dodge it by naming a clean place).
+			if (GoodNatured(a_companion) && ((a_community != 0 && Standing(a_identity, a_community, a_now) >= Tier::kDistrusted) ||
+												(HomeOf(a_companion) != 0 && Standing(a_identity, HomeOf(a_companion), a_now) >= Tier::kDistrusted))) {
 				return Refusal::kHeard;
 			}
 			return Refusal::kNone;
@@ -471,6 +508,7 @@ namespace Karma
 			std::erase_if(loyalty, [&](const auto& a_entry) { return a_entry.first.first == a_identity; });
 			std::erase_if(memories, [&](const auto& a_entry) { return a_entry.first.first == a_identity; });
 			std::erase_if(spurned, [&](const auto& a_entry) { return a_entry.first.first == a_identity; });
+			std::erase_if(gains, [&](const auto& a_entry) { return a_entry.first.first == a_identity; });
 			dirty = true;
 		}
 
@@ -553,7 +591,9 @@ namespace Karma
 				switch (kind) {
 				case 'h':
 					if (const auto id = hex(0), place = hex(1); id && place && actAt(2) && dec(3) && dec(4) && (*dec(3) == 1 || *dec(3) == 2)) {
-						heard[*id].push_back({ static_cast<std::uint32_t>(*place), *actAt(2), static_cast<Level>(*dec(3)), *dec(4) });
+						if (auto& list = heard[*id]; list.size() < MAX_HEARD_PER_PLAYER) {
+							list.push_back({ static_cast<std::uint32_t>(*place), *actAt(2), static_cast<Level>(*dec(3)), *dec(4) });
+						}
 					}
 					break;
 				case 'd':
@@ -585,12 +625,12 @@ namespace Karma
 					}
 					break;
 				case 'c':
-					if (const auto companion = hex(0), home = hex(1); companion && home) {
+					if (const auto companion = hex(0), home = hex(1); companion && home && homes.size() < MAX_HOMES) {
 						homes[static_cast<std::uint32_t>(*companion)] = static_cast<std::uint32_t>(*home);
 					}
 					break;
 				case 'x':
-					if (const auto ref = hex(0)) {
+					if (const auto ref = hex(0); ref && dead.size() < MAX_DEAD) {
 						dead.insert(static_cast<std::uint32_t>(*ref));
 					}
 					break;
@@ -651,6 +691,9 @@ namespace Karma
 
 		void Remember(std::uint64_t a_identity, std::uint32_t a_companion, Act a_act, Unix a_now)
 		{
+			if (!memories.contains({ a_identity, a_companion }) && memories.size() >= MAX_PAIRS) {
+				return;
+			}
 			auto& list = memories[{ a_identity, a_companion }];
 			if (list.size() >= MAX_MEMORIES) {
 				list.erase(list.begin());
@@ -662,6 +705,9 @@ namespace Karma
 		void Change(std::uint64_t a_identity, std::uint32_t a_companion, int a_delta, std::vector<Quit>& a_quits)
 		{
 			if (a_identity == 0 || a_companion == 0 || a_delta == 0) {
+				return;
+			}
+			if (!loyalty.contains({ a_identity, a_companion }) && loyalty.size() >= MAX_PAIRS) {
 				return;
 			}
 			auto [it, added] = loyalty.try_emplace({ a_identity, a_companion }, LOYALTY_START);
@@ -679,6 +725,12 @@ namespace Karma
 		std::map<Key, int>                          loyalty;
 		std::map<Key, std::vector<Memory>>          memories;
 		std::map<Key, Unix>                         spurned;
+		struct Gain
+		{
+			Unix since = 0;
+			int  gained = 0;
+		};
+		std::map<Key, Gain>                         gains;  // not saved: a restart starts each window over
 		std::map<std::uint32_t, std::uint32_t>      homes;
 		std::set<std::uint32_t>                     dead;
 		Unix                                        lastForget = 0;

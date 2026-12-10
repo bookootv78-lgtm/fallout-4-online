@@ -172,9 +172,9 @@ TEST("karma: staying with a downed follower and the game's own affinity move loy
 	Karma::Book book;
 	book.StoodBy(ALICE, PIPER);
 	CHECK(book.Loyalty(ALICE, PIPER) == Karma::LOYALTY_START + Karma::STOOD_BY_GAIN);
-	(void)book.Affinity(ALICE, PIPER, -35);
+	(void)book.Affinity(ALICE, PIPER, -35, T0);
 	CHECK(book.Loyalty(ALICE, PIPER) == Karma::LOYALTY_START + Karma::STOOD_BY_GAIN - 7);
-	(void)book.Affinity(ALICE, PIPER, -1000);  // one report moves it 10 at most
+	(void)book.Affinity(ALICE, PIPER, -1000, T0);  // one report moves it 10 at most
 	CHECK(book.Loyalty(ALICE, PIPER) == Karma::LOYALTY_START + Karma::STOOD_BY_GAIN - 17);
 }
 
@@ -326,8 +326,51 @@ TEST("karma in the server: \"!kr dead\" wipes what people know of that player")
 	f.HoldClock();
 	JoinAs(f, 1, "Alice", ALICE);
 	Say(f, 1, "!kr hi");
+	Say(f, 1, "!kr dead");  // never seen down: a game can't wipe its name at will
+	Sync(f, 1);
+	CHECK(f.LoggedSoon("server: player 1 says they died, but wasn't seen down: karma kept"));
+	Protocol::PlayerStatus status;
+	status.level = 10;
+	status.downed = true;
+	f.fake->Deliver(1, Protocol::Encode(status, MT::kReportStatus));
 	Say(f, 1, "!kr dead");
 	Sync(f, 1);
 	CHECK(f.LoggedSoon("server: player 1 died: karma starts over, nobody knows them now"));
+	f.Advance(11s);
+	Say(f, 1, "!kr dead");  // once per down
+	Sync(f, 1);
+	CHECK(f.LoggedTimes("says they died, but wasn't seen down") == 2);
 	CHECK(AnyHas(ServerLines(Received(f, 1)), std::format("{}ok", Karma::MARK)));
+}
+
+TEST("karma: a game can't cheat its reports: no renaming places, capped loyalty gains, its own deeds capped, and a follower's home counts")
+{
+	Karma::Book book;
+	book.NameCommunity(DIAMOND_CITY, "Diamond City");
+	book.NameCommunity(DIAMOND_CITY, "Somewhere Else");
+	CHECK(book.CommunityName(DIAMOND_CITY) == "Diamond City");
+
+	// Affinity gains: 10 loyalty per window at most; losses aren't limited.
+	for (int i = 0; i < 5; ++i) {
+		(void)book.Affinity(ALICE, CAIT, 1000, T0 + i);
+	}
+	CHECK(book.Loyalty(ALICE, CAIT) == Karma::LOYALTY_START + Karma::AFFINITY_GAIN_CAP);
+	(void)book.Affinity(ALICE, CAIT, 1000, T0 + Karma::AFFINITY_WINDOW);
+	CHECK(book.Loyalty(ALICE, CAIT) == Karma::LOYALTY_START + 2 * Karma::AFFINITY_GAIN_CAP);
+	(void)book.Affinity(ALICE, CAIT, -1000, T0 + Karma::AFFINITY_WINDOW + 1);
+	CHECK(book.Loyalty(ALICE, CAIT) == Karma::LOYALTY_START + 2 * Karma::AFFINITY_GAIN_CAP - 10);
+
+	// One player's untold deeds are capped on their own: Bob's still get in.
+	for (std::size_t i = 0; i < Karma::MAX_PENDING_PER_PLAYER + 10; ++i) {
+		(void)book.Deed(ALICE, Karma::Act::kAssault, VICTIM, GOODNEIGHBOR, { 0x100 + static_cast<std::uint32_t>(i) }, {}, T0);
+	}
+	CHECK(book.PendingCount() == Karma::MAX_PENDING_PER_PLAYER);
+	(void)book.Deed(BOB, Karma::Act::kAssault, VICTIM, GOODNEIGHBOR, { 0x1 }, {}, T0);
+	CHECK(book.PendingCount() == Karma::MAX_PENDING_PER_PLAYER + 1);
+
+	// Saying you're somewhere clean doesn't fool a follower whose home town distrusts you.
+	book.Recruited(PIPER, DIAMOND_CITY);
+	(void)book.Deed(ALICE, Karma::Act::kMurder, VICTIM, DIAMOND_CITY, { 0x1, 0x2 }, {}, T0 + Karma::DAY);
+	book.Tick(T0 + Karma::DAY + 20 * Karma::MINUTE);
+	CHECK(book.CanRecruit(ALICE, PIPER, 0x00ABCDEF, T0 + Karma::DAY + 20 * Karma::MINUTE) == Karma::Refusal::kHeard);
 }

@@ -396,6 +396,8 @@ namespace
 		bool                       karmaClient = false;    // Fallout 4 Online: their game reports deeds and reads karma lines ("!kr hi")
 		std::uint32_t              karmaPlace = 0;         // the community their game says they are in ("!kr at"; Karma::Book)
 		std::uint8_t               karmaTierSent = 0xFF;   // the standing there they were last told
+		Clock::time_point          karmaDownAt{};          // when the server last saw them down: "!kr dead" counts only after one
+		std::uint32_t              karmaNamed = 0;         // places they named this run (Karma::Book::NameCommunity)
 		std::vector<std::string>   plugins;        // their game's plugins, from their hello: whether it can hold an item put in storage it keeps
 		// Their plugins against the session's table (sessionTableVersion), made once for storage they keep (handleContainer).
 		std::optional<FormIds::Mapper> storageMapper;
@@ -1210,6 +1212,9 @@ void Server::Run()
 
 	const auto resetWorld = [&] {
 		deadActors.clear();
+		if (karmaOn) {
+			karma.Reset();  // Fallout 4 Online: the dead are back, knowing nothing
+		}
 		healable.clear();
 		hostDeaths.clear();
 		containerChanges.clear();
@@ -5561,6 +5566,9 @@ void Server::Run()
 			}
 		}
 		a_player.status = *status;
+		if (status->downed) {
+			a_player.karmaDownAt = Clock::now();  // Fallout 4 Online karma: a death ("!kr dead") follows a down
+		}
 		broadcast(Protocol::Encode(*status, Protocol::MessageType::kPlayerStatus), true, a_player.key);
 		if (levelled) {
 			updateSessionLevel(0);
@@ -5756,9 +5764,10 @@ void Server::Run()
 				karmaStanding(*player, true);
 			} else if (words[0] == "at" && words.size() >= 2) {
 				const auto place = hex(1);
-				if (words.size() >= 3) {
+				if (words.size() >= 3 && !karma.Named(place) && player->karmaNamed < 30) {
 					const auto nameAt = static_cast<std::size_t>(words[2].data() - a_args.data());
 					karma.NameCommunity(place, a_args.substr(nameAt));
+					++player->karmaNamed;
 				}
 				if (place != player->karmaPlace) {
 					player->karmaPlace = place;
@@ -5779,6 +5788,12 @@ void Server::Run()
 				karmaQuits(karma.Deed(player->helloId, *act, hex(2), hex(3), std::move(witnesses), companions, karmaNow()));
 			} else if (words[0] == "dead") {
 				// mic: a player who dies starts over as somebody new (all but their level): nobody knows them, followers too.
+				// Only after the server saw them down lately (a death is a down that ended in a respawn), once per down.
+				if (player->karmaDownAt == Clock::time_point{} || Clock::now() - player->karmaDownAt > std::chrono::minutes(3)) {
+					log(std::format("server: player {} says they died, but wasn't seen down: karma kept", player->id));
+					return {};
+				}
+				player->karmaDownAt = {};
 				std::erase_if(karmaDown, [&](const auto& a_entry) { return a_entry.second.ownerId == player->id; });
 				karma.Forget(player->helloId);
 				log(std::format("server: player {} died: karma starts over, nobody knows them now", player->id));
@@ -5788,7 +5803,7 @@ void Server::Run()
 				const auto ref = hex(1);
 				int        delta = 0;
 				if (std::from_chars(words[2].data(), words[2].data() + words[2].size(), delta).ec == std::errc{} && companionBook.Owns(ref, player->id)) {
-					karmaQuits(karma.Affinity(player->helloId, ref, std::clamp(delta, -1000, 1000)));
+					karmaQuits(karma.Affinity(player->helloId, ref, std::clamp(delta, -1000, 1000), karmaNow()));
 				}
 			}
 			return {};
@@ -7609,6 +7624,9 @@ void Server::Run()
 		}
 	}
 	saveLeaderboard();  // Fallout 4 Online
+	if (karmaOn && karma.TakeDirty() && !OnlineServer::WriteFile(options.karmaFile, karma.Save())) {
+		log("server: could not write the karma file");  // Fallout 4 Online: what the last seconds changed
+	}
 	saveCompanions();  // Fallout 4 Online
 	// One last try, whatever the wait: the file may be free again by now.
 	if (!saveSession(true)) {
