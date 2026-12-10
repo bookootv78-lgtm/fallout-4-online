@@ -4,8 +4,8 @@
 
 Fallout 4 Online adds easy setup and some co-op extras on top of F4Multiplayer. All the hard parts come from
 F4Multiplayer: syncing players, NPCs, combat, loot, quests and settlements. This fork adds a one-click launcher, a
-fast start, chat, trading and a game list. It is built on F4Multiplayer **0.29.9** (commit `754ae48`) and keeps that
-protocol version.
+fast start, chat, trading and a game list. It is built on F4Multiplayer **0.29.10** (merged up to commit `5339cd9`, upstream's
+fixes of 2026-12-09) and keeps that protocol version.
 
 - **To play:** see [launcher/HOW TO PLAY.txt](launcher/HOW%20TO%20PLAY.txt). It covers the launcher, the friend
   package and the hotkeys.
