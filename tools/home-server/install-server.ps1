@@ -12,7 +12,7 @@ param(
 	[string]$ExtraArgs = "",
 	# The public server's rules (Fallout 4 Online): each player plays the story on their own, enemies are tougher for groups,
 	# the server keeps the time of day, and the daily restart brings the dead back.
-	[string]$Rules = "--own-story --group-difficulty 25 --server-clock --reset-dead",
+	[string]$Rules = "--own-story --group-difficulty 25 --server-clock --reset-dead --companion-fall 60",
 	[string]$RestartAt = "05:00",
 	[string]$DuckDnsDomain = "",
 	[string]$DuckDnsToken = "",
@@ -43,7 +43,7 @@ if (-not (Test-Path "$Dir\welcome.txt")) {
 	@(
 		"Welcome to Fallout 4 Online! Be kind: no griefing, no cheating, no spam.",
 		"Keys: Y chat, F1 menu, F6 players, F8 ping. Type !help in chat for server commands.",
-		"Loot from bodies is shared: take turns. Companions and Dogmeat stay with whoever recruits them first.",
+		"Loot from bodies is shared: take turns. Companions and Dogmeat stay with whoever recruits them first; if yours falls, you lose them for good.",
 		"The server restarts every day at 5 AM: dead enemies come back."
 	) | Set-Content -Path "$Dir\welcome.txt" -Encoding UTF8
 }

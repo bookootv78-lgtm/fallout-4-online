@@ -1037,8 +1037,16 @@ void Server::Run()
 		std::size_t kept = 0, freed = 0;
 		if (const auto text = OnlineServer::ReadFile(options.companionsFile)) {
 			for (const auto& held : OnlineServer::ParseCompanions(*text)) {
-				if (resetDead.contains(held.refId)) {
-					++freed;  // died, and the reset came: anyone's again
+				if (held.kind == OnlineServer::HeldCompanion::Kind::kLost) {
+					companionBook.RestoreLost(held.identity, held.refId);  // never theirs again, reset or not
+					continue;
+				}
+				if (resetDead.contains(held.refId) || (held.kind == OnlineServer::HeldCompanion::Kind::kLocked && options.resetDeadOnStart)) {
+					++freed;  // died or fell, and the reset came: anyone's again (but who lost them)
+					continue;
+				}
+				if (held.kind == OnlineServer::HeldCompanion::Kind::kLocked) {
+					companionBook.RestoreLocked(held.refId);
 					continue;
 				}
 				companionBook.Restore(held.refId, held.identity);
@@ -1047,23 +1055,34 @@ void Server::Run()
 		}
 		log(std::format("server: {} companion(s) kept for the players who recruited them first{}", kept, freed ? std::format(", {} freed by the reset", freed) : std::string{}));
 	}
-	std::vector<std::pair<std::uint32_t, std::uint64_t>> companionsWritten = companionBook.Kept();
-	const auto saveCompanions = [&] {
+	const auto companionsText = [&] {
+		std::vector<OnlineServer::HeldCompanion> held;
+		for (const auto& [refId, identity] : companionBook.Kept()) {
+			held.push_back({ refId, identity });
+		}
+		for (const auto& [identity, refId] : companionBook.AllLost()) {
+			held.push_back({ refId, identity, OnlineServer::HeldCompanion::Kind::kLost });
+		}
+		for (const auto refId : companionBook.AllLocked()) {
+			held.push_back({ refId, 0, OnlineServer::HeldCompanion::Kind::kLocked });
+		}
+		return OnlineServer::FormatCompanions(held);
+	};
+	std::string companionsWritten = companionsText();
+	const auto  saveCompanions = [&] {
 		if (options.companionsFile.empty()) {
 			return;
 		}
-		auto kept = companionBook.Kept();
-		if (kept == companionsWritten) {
+		auto text = companionsText();
+		if (text == companionsWritten) {
 			return;
 		}
-		std::vector<OnlineServer::HeldCompanion> held;
-		for (const auto& [refId, identity] : kept) {
-			held.push_back({ refId, identity });
-		}
-		if (OnlineServer::WriteFile(options.companionsFile, OnlineServer::FormatCompanions(held))) {
-			companionsWritten = std::move(kept);
+		if (OnlineServer::WriteFile(options.companionsFile, text)) {
+			companionsWritten = std::move(text);
 		}
 	};
+	// Fallout 4 Online (Options::companionFallAfter): when each claimed companion went down (and is still down).
+	std::unordered_map<std::uint32_t, Clock::time_point> companionDownSince;
 	// Once a second: the server's clock moves the session's time on, so a joiner (and the saved session) has it as it is now.
 	const auto tickPublic = [&](Clock::time_point a_now) {
 		if (!options.serverClock) {
@@ -1865,7 +1884,11 @@ void Server::Run()
 				log(std::format("server: {:08X} is player {}'s companion", change.refId, change.playerId));
 				break;
 			case Protocol::CompanionState::kHeld:
-				log(std::format("server: {:08X} is held for player {}, who left, for {} min", change.refId, change.playerId, std::chrono::duration_cast<std::chrono::minutes>(CompanionBook::HOLD).count()));
+				if (change.playerId == 0) {
+					log(std::format("server: {:08X} fell: nobody's companion until the daily reset", change.refId));
+				} else {
+					log(std::format("server: {:08X} is held for player {}, who left, for {} min", change.refId, change.playerId, std::chrono::duration_cast<std::chrono::minutes>(CompanionBook::HOLD).count()));
+				}
 				break;
 			case Protocol::CompanionState::kFree:
 				log(std::format("server: {:08X} is nobody's companion now", change.refId));
@@ -1875,6 +1898,23 @@ void Server::Run()
 			}
 			broadcast(Protocol::Encode(change), true, a_except);
 		}
+	};
+	// Fallout 4 Online (Options::companionFallAfter): a claimed companion died or lay down too long: lost to its owner for
+	// good, and nobody's until the daily reset.
+	const auto loseCompanion = [&](std::uint32_t a_refId, std::string_view a_how) {
+		if (options.companionsFile.empty() || options.companionFallAfter.count() <= 0) {
+			return;
+		}
+		companionDownSince.erase(a_refId);
+		const auto holder = companionBook.HolderOf(a_refId);
+		if (!holder) {
+			return;
+		}
+		const auto owner = holder->playerId;
+		std::vector<CompanionBook::Change> changes;
+		companionBook.Lose(a_refId, changes);
+		log(std::format("server: player {}'s companion {:08X} {}: lost to them for good, free for others after the daily reset", owner, a_refId, a_how));
+		tellCompanions(changes, 0);
 	};
 
 	// Shared storage (common/StorageBook.h): friends whose view of a container closed (its keeper's world reloaded, or they
@@ -3093,6 +3133,7 @@ void Server::Run()
 			}
 		}
 		deadActors.insert(death->refId);
+		loseCompanion(death->refId, "died");  // Fallout 4 Online
 		if (a_player.local && !friendNear(a_player, *death)) {
 			hostDeaths.insert(death->refId);  // the host's world's own, seen by no friend: never sent back to it (sendWorldState)
 		}
@@ -4752,6 +4793,9 @@ void Server::Run()
 			const auto answer = companionBook.Recruit(report->refId, a_player.id, a_player.helloId, Clock::now(), changes);
 			if (answer.state == Protocol::CompanionState::kFull) {
 				log(std::format("server: player {} recruited {:08X}: refused, they have {} companions already", a_player.id, report->refId, CompanionBook::MAX_PER_PLAYER));
+			} else if (answer.playerId == 0 && answer.state == Protocol::CompanionState::kHeld) {
+				log(std::format("server: player {} recruited {:08X}: refused, {}", a_player.id, report->refId,
+					companionBook.LostBy(a_player.helloId, report->refId) ? "they lost them for good" : "they fell and are nobody's until the daily reset"));
 			} else if (answer.playerId != a_player.id) {
 				log(std::format("server: player {} recruited {:08X}: refused, it is player {}'s companion{}", a_player.id, report->refId, answer.playerId,
 					answer.state == Protocol::CompanionState::kHeld ? " (held for them while they are away)" : ""));
@@ -5145,6 +5189,14 @@ void Server::Run()
 				return true;
 			}
 			it->second.down = a_state.life == Protocol::ActorLife::kDown;
+			// Fallout 4 Online (Options::companionFallAfter): a claimed companion's time down, for the tick.
+			if (options.companionFallAfter.count() > 0) {
+				if (!it->second.down || !companionBook.HolderOf(a_state.refId)) {
+					companionDownSince.erase(a_state.refId);
+				} else {
+					companionDownSince.try_emplace(a_state.refId, Clock::now());
+				}
+			}
 			// Where it is, for a death another player reports of it (handleDeath). NPCs nobody runs now make room first.
 			if (npcSpots.size() >= MAX_NPC_SPOTS && !npcSpots.contains(a_state.refId)) {
 				std::erase_if(npcSpots, [&](const auto& a_entry) { return !actorOwners.contains(a_entry.first); });
@@ -7129,6 +7181,13 @@ void Server::Run()
 			std::vector<CompanionBook::Change> freed;
 			companionBook.Expire(now, freed);
 			tellCompanions(freed, 0);
+		}
+		// Fallout 4 Online: a claimed companion down this long, not helped up, fell for good (Options::companionFallAfter).
+		for (auto it = companionDownSince.begin(); it != companionDownSince.end();) {
+			const auto [refId, since] = *it++;
+			if (now - since >= options.companionFallAfter) {
+				loseCompanion(refId, std::format("lay down {} s without help", options.companionFallAfter.count()));
+			}
 		}
 		if (const auto dropped = attackBook.Expire(now); dropped != 0) {
 			log(std::format("server: {} of the host's attacks never told over in {} h are forgotten", dropped, std::chrono::duration_cast<std::chrono::hours>(AttackBook::Book::LIVE_FOR).count()));
