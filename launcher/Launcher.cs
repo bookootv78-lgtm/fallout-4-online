@@ -189,6 +189,7 @@ namespace Fallout4Online
 				if (autoConnect && Ready() && ServerAddress().Length > 0) {
 					splash = new Splash();
 					splash.SetStep(0, null, null);
+					splash.Note = HasSaves() ? Splash.NOTE_SAVED : Splash.NOTE_NEW;
 					splash.Show();
 				}
 				var missing = MissingExtra();
@@ -294,9 +295,45 @@ namespace Fallout4Online
 				return;
 			}
 			try { File.Delete(Splash.StateFile); } catch { }
+			if (splash != null) splash.Cover(true);  // over Mod Organizer's start too
 			if (!Launch()) ShowWindow();
 			else if (splash == null) Close();
 			else WatchGame();
+		}
+
+		// This copy's own saves (MO2's profile keeps them): none means the game starts a new character.
+		bool HasSaves()
+		{
+			try {
+				var saves = Path.Combine(Mo2, @"profiles\" + PROFILE + @"\saves");
+				return Directory.Exists(saves) && Directory.GetFiles(saves, "*.fos").Length > 0;
+			} catch { return true; }
+		}
+
+		// Mod Organizer only starts the game here: its windows (the "locked while running" box) never show.
+		[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "ShowWindow")]
+		static extern bool ShowWindowNative(IntPtr a_window, int a_command);
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		static extern bool EnumWindows(EnumWindowsProc a_callback, IntPtr a_param);
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		static extern uint GetWindowThreadProcessId(IntPtr a_window, out uint a_process);
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		static extern bool IsWindowVisible(IntPtr a_window);
+		delegate bool EnumWindowsProc(IntPtr a_window, IntPtr a_param);
+
+		static void HideMo2()
+		{
+			try {
+				var ids = new HashSet<uint>();
+				foreach (var p in Process.GetProcessesByName("ModOrganizer")) { ids.Add((uint)p.Id); p.Dispose(); }
+				if (ids.Count == 0) return;
+				EnumWindows(delegate (IntPtr w, IntPtr x) {
+					uint id;
+					GetWindowThreadProcessId(w, out id);
+					if (ids.Contains(id) && IsWindowVisible(w)) ShowWindowNative(w, 0);  // SW_HIDE
+					return true;
+				}, IntPtr.Zero);
+			} catch { }
 		}
 
 		// The launcher's own window instead of the loading screen (no server set, Steam or the game didn't start).
@@ -320,6 +357,7 @@ namespace Fallout4Online
 			watch.Tick += delegate {
 				if (splash == null) { watch.Stop(); return; }
 				var now = DateTime.Now;
+				HideMo2();
 				bool running = Process.GetProcessesByName("Fallout4").Length > 0;
 				string state = "";
 				try { if (File.Exists(Splash.StateFile)) using (var r = new StreamReader(new FileStream(Splash.StateFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))) state = r.ReadToEnd().Trim(); } catch { }
@@ -466,6 +504,10 @@ namespace Fallout4Online
 			ini = Regex.Replace(ini, @"(?m)^selected_profile=.*$", "selected_profile=@ByteArray(" + PROFILE + ")");
 			ini = Regex.Replace(ini, @"(?m)^(\d+)\\binary=.*f4se_loader\.exe\s*$", "$1\\binary=" + gameFwd.Replace("$", "$$") + "/f4se_loader.exe");
 			ini = Regex.Replace(ini, @"(?m)^(\d+)\\workingDirectory=.*$", "$1\\workingDirectory=" + gameFwd.Replace("$", "$$"));
+			// 0.4.7: no "Mod Organizer is locked" box while the game runs (it only starts the game here)
+			if (Regex.IsMatch(ini, @"(?m)^lock_gui=")) ini = Regex.Replace(ini, @"(?m)^lock_gui=.*$", "lock_gui=false");
+			else if (Regex.IsMatch(ini, @"(?m)^\[Settings\][ \t]*\r?$")) ini = Regex.Replace(ini, @"(?m)^\[Settings\][ \t]*\r?$", "[Settings]\r\nlock_gui=false");
+			else ini += "\r\n[Settings]\r\nlock_gui=false\r\n";
 			File.WriteAllText(iniPath, ini);
 			var profile = Path.Combine(Mo2, @"profiles\" + PROFILE);
 			Directory.CreateDirectory(profile);
