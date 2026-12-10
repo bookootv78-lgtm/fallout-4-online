@@ -169,6 +169,9 @@ namespace Config
 		// Fallout 4 Online: in an online session a death never loads a save (which rewinds only your own world while the
 		// session's goes on). A lethal hit downs you; with nobody to help, you get up again in Diamond City (Downed).
 		bool        respawn = true;
+		// Fallout 4 Online: tips for a new character on a dedicated server (Tips): a welcome box with the rules, then short
+		// lines as things first happen. "/tips off" stops them for one character, false here for all.
+		bool        tips = true;
 		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F11 by default (it was F9, the game's own quickload,
 		// which could load a save instead).
 		std::uint32_t keyPhoto = 0x7A;

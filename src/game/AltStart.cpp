@@ -8,6 +8,7 @@
 #include "game/Papyrus.h"
 #include "game/Party.h"
 #include "game/SaveGuard.h"
+#include "game/Tips.h"
 
 #include <ShlObj.h>
 #include <filesystem>
@@ -447,6 +448,7 @@ namespace AltStart
 				Give(item);
 			}
 			Hud::Notify(Text::Format("start.pack_given", { { "pack", std::string{ PACKS[a_pack].title } } }));
+			Tips::OnNewCharacter();  // a new character: tips for its first steps on the server
 		}
 
 		void StartGrace()
