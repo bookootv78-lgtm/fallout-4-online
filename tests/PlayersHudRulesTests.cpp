@@ -17,6 +17,8 @@ TEST("players online: long names are cut and a crowd ends in +N more")
 	using PlayersHudRules::Player;
 	CHECK(PlayersHudRules::Cut(std::string(40, 'a')).size() == PlayersHudRules::NAME_LENGTH);
 	CHECK(PlayersHudRules::Cut("") == "?");
+	CHECK(PlayersHudRules::Cut("bad\nname\t") == "badname");  // a name can't break the list's lines
+	CHECK(PlayersHudRules::Cut("\r\n") == "?");
 	std::vector<Player> crowd;
 	for (int i = 0; i < 13; ++i) {
 		crowd.push_back({ std::format("p{:02}", i), 5, false });
