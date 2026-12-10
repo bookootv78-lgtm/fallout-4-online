@@ -30,7 +30,7 @@ namespace Fallout4Online
 			AppDomain.CurrentDomain.UnhandledException += (s, e) => Fail(e.ExceptionObject as Exception);
 			Application.ThreadException += (s, e) => Fail(e.Exception);
 			Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-			Log("start v0.4.6, args: " + string.Join(" ", a_args));
+			Log("start v0.4.7, args: " + string.Join(" ", a_args));
 			Application.EnableVisualStyles();
 			Application.SetCompatibleTextRenderingDefault(false);
 			bool setup = false, menu = (Control.ModifierKeys & Keys.Shift) != 0;  // hold Shift (or --menu) to stay in the launcher
@@ -108,6 +108,8 @@ namespace Fallout4Online
 		readonly bool autoConnect;
 		bool waitingForSteam;
 		DateTime steamStarted;
+		// 0.4.7: the loading screen (Splash.cs) shows from the shortcut until the character stands in the world.
+		Splash splash;
 
 		public MainForm(bool a_autoSetup, bool a_autoConnect)
 		{
@@ -185,6 +187,11 @@ namespace Fallout4Online
 			// 0.4.7: an update first (Updater.cs), and the crash reports of earlier crashes go to the server meanwhile.
 			CleanOldLauncher();
 			Shown += delegate {
+				if (autoConnect && Ready() && ServerAddress().Length > 0) {
+					splash = new Splash();
+					splash.SetStep(0, null, null);
+					splash.Show();
+				}
 				var missing = MissingExtra();
 				Program.Log("window shown; ready: " + Ready() + (missing == null ? "" : ", first missing mod: " + missing.Folder));
 				SendCrashReports();
@@ -267,12 +274,13 @@ namespace Fallout4Online
 		// Starts Steam if it isn't running, waits for it, then starts the game connected to the server and closes.
 		void AutoConnect()
 		{
-			if (ServerAddress().Length == 0) { Opacity = 1; ShowInTaskbar = true; return; }
+			if (ServerAddress().Length == 0) { ShowWindow(); return; }
 			if (Process.GetProcessesByName("steam").Length == 0) {
 				if (!waitingForSteam) {
 					waitingForSteam = true;
 					steamStarted = DateTime.Now;
-					Opacity = 1; ShowInTaskbar = true;
+					if (splash != null) splash.SetStep(1, null, "Sign in to Steam if it asks: the game starts by itself after.");
+					else { Opacity = 1; ShowInTaskbar = true; }
 					setup.Text = "Starting Steam... the game starts by itself once you are signed in.";
 					setup.ForeColor = MUTED;
 					mainButton.Text = "STARTING STEAM..."; mainButton.Enabled = false;
@@ -280,14 +288,74 @@ namespace Fallout4Online
 					var wait = new System.Windows.Forms.Timer { Interval = 1000 };
 					wait.Tick += delegate {
 						if (Process.GetProcessesByName("steam").Length > 0 && (DateTime.Now - steamStarted).TotalSeconds > 12) { wait.Stop(); waitingForSteam = false; AutoConnect(); }
-						else if ((DateTime.Now - steamStarted).TotalSeconds > 120) { wait.Stop(); waitingForSteam = false; setup.Text = "Steam didn't start. Start Steam, then click Connect to Server."; UpdateMain(); }
+						else if ((DateTime.Now - steamStarted).TotalSeconds > 120) { wait.Stop(); waitingForSteam = false; setup.Text = "Steam didn't start. Start Steam, then click Connect to Server."; UpdateMain(); ShowWindow(); }
 					};
 					wait.Start();
 				}
 				return;
 			}
-			if (Launch(Mode.Server)) Close();
-			else { Opacity = 1; ShowInTaskbar = true; }
+			try { File.Delete(Splash.StateFile); } catch { }
+			if (!Launch(Mode.Server)) ShowWindow();
+			else if (splash == null) Close();
+			else WatchGame();
+		}
+
+		// The launcher's own window instead of the loading screen (no server set, Steam or the game didn't start).
+		void ShowWindow()
+		{
+			if (splash != null) { splash.Close(); splash = null; }
+			Opacity = 1; ShowInTaskbar = true;
+			WindowState = FormWindowState.Normal;
+			Activate();
+		}
+
+		// After the start: the loading screen follows the game (the plugin's F4Online-launch.txt) and fades once the
+		// character is in the world, then the launcher closes. If the game closes first, the launcher's window comes back.
+		void WatchGame()
+		{
+			var started = DateTime.Now;
+			DateTime gameSeen = DateTime.MinValue, inWorld = DateTime.MinValue;
+			string last = "";
+			splash.SetStep(2, null, null);
+			var watch = new System.Windows.Forms.Timer { Interval = 400 };
+			watch.Tick += delegate {
+				if (splash == null) { watch.Stop(); return; }
+				var now = DateTime.Now;
+				bool running = Process.GetProcessesByName("Fallout4").Length > 0;
+				string state = "";
+				try { if (File.Exists(Splash.StateFile)) using (var r = new StreamReader(new FileStream(Splash.StateFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))) state = r.ReadToEnd().Trim(); } catch { }
+				if (state != last) { Program.Log("game: " + (state.Length == 0 ? "(no state yet)" : state)); last = state; }
+				if (running && gameSeen == DateTime.MinValue) { gameSeen = now; splash.Cover(true); Program.Log("game: Fallout4.exe is running"); }
+				Action done = delegate { watch.Stop(); var s = splash; splash = null; s.Finish(delegate { s.Close(); Close(); }); };
+				if (gameSeen == DateTime.MinValue) {
+					if ((now - started).TotalSeconds > 120) { watch.Stop(); setup.Text = "The game didn't start. Click Connect to Server to try again."; ShowWindow(); }
+					return;
+				}
+				if (!running) {
+					watch.Stop();
+					Program.Log("game: closed while loading");
+					setup.Text = "The game closed while loading. Click Connect to Server to try again.";
+					ShowWindow();
+					return;
+				}
+				switch (state) {
+				case "menu": splash.SetStep(3, null, null); break;
+				case "loading": splash.SetStep(3, "Loading the Commonwealth", null); break;
+				case "world":
+					splash.SetStep(4, null, null);
+					if (inWorld == DateTime.MinValue) inWorld = now;
+					if ((now - inWorld).TotalSeconds > 12) done();  // no server answer yet: the game says so itself
+					break;
+				case "joined": done(); break;
+				case "stuck": done(); break;  // the main menu stayed: the player's to click
+				default:
+					// A plugin from before 0.4.7 writes nothing: give it time to load, then step aside.
+					if ((now - gameSeen).TotalSeconds > 75) done();
+					break;
+				}
+				if ((now - gameSeen).TotalMinutes > 6) done();
+			};
+			watch.Start();
 		}
 
 		void MainClick()
@@ -454,6 +522,19 @@ namespace Fallout4Online
 			var file = Path.Combine(Mo2, @"profiles\" + PROFILE + @"\fallout4custom.ini");
 			SetIniKey(file, "General", "sIntroSequence", "");
 			SetIniKey(file, "General", "uMainMenuDelayBeforeAllowSkip", "0");
+			// 0.4.7: the loading screen stays on top of the game while it loads, which exclusive full screen doesn't allow
+			// (the game would drop out of it): full screen becomes borderless full screen, the same picture.
+			var prefs = Path.Combine(Mo2, @"profiles\" + PROFILE + @"\fallout4prefs.ini");
+			try {
+				if (File.Exists(prefs) && Regex.IsMatch(File.ReadAllText(prefs), @"(?mi)^\s*bFull Screen\s*=\s*1\s*$")) {
+					var screen = Screen.PrimaryScreen.Bounds;
+					SetIniKey(prefs, "Display", "bFull Screen", "0");
+					SetIniKey(prefs, "Display", "bBorderless", "1");
+					SetIniKey(prefs, "Display", "iSize W", screen.Width.ToString());
+					SetIniKey(prefs, "Display", "iSize H", screen.Height.ToString());
+					Program.Log("game display: exclusive full screen -> borderless " + screen.Width + "x" + screen.Height);
+				}
+			} catch (Exception e) { Program.Log("game display: " + e.Message); }
 		}
 
 		static void SetIniKey(string a_file, string a_section, string a_key, string a_value)

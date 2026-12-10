@@ -8,6 +8,7 @@
 #include "game/Papyrus.h"
 #include "game/Party.h"
 #include "game/SaveGuard.h"
+#include "net/Session.h"
 
 #include <ShlObj.h>
 #include <filesystem>
@@ -105,6 +106,12 @@ namespace AltStart
 		bool              freshFromMenu = false;  // we started this game from the main menu (coc): it counts as new
 		bool              menuDone = false;
 		Clock::time_point mainMenuSince{};
+		// 0.4.7: the skip is tried again if the main menu is still up a while after it (a load the game didn't take).
+		Clock::time_point skipTriedAt{};
+		std::uint32_t     skipTries = 0;
+		constexpr auto    SKIP_RETRY = 8s;
+		constexpr std::uint32_t SKIP_TRIES = 3;
+		std::string       launchState;  // what the launcher's loading screen was last told
 
 		// The pack box's answer, from whichever thread runs the box.
 		std::mutex                pressLock;
@@ -549,6 +556,47 @@ namespace AltStart
 
 		// The launcher's start: no main menu. The newest save of this copy, or a new game started in the world (coc), which
 		// the steps above then treat as a new character.
+		// 0.4.7: the launcher's loading screen (launcher/Splash.cs) covers the game until the character stands in the world,
+		// and reads how far the start is from this file: menu, loading, world, joined, or stuck (the skip gave up: the main
+		// menu is the player's). Only with the launcher's start (bOnlineOnly, bAutoStart).
+		void TellLauncher(std::string_view a_state)
+		{
+			const auto& settings = Config::Get();
+			if (!settings.onlineOnly || !settings.autoStart || launchState == a_state) {
+				return;
+			}
+			launchState = a_state;
+			PWSTR docs = nullptr;
+			if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) {
+				return;
+			}
+			const auto file = std::filesystem::path{ docs } / "My Games" / "Fallout4" / "F4SE" / "F4Online-launch.txt";
+			CoTaskMemFree(docs);
+			std::error_code error;
+			const auto      temp = std::filesystem::path{ file }.concat(".tmp");
+			if (FILE* out = nullptr; _wfopen_s(&out, temp.c_str(), L"wb") == 0 && out) {
+				std::fwrite(a_state.data(), 1, a_state.size(), out);
+				std::fclose(out);
+				std::filesystem::rename(temp, file, error);
+			}
+			REX::INFO("AltStart: the launcher's loading screen: {}{}", a_state, error ? " (could not write it)" : "");
+		}
+
+		void LaunchStateFrame()
+		{
+			if (launchState == "joined" || launchState == "stuck") {
+				return;
+			}
+			if (MenuOpen(OpenMenus::Menu::kLoading)) {
+				TellLauncher("loading");
+			} else if (OpenMenus::MainMenuOpen()) {
+				TellLauncher("menu");
+			} else if (InWorld()) {
+				const auto status = Session::GetStatus();
+				TellLauncher(status.link == Session::Status::Link::kJoined || status.hosting ? "joined" : "world");
+			}
+		}
+
 		void SkipMainMenu()
 		{
 			const auto& settings = Config::Get();
@@ -558,19 +606,34 @@ namespace AltStart
 			}
 			if (!OpenMenus::MainMenuOpen() || MenuOpen(OpenMenus::Menu::kLoading)) {
 				mainMenuSince = {};
+				if (skipTries > 0 && !OpenMenus::MainMenuOpen()) {
+					menuDone = true;  // the skip took: in the world (or on its way there)
+				}
 				return;
 			}
+			const auto now = Clock::now();
 			if (mainMenuSince == Clock::time_point{}) {
-				mainMenuSince = Clock::now();
+				mainMenuSince = now;
+				REX::INFO("AltStart: the main menu is up{}", skipTries ? " again" : "");
 			}
-			if (Clock::now() - mainMenuSince < 1500ms) {
+			if (now - mainMenuSince < 1500ms || (skipTries > 0 && now - skipTriedAt < SKIP_RETRY)) {
 				return;
 			}
-			menuDone = true;
+			if (skipTries >= SKIP_TRIES) {
+				REX::WARN("AltStart: the main menu is still up after {} tries to skip it: leaving it to the player", skipTries);
+				menuDone = true;
+				TellLauncher("stuck");
+				return;
+			}
+			++skipTries;
+			skipTriedAt = now;
 			if (const auto save = NewestSave(); !save.empty()) {
-				REX::INFO("AltStart: main menu skipped: loading the newest save, {}", save.stem().string());
+				REX::INFO("AltStart: main menu skipped (try {}): loading the newest save, {}", skipTries, save.stem().string());
 				Run(std::format("load \"{}\"", save.stem().string()));
 				return;
+			}
+			if (skipTries > 1) {
+				REX::WARN("AltStart: try {}: no save found and the new game didn't start", skipTries);
 			}
 			REX::INFO("AltStart: main menu skipped: no save yet, starting a new game");
 			freshFromMenu = true;
@@ -644,6 +707,7 @@ namespace AltStart
 	void Frame()
 	{
 		SkipMainMenu();
+		LaunchStateFrame();
 		const auto now = Clock::now();
 		// FadeWatch leaves the opening's fades to the game (an unnamed new character counts as in the opening), so our own
 		// check: 5 s after the start is done the screen must be clear.
