@@ -210,7 +210,7 @@ int main(int argc, char* argv[])
 	options.sharedStory = true;  // as the game's own hosting (sStory = shared); --own-story for each player's own
 	options.port = Protocol::DEFAULT_PORT;
 	options.events = OnlineExtras::DefaultEvents();  // Fallout 4 Online: a world boss hour every evening, a raid on Saturdays
-	options.onlineVersion = "0.4.7";
+	options.onlineVersion = "0.4.8";
 	options.spawnShield = true;  // and spawn protection (--no-spawn-shield: off)
 
 	for (int i = 1; i < argc; ++i) {

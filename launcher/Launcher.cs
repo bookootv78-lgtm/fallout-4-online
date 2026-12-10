@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Fallout 4 Online")]
 [assembly: System.Reflection.AssemblyProduct("Fallout 4 Online")]
-[assembly: System.Reflection.AssemblyVersion("0.4.7.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.8.0")]
 
 namespace Fallout4Online
 {
@@ -30,7 +30,7 @@ namespace Fallout4Online
 			AppDomain.CurrentDomain.UnhandledException += (s, e) => Fail(e.ExceptionObject as Exception);
 			Application.ThreadException += (s, e) => Fail(e.Exception);
 			Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-			Log("start v0.4.7, args: " + string.Join(" ", a_args));
+			Log("start v0.4.8, args: " + string.Join(" ", a_args));
 			Application.EnableVisualStyles();
 			Application.SetCompatibleTextRenderingDefault(false);
 			bool setup = false, menu = (Control.ModifierKeys & Keys.Shift) != 0;  // hold Shift (or --menu) to stay in the launcher
@@ -65,7 +65,7 @@ namespace Fallout4Online
 		string ModIni { get { return Path.Combine(Mo2, @"overwrite\F4SE\Plugins\F4Multiplayer.ini"); } }
 				string Settings { get { return Path.Combine(root, "launcher-settings.ini"); } }
 		const string PROFILE = "Fallout 4 Online";
-		const string VERSION = "0.4.7";
+		const string VERSION = "0.4.8";
 		static readonly string[] MODS = { "Fallout 4 Online", "Address Library for F4SE Plugins", "Addictol" };  // top wins in MO2
 
 		// 0.4.6: mods every player of the server has. Their authors hand them out on Nexus Mods only, so setup opens their
