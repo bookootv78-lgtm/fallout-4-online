@@ -663,6 +663,29 @@ namespace Downed
 			}
 		}
 
+		// The last hit on our player (WorldSync's hit sink notes it, on any thread), for a down's log line: what put us
+		// down is then a look at the log.
+		std::atomic<std::uint32_t> lastHitBy{ 0 };
+		std::atomic<std::uint32_t> lastHitBase{ 0 };
+		std::atomic<float>         lastHitDamage{ -1.0f };
+		std::atomic<std::int64_t>  lastHitAt{ 0 };  // ms on the steady clock; 0: none yet
+		std::atomic<std::uint32_t> hitsOnUs{ 0 };
+
+		std::int64_t NowMs()
+		{
+			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		}
+
+		std::string LastHitFacts()
+		{
+			const auto at = lastHitAt.load();
+			if (at == 0) {
+				return "no hit on us seen yet (a fall, a hazard or the save's own state)";
+			}
+			return std::format("the last hit on us: by {:08X} (base {:08X}), damage {:.1f}, {} ms ago, {} hit(s) so far", lastHitBy.load(), lastHitBase.load(),
+				lastHitDamage.load(), NowMs() - at, hitsOnUs.load());
+		}
+
 		// What the game shows of the player as it stands them up while they wait for help, for the log: which of
 		// its paths did it is then a look at the line (the stay-down flag dropped, the character's own essential
 		// copy off, a knock-down's get-up, a save a moment before).
@@ -728,6 +751,7 @@ namespace Downed
 			}
 			if (a_step.wentDown) {
 				REX::INFO("Downed: down; a friend can help us up (crawl {}; {}; {})", self.MayCrawl(), InputFacts(), CameraFacts(a_player));
+				REX::INFO("Downed: what the down found: {}; {}", StandUpFacts(a_player), LastHitFacts());
 				// A far first read: the next frames' reads are logged, to tell how long it lasts and whether anything is drawn
 				// from it.
 				if (const float away = CameraAway(a_player); away > CAMERA_FAR_OFF) {
@@ -1207,6 +1231,15 @@ namespace Downed
 	bool WaitsForHelp()
 	{
 		return self.WaitsForHelp();
+	}
+
+	void NoteHitOnUs(std::uint32_t a_by, std::uint32_t a_base, float a_damage)
+	{
+		lastHitBy.store(a_by);
+		lastHitBase.store(a_base);
+		lastHitDamage.store(a_damage);
+		lastHitAt.store(NowMs());
+		++hitsOnUs;
 	}
 
 	void GiveUp()

@@ -9,6 +9,7 @@
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
 #include "game/CopyWatch.h"
+#include "game/Downed.h"
 #include "game/DamageHold.h"
 #include "game/Dialogue.h"
 #include "game/DeathReports.h"
@@ -1376,6 +1377,10 @@ namespace WorldSync
 				CopyWatch::NoteHit(a_event);
 				const auto target = a_event.target.get();
 				const auto cause = a_event.cause.get();
+				if (target && target->IsPlayerRef() && target != cause) {
+					const auto base = cause ? cause->GetObjectReference() : nullptr;
+					Downed::NoteHitOnUs(cause ? cause->GetFormID() : 0, base ? base->GetFormID() : 0, a_event.usesHitData ? a_event.hitData.totalDamage : -1.0f);
+				}
 				if (!target || !cause) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
