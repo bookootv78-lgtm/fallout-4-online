@@ -15,8 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: "48587560513"
-      TAG: build-next-049-eb06188
+      RUN_ID: "48786014252"
+      TAG: build-next-049-056c3cb
     steps:
       - name: Fetch the artifact
         run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-next-0.4.9 -D out && ls -la out
