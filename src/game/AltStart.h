@@ -27,6 +27,13 @@ namespace AltStart
 	[[nodiscard]] bool AtStart();
 	void               Protect();
 
+	// For the autotest (dev channel `online`): the start's phase, whether its ghost (unhittable) is on, the seconds of grace
+	// left, the starter pack, and what the launcher's loading screen was last told. One line of key=value words.
+	[[nodiscard]] std::string Describe();
+	// For the autotest (dev channel `online press N`): answer the start's open message box (the starter pack) with button N,
+	// as a click would. Returns whether the start was waiting for an answer.
+	bool PressBox(std::uint8_t a_button);
+
 	// The start is still setting up (the menus waiting or open): the server list waits.
 	[[nodiscard]] bool Busy();
 
