@@ -11,7 +11,7 @@ The channel controls the game rather than the controller: it doesn't walk the ch
 (`tools/input.ps1` covers simple input, see below). It can do almost anything the console or the
 game's own code can:
 
-- **Fallout 4 Online's own state:** `online` answers one line for the autotest (tools/autotest): `ingame= pipboyWorn= god= phase= ghost= graceLeft= pack= launch= link= hosting= server= noTravel= onlineOnly= respawn=` (the fast start's phase and grace period, the launcher's loading-screen state, the session link, no fast travel). Read only.
+- **Fallout 4 Online's own state:** `online` answers one line for the autotest (tools/autotest): `ingame= pipboyWorn= god= phase= ghost= graceLeft= pack= launch= link= hosting= server= noTravel= onlineOnly= respawn=` (the fast start's phase and grace period, the launcher's loading-screen state, the session link, no fast travel). `online press N` answers the fast start's open message box (the starter pack) with button N, as a click would; `online chat`, `online chatlog` and `online trade` drive chat and trading.
 - **Move the player:** `setpos 14 x y z` teleports the character, and `console coc SanctuaryExt`
   loads a cell.
 - **Run any console command:** `console tgm` (god mode), `console save f4mptest`,

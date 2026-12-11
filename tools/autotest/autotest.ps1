@@ -317,7 +317,13 @@ try {
 		if ($newCharacter) {
 			# With no pack from the server, the plugin offers the choice itself a minute after joining: take the first.
 			$packTaken = Wait-For 100 {
-				if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') { [void](Dev 'focus'); [void](Dev 'key 0D 100'); Start-Sleep 2 }
+				if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') {
+					# Answer the box as a click on its first button would (Enter doesn't reach a message box); an older
+					# plugin without `online press` gets Enter.
+					if ((Dev 'online press 0') -eq 'pressed') { Start-Sleep 1; if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') { [void](Dev 'menu MessageBoxMenu hide') } }
+					else { [void](Dev 'focus'); [void](Dev 'key 0D 100') }
+					Start-Sleep 2
+				}
 				(Field (Dev 'online') 'pack') -eq 'taken'
 			}
 			Check 'new character: looks, S.P.E.C.I.A.L. and starter pack get through' $packTaken (Dev 'online')
@@ -405,6 +411,9 @@ try {
 
 			# Downed, then helped up by Fake Tester 4.
 			Write-Host 'Downed and helped up'
+			# Fake Tester 4 comes in right beside Real Tester (the server takes a help-up only from close by).
+			$posNow = Dev 'pos'
+			$script:botWhere = @($script:botWhere | Select-Object -First 2) + @('--x', (Field $posNow 'x'), '--y', (Field $posNow 'y'), '--z', (Field $posNow 'z'), '--radius', '40', '--speed', '60')
 			$logAt = Size-Of $pluginLog
 			[void](Dev 'console player.kill')
 			$down = Wait-For 12 { (Since-Offset $pluginLog $logAt) -match 'Downed: down;' }
@@ -448,6 +457,7 @@ try {
 
 		# ---- 6. playing ----
 		Write-Host 'Playing: walk, Pip-Boy, save'
+		if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') { [void](Dev 'menu MessageBoxMenu hide'); Start-Sleep 1 }
 		$focus = Dev 'focus'
 		$menusNow = Dev 'menus'
 		$before = Dev 'pos'

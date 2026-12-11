@@ -171,6 +171,9 @@ int main(int argc, char* argv[])
 	int           hitDelay = 0;         // --hit-delay
 	std::uint32_t recruitRef = 0;       // --recruit
 	std::optional<std::chrono::steady_clock::time_point> hitAt;  // when the delayed hit goes
+	std::optional<std::chrono::steady_clock::time_point> reviveAt;  // --revive: the next help-up ask (again every 2 s until helped)
+	int  reviveAsks = 0;
+	bool reviveDone = false;
 	bool          tradeAsked = false;
 	bool          tradeOffered = false;
 	int           worldStates = 0;
@@ -400,8 +403,10 @@ int main(int argc, char* argv[])
 							if (!chatText.empty()) {
 								Net::Send(peer, Protocol::Encode(Protocol::ChatLine{ 0, chatText }, Protocol::MessageType::kChat), true);
 							}
-							if (reviveTarget) {
-								Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
+							if (reviveTarget && !reviveDone) {
+								// The server takes a help-up only from beside the downed player as it last saw us: let our walk
+								// report a position first.
+								reviveAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
 							}
 							if (sendPing) {
 								Net::Send(peer, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
@@ -563,6 +568,9 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kPlayerStatus:
 						if (const auto msg = Protocol::DecodePlayerStatus(data)) {
 							std::cout << "status: player " << msg->playerId << " hp " << int(msg->health) << " level " << msg->level << std::hex << " location " << msg->location << " cell " << msg->cell << std::dec << (msg->downed ? " downed" : "") << std::endl;
+							if (msg->playerId == reviveTarget && !msg->downed && reviveAsks > 0) {
+								reviveDone = true;  // up again: no more asks
+							}
 						}
 						break;
 					case Protocol::MessageType::kRevived:
@@ -695,6 +703,16 @@ int main(int argc, char* argv[])
 		const auto now = Clock::now();
 		if (seconds > 0 && now - start > std::chrono::seconds(seconds)) {
 			break;
+		}
+
+		if (reviveAt && std::chrono::steady_clock::now() >= *reviveAt && welcomed) {
+			reviveAt.reset();
+			if (!reviveDone && reviveAsks < 15) {
+				++reviveAsks;
+				std::cout << "asking to help player " << reviveTarget << " up (" << reviveAsks << ")" << std::endl;
+				Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
+				reviveAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+			}
 		}
 
 		if (hitAt && std::chrono::steady_clock::now() >= *hitAt && welcomed) {
