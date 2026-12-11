@@ -274,6 +274,13 @@ namespace DevCommands
 				::Online::SendChat(text);
 				return "sent";
 			}
+			if (!args.empty() && args[0] == "press") {
+				const auto button = args.size() > 1 ? ParseInt(args[1]) : std::optional<long long>{};
+				if (!button || *button < 0 || *button > 9) {
+					return "error: usage: online press <button 0-9>";
+				}
+				return AltStart::PressBox(static_cast<std::uint8_t>(*button)) ? "pressed" : "no box waiting";
+			}
 			if (!args.empty() && args[0] == "chatlog") {
 				std::string out;
 				for (const auto& line : ::Online::RecentChat()) {

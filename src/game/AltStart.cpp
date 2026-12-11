@@ -1003,6 +1003,16 @@ namespace AltStart
 		return marker ? marker->GetFormID() : 0;
 	}
 
+	bool PressBox(std::uint8_t a_button)
+	{
+		if (phase != Phase::kPack) {
+			return false;
+		}
+		std::scoped_lock l{ pressLock };
+		pressed = a_button;
+		return true;
+	}
+
 	std::string Describe()
 	{
 		constexpr std::array<std::string_view, 9> PHASES{ "off", "wait_world", "move", "clear", "looks", "special", "pack", "grace", "done" };

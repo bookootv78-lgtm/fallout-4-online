@@ -189,6 +189,7 @@ $myId = 0
 $testSave = $null
 $savesBefore = $null
 $savesAside = $false
+$dailyOn = $false
 # SHA256 of a file with .NET (the Get-FileHash cmdlet is missing from some Windows PowerShell setups).
 function Hash-File([string]$path) {
 	$sha = [System.Security.Cryptography.SHA256]::Create()
@@ -243,10 +244,14 @@ try {
 		if ($useTestServer) {
 			Save-File $serverTxt
 			[IO.File]::WriteAllText($serverTxt, "# Fallout 4 Online autotest (put back after the run)`r`n127.0.0.1:$testPort`r`n")
-			Start-Logged 'server' (Join-Path $bin 'F4MPServer.exe') @('--port', "$testPort", '--loopback-only', '--max-players', '6', '--pvp', '--loot-turns',
+			# A server new enough for the daily login reward (0.4.9) pays it to Real Tester; its files go in the results.
+			$serverExe = Join-Path $bin 'F4MPServer.exe'
+			$script:dailyOn = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($serverExe)).Contains('--daily-file')
+			$daily = if ($script:dailyOn) { @('--daily-file', (Join-Path $outDir 'daily.txt'), '--mail-file', (Join-Path $outDir 'mail.txt'), '--clans-file', (Join-Path $outDir 'clans.txt')) } else { @() }
+			Start-Logged 'server' $serverExe (@($daily) + @('--port', "$testPort", '--loopback-only', '--max-players', '6', '--pvp', '--loot-turns',
 				'--reset-dead', '--own-story', '--no-spawn-shield', '--events-file', (Join-Path $outDir 'events.txt'),
 				'--companions-file', (Join-Path $outDir 'companions.txt'), '--status-file', (Join-Path $outDir 'status.json'),
-				'--session-file', (Join-Path $outDir 'session.dat')) | Out-Null
+				'--session-file', (Join-Path $outDir 'session.dat'))) | Out-Null
 			Start-Sleep 2
 			Check 'test server starts' (-not $procs['server'].HasExited) $(if ($procs['server'].HasExited) { "exited with code $($procs['server'].ExitCode)" } else { "127.0.0.1:$testPort" })
 		}
@@ -312,7 +317,13 @@ try {
 		if ($newCharacter) {
 			# With no pack from the server, the plugin offers the choice itself a minute after joining: take the first.
 			$packTaken = Wait-For 100 {
-				if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') { [void](Dev 'focus'); [void](Dev 'key 0D 100'); Start-Sleep 2 }
+				if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') {
+					# Answer the box as a click on its first button would (Enter doesn't reach a message box); an older
+					# plugin without `online press` gets Enter.
+					if ((Dev 'online press 0') -eq 'pressed') { Start-Sleep 1; if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') { [void](Dev 'menu MessageBoxMenu hide') } }
+					else { [void](Dev 'focus'); [void](Dev 'key 0D 100') }
+					Start-Sleep 2
+				}
 				(Field (Dev 'online') 'pack') -eq 'taken'
 			}
 			Check 'new character: looks, S.P.E.C.I.A.L. and starter pack get through' $packTaken (Dev 'online')
@@ -330,6 +341,10 @@ try {
 		if ($hasOnline) { Check 'no fast travel on the server' $noTravel } else { Skip 'no fast travel on the server' 'older plugin' }
 		$log = Read-Text $pluginLog
 		Check 'main menu skipped' ($log -notmatch 'main menu is still up after') "launch file: $((Read-Text $launchFile).Trim())"
+		if ($useTestServer -and $script:dailyOn) {
+			$paid = Wait-For 90 { (Read-Text $pluginLog) -match 'Extras: daily login reward, (\d+) caps' }
+			Check 'daily login reward arrives (first join today)' $paid ([regex]::Match((Read-Text $pluginLog), 'Extras: daily login reward, \d+ caps').Value)
+		}
 		# The fast start puts a new character in Diamond City's market (a plugin with that start logs where it landed).
 		$market = [regex]::Match($log, 'AltStart: really in Diamond City after .*?worldspace ([0-9A-F]{8})')
 		if ($log -match 'AltStart: the market was not reached') { Check 'starts inside the Diamond City market' $false 'the log says the market was not reached (the gate outside was used)' }
@@ -396,6 +411,9 @@ try {
 
 			# Downed, then helped up by Fake Tester 4.
 			Write-Host 'Downed and helped up'
+			# Fake Tester 4 comes in right beside Real Tester (the server takes a help-up only from close by).
+			$posNow = Dev 'pos'
+			$script:botWhere = @($script:botWhere | Select-Object -First 2) + @('--x', (Field $posNow 'x'), '--y', (Field $posNow 'y'), '--z', (Field $posNow 'z'), '--radius', '40', '--speed', '60')
 			$logAt = Size-Of $pluginLog
 			[void](Dev 'console player.kill')
 			$down = Wait-For 12 { (Since-Offset $pluginLog $logAt) -match 'Downed: down;' }
@@ -439,6 +457,7 @@ try {
 
 		# ---- 6. playing ----
 		Write-Host 'Playing: walk, Pip-Boy, save'
+		if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') { [void](Dev 'menu MessageBoxMenu hide'); Start-Sleep 1 }
 		$focus = Dev 'focus'
 		$menusNow = Dev 'menus'
 		$before = Dev 'pos'
