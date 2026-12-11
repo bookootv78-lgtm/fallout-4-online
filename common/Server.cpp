@@ -419,6 +419,9 @@ namespace
 		// their game said hello with.
 		std::uint64_t              transportId = 0;
 		std::uint64_t              helloId = 0;
+		// Fallout 4 Online: the server character the server accepted for them (ServerCharacters' kNew or kOk; 0: none yet).
+		// The daily reward and the bounty board are kept by it, not by the identity their game chooses.
+		std::uint64_t              serverCharacter = 0;
 		// The join guard (common/JoinGuard.h): the remote address they come from (Transport::Source; 0 = none to tell), and
 		// whether their connection still counts as one that isn't in (until welcomed or gone).
 		std::uint64_t              source = 0;
@@ -2265,14 +2268,30 @@ void Server::Run()
 	OnlineSocial::BountyBoard board;
 	Clock::time_point         boardMinute{};
 	const auto                boardAdd = [&](const Player& a_player, OnlineSocial::Job a_job) {
-		if (options.dailyFile.empty()) {
+		if (options.dailyFile.empty() || a_player.serverCharacter == 0) {
 			return;
 		}
-		for (const auto& paid : board.Add(a_player.helloId, localDay(), a_job)) {
+		for (const auto& paid : board.Add(a_player.serverCharacter, localDay(), a_job)) {
 			const auto pay = seasonPay();
 			send(a_player.key, Protocol::Encode(Protocol::DailyReward{ paid.caps * pay, 0 }), true);
 			serverLine(a_player.id, pay > 1 ? std::format("{} Season bonus: x{}, {} caps in all.", paid.line, pay, paid.caps * pay) : paid.line);
 			log(std::format("server: player {} finished bounty board job {}, {} caps", a_player.id, paid.job, paid.caps));
+		}
+	};
+	// The daily reward, once the server has accepted their character (handleStatus): kept by that character, so a game
+	// that changes its identity gets nothing new, and a refused character uses up nothing.
+	const auto dailyClaim = [&](const Player& a_player) {
+		if (options.dailyFile.empty() || a_player.serverCharacter == 0) {
+			return;
+		}
+		if (const auto reward = logins.Claim(a_player.serverCharacter, localDay())) {
+			const auto pay = seasonPay();
+			send(a_player.key, Protocol::Encode(Protocol::DailyReward{ reward->caps * pay, static_cast<std::uint16_t>((std::min)(reward->streak, 0xFFFFu)) }), true);
+			serverLine(a_player.id, OnlineSocial::RewardLine(*reward));
+			if (pay > 1) {
+				serverLine(a_player.id, std::format("[Season] Season bonus: x{}, {} caps in all today.", pay, reward->caps * pay));
+			}
+			log(std::format("server: player {} daily login reward, day {} in a row, {} caps", a_player.id, reward->streak, reward->caps * pay));
 		}
 	};
 	// A kill the session believes (a death's KillerOf): on the leaderboard, and for the event running now.
@@ -2319,15 +2338,6 @@ void Server::Run()
 		if (!options.dailyFile.empty()) {
 			if (const auto season = std::apply(OnlineSocial::SeasonOn, localDate())) {
 				serverLine(a_player.id, std::format("[Season] {}", season->line));
-			}
-			if (const auto reward = logins.Claim(a_player.helloId, localDay())) {
-				const auto pay = seasonPay();
-				send(a_player.key, Protocol::Encode(Protocol::DailyReward{ reward->caps * pay, static_cast<std::uint16_t>((std::min)(reward->streak, 0xFFFFu)) }), true);
-				serverLine(a_player.id, OnlineSocial::RewardLine(*reward));
-				if (pay > 1) {
-					serverLine(a_player.id, std::format("[Season] Season bonus: x{}, {} caps in all today.", pay, reward->caps * pay));
-				}
-				log(std::format("server: player {} daily login reward, day {} in a row, {} caps", a_player.id, reward->streak, reward->caps));
 			}
 		}
 	};
@@ -5788,6 +5798,11 @@ void Server::Run()
 			}
 			// Its own starter pack (the game gives it once, and ignores this after).
 			if (verdict == ServerCharacters::Verdict::kNew || verdict == ServerCharacters::Verdict::kOk) {
+				const bool first = a_player.serverCharacter != status->character;
+				a_player.serverCharacter = status->character;
+				if (first) {
+					dailyClaim(a_player);  // Fallout 4 Online: the daily reward, for this character
+				}
 				if (const auto pack = characters.PackOf(status->character); pack != ServerCharacters::NO_PACK && pack <= Protocol::MAX_STARTER_PACK) {
 					send(a_player.key, Protocol::Encode(Protocol::StarterPack{ pack }), true);
 				}
@@ -5948,7 +5963,6 @@ void Server::Run()
 		}
 		if (score.bountyPaid) {
 			leaderboard.Bounty(a_player.helloId, a_player.name, *score.bountyPaid);
-			boardAdd(a_player, OnlineSocial::Job::kBounties);
 			leaderboard.Caps(a_player.helloId, a_player.name, 0);
 		}
 	};
@@ -6279,10 +6293,14 @@ void Server::Run()
 				return ChatCommands::Replies{ { a_caller.id, OnlineSocial::SeasonStatus(month, day) } };
 			});
 			chatCommands.Add("board", "!board (today's jobs for caps)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
-				return ChatCommands::Replies{ { a_caller.id, board.Show(a_caller.identity, localDay()) } };
+				const auto* player = playerById(a_caller.id);
+				return ChatCommands::Replies{ { a_caller.id, player && player->serverCharacter != 0 ? board.Show(player->serverCharacter, localDay()) :
+																									 std::string{ "[Board] Jobs are for server characters: play one first." } } };
 			});
 			chatCommands.Add("daily", "!daily (your login streak)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
-				return ChatCommands::Replies{ { a_caller.id, logins.Status(a_caller.identity, localDay()) } };
+				const auto* player = playerById(a_caller.id);
+				return ChatCommands::Replies{ { a_caller.id, player && player->serverCharacter != 0 ? logins.Status(player->serverCharacter, localDay()) :
+																									 std::string{ "[Daily] Daily rewards are for server characters: play one first." } } };
 			});
 		}
 		chatCommands.Add("shield", "!shield", [&](const ChatCommands::Caller& a_caller, std::string_view) {

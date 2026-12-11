@@ -4,12 +4,13 @@
 // passes the day in), so the tests can drive it.
 //
 // - Emotes: "!wave", "!dance"... said to everyone in chat as "* Name waves."
-// - Titles: a rank earned on the leaderboard (kills, bounties, event wins, days played), shown before a player's chat
+// - Titles: a rank earned on the leaderboard (kills, event wins, joins: what the server itself counted), shown before a player's chat
 //   lines and in !players.
 // - Daily login rewards: the first join of each day pays caps, more for each day in a row (a week tops it out), kept
 //   by the game's identity in a small text file beside the server.
-// - Bounty board: three jobs a day for everyone (kill so many enemies, collect /bounty bounties, fight in an event, play
-//   so many minutes), each paying caps once to each player who finishes it. Progress lives for the day, in memory.
+// - Bounty board: three jobs a day for everyone (kill so many enemies, fight in an event, play so many minutes), each
+//   paying caps once to each server character that finishes it. Only what the server itself sees counts (a game's own
+//   chat lines, like /bounty's, can say anything). Progress lives for the day, in memory.
 // - Seasons: themed weeks on the calendar (Halloween, the holidays...) said on join and in !season, when the daily
 //   reward and the bounty board pay more.
 // - Clans: "!clan create TAG Name" makes one; its tag goes before its members' chat lines, "!c text" talks to the clan
@@ -19,6 +20,7 @@
 //   kept in a small text file beside the server.
 
 #include "OnlineExtras.h"
+#include "Protocol.h"
 
 #include <algorithm>
 #include <cctype>
@@ -98,7 +100,6 @@ namespace OnlineSocial
 		Title{ "Legend", "win 10 events", [](const OnlineExtras::Score& a_s) { return a_s.eventWins >= 10; } },
 		Title{ "Warlord", "1000 kills", [](const OnlineExtras::Score& a_s) { return a_s.kills >= 1000; } },
 		Title{ "Champion", "win 3 events", [](const OnlineExtras::Score& a_s) { return a_s.eventWins >= 3; } },
-		Title{ "Bounty Hunter", "collect 25 bounties", [](const OnlineExtras::Score& a_s) { return a_s.bounties >= 25; } },
 		Title{ "Veteran", "500 kills", [](const OnlineExtras::Score& a_s) { return a_s.kills >= 500; } },
 		Title{ "Regular", "join 30 times", [](const OnlineExtras::Score& a_s) { return a_s.joins >= 30; } },
 		Title{ "Gunslinger", "100 kills", [](const OnlineExtras::Score& a_s) { return a_s.kills >= 100; } },
@@ -159,6 +160,8 @@ namespace OnlineSocial
 	}
 
 	// The chat line for a reward.
+	static_assert(DAILY_MAX_CAPS <= Protocol::MAX_DAILY_REWARD / 2, "the daily reward at a season's double pay must fit kDailyReward");
+
 	[[nodiscard]] inline std::string RewardLine(const Reward& a_reward)
 	{
 		const auto next = DailyCaps(a_reward.streak + 1);
@@ -273,7 +276,6 @@ namespace OnlineSocial
 	enum class Job : std::uint8_t
 	{
 		kKills,       // enemies killed
-		kBounties,    // /bounty bounties collected
 		kEventKills,  // kills during a scheduled event
 		kMinutes,     // minutes on the server
 	};
@@ -291,11 +293,11 @@ namespace OnlineSocial
 	inline constexpr std::array JOBS{
 		JobDef{ Job::kKills, 15, 75, "Kill {} enemies" },
 		JobDef{ Job::kMinutes, 30, 50, "Play {} minutes" },
-		JobDef{ Job::kBounties, 2, 100, "Collect {} /bounty bounties" },
+		JobDef{ Job::kEventKills, 3, 100, "Get {} kills during a server event (!events)" },
 		JobDef{ Job::kKills, 40, 150, "Kill {} enemies" },
 		JobDef{ Job::kEventKills, 5, 150, "Get {} kills during a server event (!events)" },
 		JobDef{ Job::kMinutes, 90, 125, "Play {} minutes" },
-		JobDef{ Job::kBounties, 4, 200, "Collect {} /bounty bounties" },
+		JobDef{ Job::kMinutes, 150, 200, "Play {} minutes" },
 		JobDef{ Job::kKills, 75, 250, "Kill {} enemies" },
 	};
 	inline constexpr std::size_t BOARD_JOBS = 3;
@@ -567,6 +569,21 @@ namespace OnlineSocial
 		Season{ "Harvest Festival", 11, 22, 11, 28, "Harvest Festival: thanks for playing! Double caps from the daily reward and the bounty board.", 2 },
 		Season{ "Holiday Season", 12, 15, 12, 30, "Happy holidays, wastelanders! Daily rewards and bounty board jobs pay double until Dec 30.", 2 },
 	};
+
+	// Every payment the server sends, at any season's pay, fits kDailyReward (its decoder refuses more).
+	static_assert([] {
+		for (const auto& season : SEASONS) {
+			if (season.pay > 2 || DAILY_MAX_CAPS * season.pay > Protocol::MAX_DAILY_REWARD) {
+				return false;
+			}
+			for (const auto& job : JOBS) {
+				if (job.caps * season.pay > Protocol::MAX_DAILY_REWARD) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}());
 
 	// The season on this date (month 1-12), if any.
 	[[nodiscard]] constexpr const Season* SeasonOn(int a_month, int a_day)

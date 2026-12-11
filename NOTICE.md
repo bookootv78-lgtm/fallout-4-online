@@ -110,7 +110,8 @@ through unpaused menus, a leaked ExtraDataList lock and a server switch that tur
 New: common/OnlineSocial.h (emotes, titles earned on the leaderboard, daily login streaks, the bounty board's daily jobs, season events, clans, the mailbox, patch notes), tests/OnlineSocialTests.cpp.
 Changed: common/Server.cpp and common/Server.h (!emotes and each emote, !titles, !daily, !board (three jobs a day,
 paid in caps once each), !season (themed weeks when the daily reward and the board pay double), !clan and !c (`--clans-file`: clan tags before chat, clan chat), !news (`--news-file`: patch notes, the first line said on join), !mail (`--mail-file`: notes read to a player when they next join); a title before each chat line and
-in !players; `--daily-file` pays the first join of each day in caps, more for each day in a row), common/OnlineExtras.h (FindByName), common/Protocol.h
+in !players; `--daily-file` pays a server character's first join of each day in caps, more for each day in a row; the daily
+reward and the board are kept by the server character the server accepted, and count only what the server saw), common/OnlineExtras.h (FindByName), common/Protocol.h
 (kDailyReward 209: the caps the player's game gives them), common/FormTranslate.h, src/net/Session.cpp and
 src/game/Extras.cpp (the caps given once the game is settled), server/main.cpp (`--daily-file`, `--mail-file`, `--clans-file`, `--news-file`, backed up with the
 others), tools/home-server/install-server.ps1 (`--daily-file daily.txt --mail-file mail.txt --clans-file clans.txt --news-file news.txt`; copies the new

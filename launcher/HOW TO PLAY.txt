@@ -85,8 +85,8 @@ SERVER COMMANDS (type them in chat; only you see the answer)
             server and 2 minutes each time after. Attacking another player ends it.
 !daily      your login streak: the first time you join each day you get caps (25 on day 1, 25 more each
             day in a row, and a 100-cap bonus on every 7th day). Miss a day and it starts over.
-!board      today's bounty board: three jobs (kill enemies, collect bounties, fight in an event, play a
-            while), each paying caps once when you finish it. New jobs every day.
+!board      today's bounty board: three jobs (kill enemies, fight in an event, play a while), each
+            paying caps once to your server character when you finish it. New jobs every day.
 !mail       leave a note for another player: !mail Name: your note. If they're offline they get it the next
             time they join; if they're on, right away.
 !season     the season event: Halloween Week, the Harvest Festival, the Holiday Season, New Year and more.

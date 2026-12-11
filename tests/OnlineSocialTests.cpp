@@ -32,6 +32,21 @@ namespace
 	}
 
 	auto Chat(std::string_view a_text) { return Protocol::Encode(Protocol::ChatLine{ 0, std::string{ a_text } }, MT::kChat); }
+
+	// Their game's status: playing this character at this level (what the server judges server characters by).
+	void Status(Fixture& a_f, PeerId a_peer, std::uint64_t a_character, std::uint16_t a_level)
+	{
+		Protocol::PlayerStatus status;
+		status.health = 100;
+		status.level = a_level;
+		status.character = a_character;
+		a_f.fake->Deliver(a_peer, Protocol::Encode(status, MT::kReportStatus));
+	}
+
+	auto Rewards(const std::vector<std::vector<std::uint8_t>>& a_packets)
+	{
+		return Decoded(a_packets, MT::kDailyReward, [](auto a_data) { return Protocol::DecodeDailyReward(a_data); });
+	}
 }
 
 TEST("online social: emotes read as the player doing them, at another player when named")
@@ -102,14 +117,19 @@ TEST("online social: the daily reward is paid once a day, grows with the streak 
 TEST("online social: in a running server, a joiner gets today's reward once, emotes go to all and chat carries titles")
 {
 	TempSessionFile daily;
+	TempSessionFile characters;
 	{
 		Server::Options options;
 		options.dailyFile = daily.path.string();
+		options.charactersFile = characters.path.string();
 		Fixture f{ options };
 		JoinAs(f, 1, "Alice", 0xA11CE);
 		const auto bob = JoinAs(f, 2, "Bob", 0xB0B);
+		CHECK(Rewards(Received(f, 1)).empty());  // nothing before the server has their character
+		Status(f, 1, 0xC1, 1);
+		Status(f, 2, 0xC2, 1);
 		const auto alice = Received(f, 1);
-		const auto rewards = Decoded(alice, MT::kDailyReward, [](auto a_data) { return Protocol::DecodeDailyReward(a_data); });
+		const auto rewards = Rewards(alice);
 		REQUIRE(rewards.size() == 1);
 		const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
 		std::tm    local{};
@@ -146,6 +166,35 @@ TEST("online social: in a running server, a joiner gets today's reward once, emo
 	CHECK(read.Size() == 2);
 }
 
+TEST("online social: the daily reward is kept by the server character: a new identity gets nothing, a refused character uses nothing")
+{
+	TempSessionFile daily;
+	TempSessionFile characters;
+	Server::Options options;
+	options.dailyFile = daily.path.string();
+	options.charactersFile = characters.path.string();
+	Fixture f{ options };
+	JoinAs(f, 1, "Alice", 0xA11CE);
+	Status(f, 1, 0xC1, 1);
+	CHECK(Rewards(Received(f, 1)).size() == 1);
+	Status(f, 1, 0xC1, 2);  // a level up: judged again, paid no more
+	CHECK(Rewards(Received(f, 1)).empty());
+	f.fake->Drop(1);
+	// The same character from a game with another identity: today's is paid.
+	JoinAs(f, 2, "Alice", 0xD1FF);
+	Status(f, 2, 0xC1, 2);
+	CHECK(Rewards(Received(f, 2)).empty());
+	f.fake->Deliver(2, Chat("!daily"));
+	CHECK(Has(Lines(Received(f, 2)), "Today's reward is paid"));
+	// A character the server refuses (too high a level to be new here) gets nothing.
+	JoinAs(f, 3, "Carol", 0xCA201);
+	f.fake->Deliver(3, Chat("!board"));
+	CHECK(Has(Lines(Received(f, 3)), "Jobs are for server characters"));
+	Status(f, 3, 0xC3, 40);
+	CHECK(f.fake->WaitFor(3, Type(MT::kReject), std::chrono::milliseconds(2000)));
+	CHECK(Rewards(f.fake->Take(3)).empty());
+}
+
 TEST("online social: no daily file, no daily reward")
 {
 	Fixture f;
@@ -170,7 +219,7 @@ TEST("online social: the bounty board pays each of today's jobs once, and starts
 	}
 	OnlineSocial::BountyBoard board;
 	CHECK(board.Add(0, DAY, Job::kKills).empty());
-	CHECK(board.Add(NORA, DAY, Job::kBounties).empty());  // not on today's board
+	CHECK(board.Add(NORA, DAY, Job::kEventKills).empty());  // not on today's board
 	for (int i = 0; i < 14; ++i) {
 		CHECK(board.Add(NORA, DAY, Job::kKills).empty());
 	}
@@ -193,10 +242,13 @@ TEST("online social: the bounty board pays each of today's jobs once, and starts
 TEST("online social: in a running server, !board shows today's jobs")
 {
 	TempSessionFile daily;
+	TempSessionFile characters;
 	Server::Options options;
 	options.dailyFile = daily.path.string();
+	options.charactersFile = characters.path.string();
 	Fixture f{ options };
 	JoinAs(f, 1, "Alice", 0xA11CE);
+	Status(f, 1, 0xC1, 1);
 	Clear(f, { 1 });
 	f.fake->Deliver(1, Chat("!board"));
 	CHECK(Has(Lines(Received(f, 1)), "[Board] Today's jobs: 1."));
