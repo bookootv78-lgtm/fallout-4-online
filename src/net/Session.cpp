@@ -37,6 +37,7 @@
 #include "CallGuardSetup.h"
 #include "CrashWatch.h"
 #include "game/Compass.h"
+#include "game/SyncAnimProbe.h"
 #include "game/ExitInventory.h"
 #include "game/FadeWatch.h"
 #include "game/FrameLoans.h"
@@ -46,6 +47,7 @@
 #include "game/MenuIcons.h"
 #include "game/MirrorFrames.h"
 #include "game/Companions.h"
+#include "game/Extras.h"
 #include "game/Karma.h"
 #include "game/SettlementAttacks.h"
 #include "game/RealTime.h"
@@ -1091,6 +1093,11 @@ namespace Session
 					Online::ApplyChat(*msg);
 				}
 				break;
+			case MessageType::kDailyReward:  // Fallout 4 Online: caps for today's first join (common/OnlineSocial.h)
+				if (const auto msg = Protocol::DecodeDailyReward(a_data)) {
+					Extras::OnDailyReward(msg->caps);
+				}
+				break;
 			case MessageType::kStarterPack:  // Fallout 4 Online: our character's own starter pack (ServerCharacters)
 				if (const auto msg = Protocol::DecodeStarterPack(a_data)) {
 					AltStart::OnStarterPack(msg->pack);
@@ -1177,7 +1184,7 @@ namespace Session
 				break;
 			case MessageType::kWorkshopItem:
 				if (const auto msg = Protocol::DecodeWorkshopItem(a_data)) {
-					WorkshopSync::Apply(*msg);
+					WorkshopSync::Apply(*msg, true);
 				}
 				break;
 			case MessageType::kWorkshopItems:
@@ -2375,6 +2382,7 @@ namespace Session
 		MenuBadges::Frame();
 		if (InGame()) {
 			FadeWatch::Frame();
+			SyncAnimProbe::Frame();  // dev channel only (installed); nothing to do otherwise
 		}
 		PERF_NEXT(perf, "Puppets");
 		Puppets::Tick();

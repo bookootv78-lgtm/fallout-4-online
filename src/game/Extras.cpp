@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "Text.h"
+#include "game/AltStart.h"
 #include "game/Hud.h"
 #include "game/Online.h"
 #include "game/OpenMenus.h"
@@ -10,6 +11,8 @@
 #include "net/Session.h"
 
 #include <ShlObj.h>
+#include <atomic>
+#include <mutex>
 #include <Windows.h>
 #include <filesystem>
 #include <fstream>
@@ -27,7 +30,7 @@ namespace Extras
 		std::uint32_t sessionKills = 0;
 
 		// Fallout 4 Online's own version (the launcher's, launcher/Launcher.cs VERSION), for the status file.
-		constexpr auto ONLINE_VERSION = "0.4.8";
+		constexpr auto ONLINE_VERSION = "0.4.9";
 
 		// ---- files beside the mod's log (Documents\My Games\Fallout4\F4SE), the folder asked of Windows once ----
 		const std::filesystem::path& F4seFolder()
@@ -403,9 +406,42 @@ namespace Extras
 		SaveWeekly();
 	}
 
+	namespace
+	{
+		// The server's daily reward or a bounty board job's pay, given on the main thread (OnDailyReward): only to the
+		// character still in the session it came in, within DAILY_KEEP, after the fast start's own items are in (its
+		// removeallitems would take them); otherwise it is dropped, never given to whatever game loads next.
+		constexpr auto             DAILY_KEEP = std::chrono::minutes(3);
+		std::mutex                 dailyLock;
+		std::uint32_t              dailyCaps = 0;
+		Clock::time_point          dailyAt{};
+	}
+
+	void OnDailyReward(std::uint32_t a_caps)
+	{
+		std::scoped_lock l{ dailyLock };
+		dailyCaps = (std::min)(dailyCaps + a_caps, Protocol::MAX_DAILY_REWARD * 4);
+		dailyAt = Clock::now();
+	}
+
 	void Frame()
 	{
 		const auto now = Clock::now();
+		// The server's line in chat says what it is for; the caps go in once the game is settled (not mid-load).
+		{
+			std::unique_lock l{ dailyLock };
+			if (dailyCaps != 0) {
+				if (now - dailyAt > DAILY_KEEP || Session::GetStatus().link != Session::Status::Link::kJoined) {
+					REX::INFO("Extras: dropped {} caps from the server (out of the session, or too late)", dailyCaps);
+					dailyCaps = 0;
+				} else if (Hud::IsSettled() && !AltStart::Busy() && RE::PlayerCharacter::GetSingleton() && RE::PlayerCharacter::GetSingleton()->GetParentCell()) {
+					const auto caps = std::exchange(dailyCaps, 0);
+					l.unlock();
+					REX::INFO("Extras: daily login reward, {} caps", caps);
+					GiveCaps(caps);
+				}
+			}
+		}
 		CheckBounty(now);
 		WriteStatus(now);
 		ReportCaps(now);

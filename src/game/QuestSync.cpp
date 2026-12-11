@@ -3573,6 +3573,11 @@ namespace QuestSync
 		party = std::move(a_members);
 	}
 
+	bool InParty(std::uint32_t a_player)
+	{
+		return party.size() > 1 && std::ranges::find(party, a_player) != party.end();
+	}
+
 	void ApplyParty(const Protocol::QuestStage& a_stage)
 	{
 		const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_stage.quest);

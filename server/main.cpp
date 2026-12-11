@@ -5,7 +5,8 @@
 // always may. The console changes it while the server runs (allow, disallow, allowed); the change lasts until it stops.
 // --max-world-entries: how much each of the session's tables may hold (at most the default, 60000).
 // --max-share: how much one player other than the host may add to each table this run (kills, pickups,
-// doors, quest stages, loot and building alike; moved objects' places at most 512 whatever is given). Both are for trying
+// doors, quest stages, loot and building alike; moved objects' places at most 512 whatever is given; of the building, 2 in 5
+// at one settlement, 4000 by default). Both are for trying
 // the limits (tools\soak.ps1 -Abuse).
 // The session's rules, as the game's ini sets them when it hosts (dist/F4Multiplayer.ini): --no-revive (bRevive = false),
 // --bleed-out (iBleedOutSeconds), --revive-seconds (fReviveSeconds), --revive-health (iReviveHealth), --max-revives
@@ -210,7 +211,7 @@ int main(int argc, char* argv[])
 	options.sharedStory = true;  // as the game's own hosting (sStory = shared); --own-story for each player's own
 	options.port = Protocol::DEFAULT_PORT;
 	options.events = OnlineExtras::DefaultEvents();  // Fallout 4 Online: a world boss hour every evening, a raid on Saturdays
-	options.onlineVersion = "0.4.8";
+	options.onlineVersion = "0.4.9";
 	options.spawnShield = true;  // and spawn protection (--no-spawn-shield: off)
 
 	for (int i = 1; i < argc; ++i) {
@@ -281,6 +282,14 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (arg == "--leaderboard-file" && hasValue) {
 			options.leaderboardFile = argv[++i];
+		} else if (arg == "--news-file" && hasValue) {
+			options.newsFile = argv[++i];  // Fallout 4 Online: patch notes
+		} else if (arg == "--clans-file" && hasValue) {
+			options.clansFile = argv[++i];  // Fallout 4 Online: clans
+		} else if (arg == "--mail-file" && hasValue) {
+			options.mailFile = argv[++i];  // Fallout 4 Online: notes left for players
+		} else if (arg == "--daily-file" && hasValue) {
+			options.dailyFile = argv[++i];  // Fallout 4 Online: daily login rewards
 		} else if (arg == "--status-file" && hasValue) {
 			options.statusFile = argv[++i];
 		} else if (arg == "--web-port" && hasValue && ParseNumber(argv[i + 1], webPort)) {
@@ -355,6 +364,7 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (std::size_t share = 0; arg == "--max-share" && hasValue && ParseNumber(argv[i + 1], share)) {
 			options.maxWorldEntriesPerPlayer = options.maxContainerChangesPerPlayer = options.maxWorkshopItemsPerPlayer = options.maxObjectPlacesPerPlayer = share;
+			options.maxWorkshopItemsPerSettlement = Server::Options::SettlementShareOf(share);
 			++i;
 		} else {
 			std::cerr << "usage: F4MPServer [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH] [--loopback-only] [--max-world-entries N] [--max-share N]\n"
@@ -363,7 +373,7 @@ int main(int argc, char* argv[])
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
 						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n"
 						 "                  [--leaderboard-file PATH] [--status-file PATH] [--boss-time WHEN] [--raid-time WHEN] [--no-events] [--no-spawn-shield] [--web-port N] [--reports-dir PATH]\n"
-						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--companion-fall SECONDS] [--karma-file PATH] [--mod-rules PATH] [--events-file PATH]\n"
+						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--companion-fall SECONDS] [--karma-file PATH] [--daily-file PATH] [--mail-file PATH] [--clans-file PATH] [--news-file PATH] [--mod-rules PATH] [--events-file PATH]\n"
 						 "                  [--characters-file PATH]\n"
 						 "                  [--admin-password-file PATH] [--admins-file PATH] [--restart-at HH:MM] [--backup-dir DIR] [--backups N]\n";
 			return 2;
@@ -400,6 +410,15 @@ int main(int argc, char* argv[])
 		}
 		if (!options.karmaFile.empty()) {
 			BackUp(options.karmaFile, backupDir, backupsKept);  // Fallout 4 Online: who saw what, followers' loyalty
+		}
+		if (!options.dailyFile.empty()) {
+			BackUp(options.dailyFile, backupDir, backupsKept);  // Fallout 4 Online: login streaks
+		}
+		if (!options.mailFile.empty()) {
+			BackUp(options.mailFile, backupDir, backupsKept);  // Fallout 4 Online: notes waiting
+		}
+		if (!options.clansFile.empty()) {
+			BackUp(options.clansFile, backupDir, backupsKept);  // Fallout 4 Online: clans
 		}
 	}
 

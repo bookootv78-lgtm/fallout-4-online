@@ -174,6 +174,19 @@ namespace OnlineExtras
 			return it != scores.end() ? &it->second : nullptr;
 		}
 
+		// Everyone known by this name, letter case aside (a name can be shared).
+		[[nodiscard]] std::vector<std::uint64_t> FindByName(std::string_view a_name) const
+		{
+			std::vector<std::uint64_t> out;
+			const auto                 wanted = ChatCommands::Lower(a_name);
+			for (const auto& [id, score] : scores) {
+				if (!wanted.empty() && ChatCommands::Lower(score.name) == wanted) {
+					out.push_back(id);
+				}
+			}
+			return out;
+		}
+
 		void Joined(std::uint64_t a_identity, std::string_view a_name)
 		{
 			if (auto* score = Of(a_identity, a_name)) {

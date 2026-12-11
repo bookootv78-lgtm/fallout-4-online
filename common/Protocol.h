@@ -472,6 +472,7 @@ namespace Protocol
 		kReportPartyStage = 206,  // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
 		kPartyStage = 207,        // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
 		kPartyMembers = 208,      // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
+		kDailyReward = 209,       // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -7016,6 +7017,38 @@ namespace Protocol
 		msg.kind = static_cast<PingKind>(kind);
 		// Inside (a cell) or outside (a worldspace): one of the two.
 		if ((msg.cell == 0) == (msg.worldspace == 0) || !PingTargetOk(msg)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Fallout 4 Online, kDailyReward: caps for the first join of the day or a bounty board job (common/OnlineSocial.h),
+	// given by our game.
+	inline constexpr std::uint32_t MAX_DAILY_REWARD = 1000;
+	struct DailyReward
+	{
+		std::uint32_t caps = 0;
+		std::uint16_t streak = 0;  // days in a row, this one too (0: not a login reward: a bounty board job's pay)
+
+		bool operator==(const DailyReward&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const DailyReward& a_msg)
+	{
+		Writer w{ MessageType::kDailyReward };
+		w.U32(a_msg.caps);
+		w.U16(a_msg.streak);
+		return w.Data();
+	}
+
+	inline std::optional<DailyReward> DecodeDailyReward(std::span<const std::uint8_t> a_data)
+	{
+		Reader      r{ a_data };
+		DailyReward msg;
+		r.U8();
+		msg.caps = r.U32();
+		msg.streak = r.U16();
+		if (!r.Ok() || !r.AtEnd() || msg.caps == 0 || msg.caps > MAX_DAILY_REWARD) {
 			return std::nullopt;
 		}
 		return msg;

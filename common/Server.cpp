@@ -17,6 +17,8 @@
 #include "Name.h"
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
+#include "BuiltStock.h"
+#include "ClockPace.h"
 #include "CompanionBook.h"
 #include "KarmaBook.h"
 #include "ServerCharacters.h"
@@ -24,6 +26,7 @@
 #include "PartyBook.h"
 #include "PvpRules.h"
 #include "OnlineServer.h"
+#include "OnlineSocial.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
 #include "WorkshopPace.h"
@@ -40,6 +43,7 @@
 #include "TokenBucket.h"
 #include "VersionCheck.h"
 #include "WorkshopStore.h"
+#include "XpBook.h"
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedRoll.h"
@@ -182,6 +186,17 @@ namespace
 	// starts a new budget of its own, but not of this one.
 	constexpr double JOINERS_SHARE = 2.0;
 	constexpr std::size_t MAX_COMPANIONS_PER_PLAYER = 4;
+	// A quest completed (kReportQuestDone, a HUD line in every other game): one player's game says a few at once (a quest
+	// line's end completes more than one), then one every 20 s; the same quest again from them within
+	// QUEST_DONE_AGAIN is a repeat. At most MAX_QUEST_DONES_KEPT quests remembered per player.
+	constexpr double      QUEST_DONE_BURST = 8.0;
+	constexpr double      QUEST_DONES_PER_SECOND = 1.0 / 20.0;
+	constexpr auto        QUEST_DONE_AGAIN = std::chrono::minutes(2);
+	constexpr std::size_t MAX_QUEST_DONES_KEPT = 256;
+	// A choice at a quest's terminal (kReportTerminalChoice): a player's clicks at a terminal, a few at once, then one every
+	// two seconds. A row set once (TerminalValues::once) is taken once while the last one is fresh (TERMINAL_CHOICE_LIFE).
+	constexpr double      TERMINAL_CHOICE_BURST = 6.0;
+	constexpr double      TERMINAL_CHOICES_PER_SECOND = 0.5;
 	// Hello identities remembered per server run; a client can make up new ones, so there's a cap.
 	constexpr std::size_t MAX_IDENTITIES = 1024;
 	// Budgets remembered per server run (see Budget). Past this, the one unused longest goes; never one
@@ -189,11 +204,6 @@ namespace
 	constexpr std::size_t MAX_BUDGET_KEYS = 1024;
 	constexpr std::size_t MAX_WORKSHOP_ITEMS = 20000;  // built objects remembered for joiners (a big settlement is a few thousand)
 	constexpr std::size_t MAX_WORLD_SCRAPS = 20000;    // pieces of the world scrapped, remembered apart from what's built
-	// Shared XP: at most MAX_XP_SHARE per XP_REFILL_TIME, in at most XP_REPORT_BURST reports
-	// (one more each XP_REPORT_INTERVAL).
-	constexpr auto XP_REFILL_TIME = std::chrono::seconds(10);
-	constexpr int  XP_REPORT_BURST = 10;
-	constexpr auto XP_REPORT_INTERVAL = std::chrono::milliseconds(500);
 	// Connections that haven't said Hello by then are dropped (they hold a slot).
 	constexpr auto HELLO_TIMEOUT = std::chrono::seconds(5);
 	// The source (ServerTransport::Source) every connection from this machine but the host's own game is given at its hello:
@@ -325,9 +335,7 @@ namespace
 	{
 		double            worldStateTokens = WORLD_STATE_BUCKET;
 		Clock::time_point worldStateRefill{};
-		float             xpBudget = Protocol::MAX_XP_SHARE;
-		float             xpReports = XP_REPORT_BURST;
-		Clock::time_point xpRefilled{};
+		XpBook::Account   xp;  // shared kill XP: what their kills cover, and its pace (common/XpBook.h)
 		Clock::time_point lastFace{};
 		Clock::time_point lastLine{};
 		bool              floodLogged = false;
@@ -342,6 +350,9 @@ namespace
 		TokenBucket       storageMoves{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };      // moves at storage another game keeps
 		TokenBucket       storageRefusals{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };   // those answered refused
 		TokenBucket       storageViews{ STORAGE_VIEW_BURST, STORAGE_VIEWS_PER_SECOND };     // contents sent to a view
+		TokenBucket       questDones{ QUEST_DONE_BURST, QUEST_DONES_PER_SECOND };         // quests completed, told to the others
+		std::unordered_map<std::uint32_t, Clock::time_point> questDoneAt;                 // ...each one's last, for repeats
+		TokenBucket       terminalChoices{ TERMINAL_CHOICE_BURST, TERMINAL_CHOICES_PER_SECOND };  // choices at quest terminals
 		Clock::time_point spawnsLogged{};
 		std::size_t       spawnsRefused = 0;
 		std::array<std::size_t, kTables> added{};  // entries their games added to each table this run (built objects: those still kept)
@@ -408,6 +419,9 @@ namespace
 		// their game said hello with.
 		std::uint64_t              transportId = 0;
 		std::uint64_t              helloId = 0;
+		// Fallout 4 Online: the server character the server accepted for them (ServerCharacters' kNew or kOk; 0: none yet).
+		// The daily reward and the bounty board are kept by it, not by the identity their game chooses.
+		std::uint64_t              serverCharacter = 0;
 		// The join guard (common/JoinGuard.h): the remote address they come from (Transport::Source; 0 = none to tell), and
 		// whether their connection still counts as one that isn't in (until welcomed or gone).
 		std::uint64_t              source = 0;
@@ -717,6 +731,9 @@ void Server::Run()
 	// game's book of it (BuiltHolders::Book) starts again should its builder's game give the same ID to a new piece. Made
 	// again from the table when a session is read.
 	std::set<WorkshopStore::Key>                          builtHolders;
+	// What the session has in each of those pieces (common/BuiltStock.h): the most another player's take at a copy of one
+	// can be. Made again from the table when a session is read.
+	BuiltStock                                            builtStock;
 	std::uint32_t                                         builtHoldersRefused = 0;     // moves at a built piece not numbered, refused (takeContainerChange)
 	std::uint32_t                                         builtHoldersUnanswered = 0;  // ...past the refusals' budget: not answered
 	bool                                                  builtRefusedLogged = false;
@@ -872,6 +889,11 @@ void Server::Run()
 	PartyBook::Book                                       parties;    // Fallout 4 Online: parties (an own-story server's)
 	std::unordered_set<std::uint32_t>                     partyQuests;  // quests whose stages went to a party alone: their rewards too
 	std::unordered_map<std::uint32_t, std::vector<std::uint64_t>> partyRewards;  // reward id -> who it is for (RewardBook::Who)
+	// Whose clock is the session's (handleTime): the host's own game's; with none here, the player the console named (clock
+	// <n>) while they are here, else the lowest player ID. A clock other than the host's game's moves the session's on at
+	// most at a sleep's pace (common/ClockPace.h). Not saved.
+	std::optional<std::uint32_t>                          clockKeeper;
+	ClockPace::Pace                                       clockPace;
 	std::map<std::uint32_t, std::uint8_t>                 markers;      // discovered map markers (flags)
 	// NPCs the host's game has had alive in this session (it claimed them or reported their health) or seen
 	// die while another game ran them: its world can't be dead "from its save" about those (see handleDeath).
@@ -942,6 +964,7 @@ void Server::Run()
 			changesReadBack = containerChanges.size();
 			containersAuthored.clear();
 			builtHolders.clear();
+			builtStock.Rebuild(containerChanges);
 			for (const auto& change : containerChanges) {
 				++containersAuthored[change.playerId];
 				if (!Protocol::IsBuiltHolder(change.change)) {
@@ -1239,6 +1262,7 @@ void Server::Run()
 		changesReadBack.reset();
 		containersAuthored.clear();
 		builtHolders.clear();
+		builtStock.Clear();
 		deathPositions.clear();
 		restFrom.clear();
 		diedAt.clear();
@@ -1279,6 +1303,7 @@ void Server::Run()
 		questStageKeys.clear();
 		terminalChoices = {};  // the new session's terminals are untouched; a rejoining maker keeps their player number
 		worldTime.reset();
+		clockPace.Forget();
 		markers.clear();
 		hostHadAlive.clear();
 		nearFullLogged = {};
@@ -2167,10 +2192,106 @@ void Server::Run()
 			log(std::format("server: leaderboard read, {} players", leaderboard.Size()));
 		}
 	}
+	// Fallout 4 Online: daily login rewards (common/OnlineSocial.h, Options::dailyFile; empty: none).
+	OnlineSocial::Logins logins;
+	if (!options.dailyFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.dailyFile)) {
+			logins.Load(*text);
+			log(std::format("server: daily login rewards read, {} players", logins.Size()));
+		}
+	}
+	// Fallout 4 Online: notes left for players (common/OnlineSocial.h, Options::mailFile; empty: no mailbox).
+	OnlineSocial::Mailbox mailbox;
+	if (!options.mailFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.mailFile)) {
+			mailbox.Load(*text);
+			log(std::format("server: mailbox read, {} notes waiting", mailbox.Size()));
+		}
+	}
+	// Fallout 4 Online: clans (common/OnlineSocial.h, Options::clansFile; empty: none).
+	OnlineSocial::Clans clans;
+	if (!options.clansFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.clansFile)) {
+			clans.Load(*text);
+			log(std::format("server: clans read, {}", clans.Size()));
+		}
+	}
+	// Fallout 4 Online: the patch notes (Options::newsFile), read afresh each time so a new week's need no restart.
+	const auto newsLines = [&] {
+		if (options.newsFile.empty()) {
+			return std::vector<std::string>{};
+		}
+		const auto text = OnlineServer::ReadFile(options.newsFile);
+		return text ? OnlineSocial::NewsLines(*text) : std::vector<std::string>{};
+	};
+	const auto unixNow = [] { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
+	// Today's month (1-12) and day on the server machine's own calendar.
+	const auto localDate = [] {
+		const std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+		std::tm           local{};
+#ifdef _WIN32
+		localtime_s(&local, &t);
+#else
+		localtime_r(&t, &local);
+#endif
+		return std::pair{ local.tm_mon + 1, local.tm_mday };
+	};
+	// The season event on now (common/OnlineSocial.h): how many times over the daily reward and the board pay.
+	const auto seasonPay = [&] {
+		const auto [month, day] = localDate();
+		const auto* season = OnlineSocial::SeasonOn(month, day);
+		return season ? season->pay : 1u;
+	};
+	// Today on the server machine's own calendar, as days since 1970.
+	const auto localDay = [] {
+		const std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+		std::tm           local{};
+#ifdef _WIN32
+		localtime_s(&local, &t);
+#else
+		localtime_r(&t, &local);
+#endif
+		const std::chrono::year_month_day date{ std::chrono::year{ local.tm_year + 1900 }, std::chrono::month{ static_cast<unsigned>(local.tm_mon + 1) },
+			std::chrono::day{ static_cast<unsigned>(local.tm_mday) } };
+		return static_cast<std::int64_t>(std::chrono::sys_days{ date }.time_since_epoch().count());
+	};
+	// A player's title (common/OnlineSocial.h): earned on the leaderboard; empty while they have none.
+	const auto titleOf = [&](const Player& a_player) { return OnlineSocial::TitleOf(leaderboard.Find(a_player.helloId)); };
 	// A server line (ChatLine from player 0) to one player.
 	const auto serverLine = [&](std::uint32_t a_id, const std::string& a_text) {
 		if (const auto key = keyOfPlayer(a_id); key != 0) {
 			send(key, Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kChatRelay), true);
+		}
+	};
+	// Fallout 4 Online: the bounty board's jobs (common/OnlineSocial.h; on with the daily rewards, Options::dailyFile). A
+	// job a player finished is paid in caps their game gives them (kDailyReward, no streak).
+	OnlineSocial::BountyBoard board;
+	Clock::time_point         boardMinute{};
+	const auto                boardAdd = [&](const Player& a_player, OnlineSocial::Job a_job) {
+		if (options.dailyFile.empty() || a_player.serverCharacter == 0) {
+			return;
+		}
+		for (const auto& paid : board.Add(a_player.serverCharacter, localDay(), a_job)) {
+			const auto pay = seasonPay();
+			send(a_player.key, Protocol::Encode(Protocol::DailyReward{ paid.caps * pay, 0 }), true);
+			serverLine(a_player.id, pay > 1 ? std::format("{} Season bonus: x{}, {} caps in all.", paid.line, pay, paid.caps * pay) : paid.line);
+			log(std::format("server: player {} finished bounty board job {}, {} caps", a_player.id, paid.job, paid.caps));
+		}
+	};
+	// The daily reward, once the server has accepted their character (handleStatus): kept by that character, so a game
+	// that changes its identity gets nothing new, and a refused character uses up nothing.
+	const auto dailyClaim = [&](const Player& a_player) {
+		if (options.dailyFile.empty() || a_player.serverCharacter == 0) {
+			return;
+		}
+		if (const auto reward = logins.Claim(a_player.serverCharacter, localDay())) {
+			const auto pay = seasonPay();
+			send(a_player.key, Protocol::Encode(Protocol::DailyReward{ reward->caps * pay, static_cast<std::uint16_t>((std::min)(reward->streak, 0xFFFFu)) }), true);
+			serverLine(a_player.id, OnlineSocial::RewardLine(*reward));
+			if (pay > 1) {
+				serverLine(a_player.id, std::format("[Season] Season bonus: x{}, {} caps in all today.", pay, reward->caps * pay));
+			}
+			log(std::format("server: player {} daily login reward, day {} in a row, {} caps", a_player.id, reward->streak, reward->caps * pay));
 		}
 	};
 	// A kill the session believes (a death's KillerOf): on the leaderboard, and for the event running now.
@@ -2185,6 +2306,10 @@ void Server::Run()
 		}
 		leaderboard.Kill(it->second.helloId, it->second.name);
 		serverEvents.Kill(it->second.helloId, it->second.name);
+		boardAdd(it->second, OnlineSocial::Job::kKills);
+		if (serverEvents.Live()) {
+			boardAdd(it->second, OnlineSocial::Job::kEventKills);
+		}
 	};
 	// A player welcomed: their shield goes up (longer the first time they ever join), and they are told.
 	const auto extrasJoined = [&](const Player& a_player) {
@@ -2198,8 +2323,29 @@ void Server::Run()
 		if (const auto live = serverEvents.Live()) {
 			serverLine(a_player.id, std::format("[Event] {} is on now! Type !events for details.", serverEvents.Defs()[live->first].name));
 		}
+		if (const auto news = newsLines(); !news.empty()) {
+			serverLine(a_player.id, std::format("[News] {}{}", news.front(), news.size() > 1 ? " (more: !news)" : ""));
+		}
+		if (!options.mailFile.empty()) {
+			const auto notes = mailbox.Take(a_player.helloId, unixNow());
+			if (!notes.empty()) {
+				serverLine(a_player.id, std::format("[Mail] You have {} note{} waiting:", notes.size(), notes.size() == 1 ? "" : "s"));
+			}
+			for (const auto& note : notes) {
+				serverLine(a_player.id, note);
+			}
+		}
+		if (!options.dailyFile.empty()) {
+			if (const auto season = std::apply(OnlineSocial::SeasonOn, localDate())) {
+				serverLine(a_player.id, std::format("[Season] {}", season->line));
+			}
+		}
 	};
 	// Fallout 4 Online: a party's members are told who is in it now (a party of one is none: told an empty list).
+	// Fallout 4 Online: a player in a conversation or a scene (their status names the NPC they talk to). Nobody outside
+	// their party can trade with them, and no player's hit lands on them (or theirs on anyone) until it ends.
+	const auto inScene = [](const Player& a_player) { return a_player.status && a_player.status->talkingTo != 0; };
+
 	const auto tellParty = [&](const std::vector<std::uint32_t>& a_members) {
 		const Protocol::PartyMembers now{ a_members.size() < 2 ? std::vector<std::uint32_t>{} : a_members };
 		const auto                   packet = Protocol::Encode(now);
@@ -2982,6 +3128,22 @@ void Server::Run()
 		send(a_player.key, Protocol::Encode(death, Protocol::MessageType::kActorDied), true);
 	};
 
+	// A death the session took (its killerId and playerId set): its killer's kill XP is covered for one kill more
+	// (common/XpBook.h), and any of theirs that waited for it goes to the others now.
+	const auto creditKill = [&](const Protocol::ActorDeath& a_death) {
+		const auto killerId = Protocol::KillerOf(a_death);
+		const auto key = killerId != 0 ? keyOfPlayer(killerId) : ConnectionKey{ 0 };
+		const auto it = key != 0 ? players.find(key) : players.end();
+		if (it == players.end() || !it->second.welcomed) {
+			return;
+		}
+		auto&       killer = it->second;
+		const float xp = budgetOf(killer).xp.Kill(Clock::now());
+		if (xp >= 1.0f) {
+			broadcast(Protocol::Encode(Protocol::XpGain{ killer.id, xp }, Protocol::MessageType::kPartyXp), true, killer.key);
+		}
+	};
+
 	// A spawn died: in its owner's game, or in the game of a player fighting their copy of it (they hurt it or tried to
 	// take it over within Options::deathGrace, as for any NPC another game runs). Not kept with the session's dead: it is
 	// in no save but its owner's, and its id may name another spawn later. Its owner's game kills it (a friend's kill),
@@ -3010,6 +3172,7 @@ void Server::Run()
 		a_death.killerId = friendsKill(a_player, a_death, now);
 		a_death.playerId = a_player.id;
 		broadcast(Protocol::Encode(a_death, Protocol::MessageType::kActorDied), true, a_player.key);
+		creditKill(a_death);
 		extrasKill(Protocol::KillerOf(a_death));  // Fallout 4 Online
 		sendOwners({ { a_death.refId, 0 } }, 0);
 		endLoansOfGoneSpawns();
@@ -3239,6 +3402,7 @@ void Server::Run()
 		death->killerId = friendsKill(a_player, *death, diedNow);
 		death->playerId = a_player.id;
 		broadcast(Protocol::Encode(*death, Protocol::MessageType::kActorDied), true, a_player.key);
+		creditKill(*death);
 		extrasKill(Protocol::KillerOf(*death));  // Fallout 4 Online: the leaderboard and the event running now
 		// Its next life (a cell reset) is another roll, the same in every game: each is told the count, the reporter too.
 		if (const auto life = rollLives.find(death->refId); life != rollLives.end() || rollLives.size() < Protocol::MAX_SESSION_ROLLS) {
@@ -3647,6 +3811,21 @@ void Server::Run()
 			refuse(Protocol::StorageReason::kClosed);  // no such piece kept: nobody's to change
 			return;
 		}
+		// A built piece is emptied by the session alone, as it leaves the building (builtGone); no game reports one (a
+		// player's container is storage, never told bare). And a take at a piece someone else built is made at their copy,
+		// which holds what the session has in the piece (BuiltStock) and nothing of what its builder keeps there: one of more
+		// is refused, so their game undoes it and the builder's own things stay. The host's own game is not judged so.
+		if (built && change->item == Protocol::CONTAINER_EMPTIED) {
+			refusedOnce(a_player, "emptying of a built container", std::format("{:08X}", change->container));
+			return;
+		}
+		if (built && !a_player.local && sent->builder != a_player.id && !builtStock.TakeFits(*change)) {
+			refusedOnce(a_player, "take at a built container past what the session put there",
+				std::format("{} of {:08X} at {:08X}, the session has {}", -change->count, change->item, change->container,
+					builtStock.Of({ change->builder, change->container }, change->item)));
+			refuse(Protocol::StorageReason::kNotHeld);
+			return;
+		}
 		if (a_late && !atFriends) {
 			refuse(Protocol::StorageReason::kClosed);  // a late move is only ever one at storage another game keeps
 			return;
@@ -3761,6 +3940,7 @@ void Server::Run()
 		touched();
 		if (built) {
 			builtHolders.insert({ change->builder, change->container });  // a scrap of the piece empties it (handleWorkshopItem)
+			builtStock.Numbered(containerChanges.back().change);
 		}
 		// Not to a player owed the world state: it carries this change, in order after the ones before it.
 		// Nor to one whose hello waits for their budget: their game restarted, and the hello's world state
@@ -3791,6 +3971,7 @@ void Server::Run()
 		}
 		const auto numbered = static_cast<std::uint32_t>(containerChanges.size());
 		containerChanges.push_back({ numbered, 0, { a_key.second, Protocol::CONTAINER_EMPTIED, -1, a_key.first } });
+		builtStock.Numbered(containerChanges.back().change);
 		noteFill(kContainers, containerChanges.size());
 		touched();
 		for (const auto& [key, other] : players) {
@@ -4384,6 +4565,13 @@ void Server::Run()
 		if (workshop.Adds(*item) && !withinShare(a_player, kWorkshop)) {
 			return;
 		}
+		// ...and past their share at one settlement (Options::maxWorkshopItemsPerSettlement), nothing new there either.
+		if (!a_player.local && workshop.AddsBuilt(*item) &&
+			workshop.BuiltAt(a_player.id, item->workshop) >= options.maxWorkshopItemsPerSettlement) {
+			refusedOnce(a_player, "building past a settlement's share",
+				std::format("{:08X} at workbench {:08X}: {} kept there already", item->refId, item->workshop, options.maxWorkshopItemsPerSettlement));
+			return;
+		}
 		const auto before = workshop.Size();
 		const auto outcome = workshop.Report(*item);
 		auto&      added = budgetOf(a_player).added[kWorkshop];
@@ -4862,6 +5050,20 @@ void Server::Run()
 		}
 		auto choice = Protocol::DecodeTerminalChoice(a_data);
 		if (!choice) {
+			return;
+		}
+		// From a game in the world (a terminal is used there, and the others make a choice only near its maker), at a
+		// player's pace at a terminal; a row set once is taken once while the last is fresh (the others' games make it once).
+		if (!a_player.hasState) {
+			refusedOnce(a_player, "terminal choice before their game said where they are", std::format("row {} = {}", choice->row, choice->value));
+			return;
+		}
+		const auto now = Clock::now();
+		if (const auto& kept = terminalChoices[choice->row]; Protocol::TERMINAL_VALUES[choice->row].once && kept && now - kept->at < TERMINAL_CHOICE_LIFE) {
+			return;  // it happened already
+		}
+		if (!budgetOf(a_player).terminalChoices.Take(now)) {
+			refusedOnce(a_player, "terminal choices faster than a terminal is used", std::format("row {} = {}", choice->row, choice->value));
 			return;
 		}
 		choice->playerId = a_player.id;
@@ -5502,6 +5704,9 @@ void Server::Run()
 		if (!victim || !victim->welcomed) {
 			return;
 		}
+		if (hit->byPlayer && (inScene(*victim) || inScene(a_player))) {
+			return;  // Fallout 4 Online: nobody in a conversation hurts or is hurt by a player
+		}
 		if (!nearPlayerLately(a_player, *victim, HIT_REACH)) {
 			refusedOnce(a_player, "hit far from its victim", std::format("on player {} by {:08X}", victim->id, hit->attacker));
 			return;
@@ -5593,6 +5798,11 @@ void Server::Run()
 			}
 			// Its own starter pack (the game gives it once, and ignores this after).
 			if (verdict == ServerCharacters::Verdict::kNew || verdict == ServerCharacters::Verdict::kOk) {
+				const bool first = a_player.serverCharacter != status->character;
+				a_player.serverCharacter = status->character;
+				if (first) {
+					dailyClaim(a_player);  // Fallout 4 Online: the daily reward, for this character
+				}
 				if (const auto pack = characters.PackOf(status->character); pack != ServerCharacters::NO_PACK && pack <= Protocol::MAX_STARTER_PACK) {
 					send(a_player.key, Protocol::Encode(Protocol::StarterPack{ pack }), true);
 				}
@@ -5640,8 +5850,17 @@ void Server::Run()
 		if (!allowEvent(a_player)) {
 			return;
 		}
+		const bool named = !a_player.local && clockKeeper && std::ranges::any_of(players, [&](const auto& a_entry) {
+			return a_entry.second.welcomed && a_entry.second.id == *clockKeeper;
+		});
 		for (const auto& [key, other] : players) {
-			if (other.welcomed && key != a_player.key && (other.local > a_player.local || (other.local == a_player.local && other.id < a_player.id))) {
+			if (!other.welcomed || key == a_player.key) {
+				continue;
+			}
+			if (other.local > a_player.local) {
+				return;  // the host's own game is here: its clock is the session's
+			}
+			if (other.local == a_player.local && (named ? other.id == *clockKeeper : other.id < a_player.id)) {
 				return;
 			}
 		}
@@ -5663,6 +5882,16 @@ void Server::Run()
 			worldTime = *time;
 			broadcast(Protocol::Encode(*time, Protocol::MessageType::kWorldTime), false, 0);
 			return;
+		}
+		if (a_player.local) {
+			clockPace.Took(a_player.id, *time);
+		} else {
+			const auto clamped = clockPace.Clamped();
+			*time = clockPace.Take(a_player.id, *time, Clock::now());
+			if (clockPace.Clamped() != clamped) {
+				refusedOnce(a_player, "clock moving on faster than sleeping does", std::format("day {:.2f} hour {:.2f}: the others follow it at most a day in ten minutes",
+					time->daysPassed, time->gameHour));
+			}
 		}
 		worldTime = *time;
 		broadcast(Protocol::Encode(*time, Protocol::MessageType::kWorldTime), false, a_player.key);
@@ -5723,7 +5952,10 @@ void Server::Run()
 			sendServerLines(chatCommands.Run(chatCaller(a_player), text));
 			return;
 		}
-		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, text }, Protocol::MessageType::kChatRelay), true, 0);
+		// Fallout 4 Online: the others read it with the speaker's title before it (common/OnlineSocial.h).
+		const auto tag = clans.TagOf(a_player.helloId);
+		const auto said = OnlineSocial::WithTitle(tag, OnlineSocial::WithTitle(titleOf(a_player), text)).substr(0, Protocol::MAX_CHAT_LENGTH);
+		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, said }, Protocol::MessageType::kChatRelay), true, 0);
 		// The game's /stats and /bounty lines carry caps and bounties for the leaderboard (OnlineExtras::ReadChatScore).
 		const auto score = OnlineExtras::ReadChatScore(text);
 		if (score.capsHeld) {
@@ -5895,6 +6127,182 @@ void Server::Run()
 			}
 			return out;
 		});
+		// Fallout 4 Online: emotes, titles and the daily reward (common/OnlineSocial.h).
+		for (const auto& emote : OnlineSocial::EMOTES) {
+			chatCommands.Add(std::string{ emote.word }, "", [&, e = &emote](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+				std::string target;
+				if (std::uint32_t id = 0; !a_args.empty()) {
+					const auto [ptr, ec] = std::from_chars(a_args.data(), a_args.data() + a_args.size(), id);
+					const auto other = ec == std::errc{} && ptr == a_args.data() + a_args.size() ? playerById(id) : nullptr;
+					if (!other || !other->welcomed || other->id == a_caller.id) {
+						return { { a_caller.id, std::format("[Emotes] No other player {} here. Type !players for numbers.", a_args) } };
+					}
+					target = OnlineServer::CleanName(other->name);
+				}
+				return { { 0, OnlineSocial::EmoteLine(*e, OnlineServer::CleanName(a_caller.name), target) } };
+			});
+		}
+		chatCommands.Add("emotes", "!emotes (wave, dance, cheer...)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+			return ChatCommands::Replies{ { a_caller.id, OnlineSocial::EmoteList() } };
+		});
+		chatCommands.Add("titles", "!titles (ranks you can earn)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+			return ChatCommands::Replies{ { a_caller.id, OnlineSocial::TitleList(OnlineSocial::TitleOf(leaderboard.Find(a_caller.identity))) } };
+		});
+		if (!options.newsFile.empty()) {
+			chatCommands.Add("news", "!news (this week's patch notes)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+				ChatCommands::Replies out;
+				for (const auto& line : newsLines()) {
+					out.push_back({ a_caller.id, std::format("[News] {}", line) });
+				}
+				if (out.empty()) {
+					out.push_back({ a_caller.id, "[News] No news right now." });
+				}
+				return out;
+			});
+		}
+		if (!options.clansFile.empty()) {
+			const auto clanHelp = std::string{ "[Clan] !clan create TAG Name, !clan invite <number>, !clan accept, !clan leave, !clan kick <number>, !clan (yours), !c <text> (clan chat)." };
+			chatCommands.Add("clan", "!clan (make or join a clan: !clan help)", [&, clanHelp](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+				const auto space = a_args.find(' ');
+				const auto word = ChatCommands::Lower(a_args.substr(0, space));
+				const auto rest = space == std::string_view::npos ? std::string_view{} : ChatCommands::Trim(a_args.substr(space + 1));
+				const auto other = [&]() -> const Player* {
+					std::uint32_t id = 0;
+					const auto [ptr, ec] = std::from_chars(rest.data(), rest.data() + rest.size(), id);
+					const auto* found = ec == std::errc{} && ptr == rest.data() + rest.size() ? playerById(id) : nullptr;
+					return found && found->welcomed && found->id != a_caller.id ? found : nullptr;
+				};
+				if (word.empty()) {
+					const auto* clan = clans.Of(a_caller.identity);
+					if (!clan) {
+						const auto invite = clans.InviteFor(a_caller.identity);
+						return { { a_caller.id, invite.empty() ? clanHelp : std::format("[Clan] You're invited to [{}]: !clan accept.", invite) } };
+					}
+					std::size_t on = 0;
+					for (const auto& [key, player] : players) {
+						on += player.welcomed && std::ranges::find(clan->members, player.helloId) != clan->members.end() ? 1 : 0;
+					}
+					return { { a_caller.id, std::format("[Clan] [{}] {}: {} member{}, {} on now{}.", clan->tag, clan->name, clan->members.size(), clan->members.size() == 1 ? "" : "s", on,
+												clan->leader == a_caller.identity ? ", you lead it" : "") } };
+				}
+				if (word == "create") {
+					const auto gap = rest.find(' ');
+					return { { a_caller.id, gap == std::string_view::npos ? clans.Create(a_caller.identity, "", "") :
+																			clans.Create(a_caller.identity, rest.substr(0, gap), ChatCommands::Trim(rest.substr(gap + 1))) } };
+				}
+				if (word == "invite" || word == "kick") {
+					const auto* who = other();
+					if (!who) {
+						return { { a_caller.id, std::format("[Clan] Type !clan {} <number> (see !players).", word) } };
+					}
+					const auto name = OnlineServer::CleanName(who->name);
+					if (word == "kick") {
+						return { { a_caller.id, clans.Kick(a_caller.identity, who->helloId, name) } };
+					}
+					const auto said = clans.Invite(a_caller.identity, who->helloId, name);
+					ChatCommands::Replies out{ { a_caller.id, said } };
+					if (said.find("is invited") != std::string::npos) {
+						out.push_back({ who->id, std::format("[Clan] {} invites you to [{}]: type !clan accept.", OnlineServer::CleanName(a_caller.name), clans.InviteFor(who->helloId)) });
+					}
+					return out;
+				}
+				if (word == "accept") {
+					return { { a_caller.id, clans.Accept(a_caller.identity) } };
+				}
+				if (word == "leave") {
+					return { { a_caller.id, clans.Leave(a_caller.identity) } };
+				}
+				return { { a_caller.id, clanHelp } };
+			});
+			chatCommands.Add("c", "!c <text> (talk to your clan)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+				const auto* clan = clans.Of(a_caller.identity);
+				if (!clan) {
+					return { { a_caller.id, "[Clan] You're not in a clan (!clan help)." } };
+				}
+				const auto text = OnlineSocial::Mailbox::Clean(a_args);
+				if (text.empty()) {
+					return { { a_caller.id, "[Clan] Type !c <text>." } };
+				}
+				ChatCommands::Replies out;
+				for (const auto& [key, player] : players) {
+					if (player.welcomed && std::ranges::find(clan->members, player.helloId) != clan->members.end()) {
+						out.push_back({ player.id, std::format("[{}] {}: {}", clan->tag, OnlineServer::CleanName(a_caller.name), text) });
+					}
+				}
+				return out;
+			});
+		}
+		if (!options.mailFile.empty()) {
+			chatCommands.Add("mail", "!mail Name: text (a note they read when they next join)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+				const auto how = ChatCommands::Replies{ { a_caller.id, "[Mail] Type !mail Name: your note (or !mail <number> your note for someone on now)." } };
+				std::uint64_t    to = 0;
+				std::string      toName;
+				std::string_view text;
+				if (const auto colon = a_args.find(':'); colon != std::string_view::npos) {
+					const auto name = ChatCommands::Trim(a_args.substr(0, colon));
+					text = ChatCommands::Trim(a_args.substr(colon + 1));
+					const auto known = leaderboard.FindByName(name);
+					if (known.empty()) {
+						return { { a_caller.id, std::format("[Mail] Nobody called {} has played here.", name) } };
+					}
+					if (known.size() > 1) {
+						return { { a_caller.id, std::format("[Mail] {} players are called {}: send it while they are on, with !mail <number>.", known.size(), name) } };
+					}
+					to = known[0];
+					toName = std::string{ name };
+				} else if (std::uint32_t id = 0; !a_args.empty()) {
+					const auto space = a_args.find(' ');
+					const auto word = a_args.substr(0, space);
+					const auto [ptr, ec] = std::from_chars(word.data(), word.data() + word.size(), id);
+					const auto other = ec == std::errc{} && ptr == word.data() + word.size() ? playerById(id) : nullptr;
+					if (!other || !other->welcomed) {
+						return how;
+					}
+					to = other->helloId;
+					toName = OnlineServer::CleanName(other->name);
+					text = space == std::string_view::npos ? std::string_view{} : ChatCommands::Trim(a_args.substr(space + 1));
+				} else {
+					return how;
+				}
+				// Someone on now reads it at once; otherwise it waits.
+				for (const auto& [key, player] : players) {
+					if (player.welcomed && player.helloId == to && to != 0) {
+						const auto clean = OnlineSocial::Mailbox::Clean(text);
+						if (clean.empty()) {
+							return how;
+						}
+						return { { player.id, std::format("[Mail] From {} (just now): {}", OnlineServer::CleanName(a_caller.name), clean) },
+							{ a_caller.id, std::format("[Mail] {} is on now: they have it.", toName) } };
+					}
+				}
+				switch (mailbox.Send(a_caller.identity, OnlineServer::CleanName(a_caller.name), to, text, unixNow())) {
+				case OnlineSocial::Mailbox::Sent::kDone:
+					return { { a_caller.id, std::format("[Mail] Left for {}: they read it when they next join.", toName) } };
+				case OnlineSocial::Mailbox::Sent::kTheirsFull:
+					return { { a_caller.id, std::format("[Mail] {}'s mailbox is full.", toName) } };
+				case OnlineSocial::Mailbox::Sent::kYoursFull:
+					return { { a_caller.id, std::format("[Mail] You have {} notes waiting to be read already.", OnlineSocial::MAX_MAIL_SENT) } };
+				default:
+					return how;
+				}
+			});
+		}
+		if (!options.dailyFile.empty()) {
+			chatCommands.Add("season", "!season (this season's event)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+				const auto [month, day] = localDate();
+				return ChatCommands::Replies{ { a_caller.id, OnlineSocial::SeasonStatus(month, day) } };
+			});
+			chatCommands.Add("board", "!board (today's jobs for caps)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+				const auto* player = playerById(a_caller.id);
+				return ChatCommands::Replies{ { a_caller.id, player && player->serverCharacter != 0 ? board.Show(player->serverCharacter, localDay()) :
+																									 std::string{ "[Board] Jobs are for server characters: play one first." } } };
+			});
+			chatCommands.Add("daily", "!daily (your login streak)", [&](const ChatCommands::Caller& a_caller, std::string_view) {
+				const auto* player = playerById(a_caller.id);
+				return ChatCommands::Replies{ { a_caller.id, player && player->serverCharacter != 0 ? logins.Status(player->serverCharacter, localDay()) :
+																									 std::string{ "[Daily] Daily rewards are for server characters: play one first." } } };
+			});
+		}
 		chatCommands.Add("shield", "!shield", [&](const ChatCommands::Caller& a_caller, std::string_view) {
 			const auto left = shield.Left(a_caller.id, Clock::now());
 			return ChatCommands::Replies{ { a_caller.id, left == 0 ? std::string{ "[Shield] Your spawn protection is off." } :
@@ -5908,6 +6316,15 @@ void Server::Run()
         if (!options.leaderboardFile.empty() && leaderboard.TakeDirty() && !writeWhole(options.leaderboardFile, leaderboard.Save())) {
             log("server: could not write the leaderboard file");
         }
+        if (!options.dailyFile.empty() && logins.TakeDirty() && !writeWhole(options.dailyFile, logins.Save())) {
+            log("server: could not write the daily login rewards file");
+        }
+        if (!options.mailFile.empty() && mailbox.TakeDirty() && !writeWhole(options.mailFile, mailbox.Save())) {
+            log("server: could not write the mailbox file");
+        }
+        if (!options.clansFile.empty() && clans.TakeDirty() && !writeWhole(options.clansFile, clans.Save())) {
+            log("server: could not write the clans file");
+        }
 	};
 	const auto extrasTick = [&](Clock::time_point a_now) {
 		if (a_now - extrasSecond < std::chrono::seconds(1)) {
@@ -5918,6 +6335,15 @@ void Server::Run()
 		sendServerLines(serverEvents.Tick(wall, [&](std::uint64_t a_identity, const std::string& a_name) { leaderboard.EventWin(a_identity, a_name); }));
 		for (const auto id : shield.Expired(a_now)) {
 			serverLine(id, "[Shield] Your spawn protection has ended. Stay safe out there.");
+		}
+		if (a_now - boardMinute >= std::chrono::minutes(1)) {
+			const bool first = boardMinute == Clock::time_point{};
+			boardMinute = a_now;
+			for (const auto& [key, player] : players) {
+				if (!first && player.welcomed && !player.kicked) {
+					boardAdd(player, OnlineSocial::Job::kMinutes);
+				}
+			}
 		}
 		if (a_now - leaderboardSaved >= std::chrono::seconds(60)) {
 			leaderboardSaved = a_now;
@@ -5944,7 +6370,10 @@ void Server::Run()
 		std::string line = std::format("{} of {} online:", welcomedCount(), options.maxPlayers);
 		for (const auto& [key, player] : players) {
 			if (player.welcomed && !player.kicked) {
-				line += std::format(" {} {},", player.id, OnlineServer::CleanName(player.name));
+				const auto title = titleOf(player);
+				const auto tag = clans.TagOf(player.helloId);
+				line += std::format(" {} {}{}{},", player.id, tag.empty() ? std::string{} : std::format("[{}] ", tag), OnlineServer::CleanName(player.name),
+					title.empty() ? std::string{} : std::format(" [{}]", title));
 			}
 		}
 		if (line.ends_with(',')) {
@@ -6107,6 +6536,14 @@ void Server::Run()
 		const auto msg = Protocol::DecodeTradeMsg(a_data);
 		if (!msg) {
 			return;
+		}
+		// Fallout 4 Online: one in a conversation can't be asked to trade but by their own party.
+		if (msg->op == Protocol::TradeOp::kRequest) {
+			if (const auto other = playerById(msg->otherId); other && other->welcomed && inScene(*other) && !parties.Together(a_player.id, other->id)) {
+				send(a_player.key, Protocol::Encode(Protocol::ChatLine{ 0, std::format("{} is in a conversation. Try again when it's over.", OnlineServer::CleanName(other->name)) },
+					Protocol::MessageType::kChatRelay), true);
+				return;
+			}
 		}
 		sendTrades(tradeBook.Handle(a_player.id, *msg, Clock::now(), [&](std::uint32_t a_id) {
 			const auto other = playerById(a_id);
@@ -6439,21 +6876,19 @@ void Server::Run()
 		if (!gain) {
 			return;
 		}
-		const auto now = Clock::now();
-		auto&      budget = budgetOf(a_player);  // kept across a reconnect: leaving and coming back doesn't refill it
-		if (budget.xpRefilled == Clock::time_point{}) {
-			budget.xpRefilled = now;
+		// Only as far as kills the session took from them cover it (common/XpBook.h); the account is kept across a reconnect:
+		// leaving and coming back doesn't refill it.
+		auto&       account = budgetOf(a_player).xp;
+		const float requested = gain->xp;
+		const float droppedBefore = account.Dropped();
+		gain->xp = account.Report(requested, Clock::now());
+		if (account.Dropped() > droppedBefore) {
+			refusedOnce(a_player, "kill XP past their kills or its pace", std::format("{:.0f} XP reported, {:.0f} passed on, {:.0f} kept for kills to come",
+				requested, gain->xp, account.Pending()));
 		}
-		const float elapsed = std::chrono::duration<float>(now - budget.xpRefilled).count();
-		budget.xpRefilled = now;
-		budget.xpBudget = (std::min)(Protocol::MAX_XP_SHARE, budget.xpBudget + elapsed * Protocol::MAX_XP_SHARE / std::chrono::duration<float>(XP_REFILL_TIME).count());
-		budget.xpReports = (std::min)(static_cast<float>(XP_REPORT_BURST), budget.xpReports + elapsed / std::chrono::duration<float>(XP_REPORT_INTERVAL).count());
-		gain->xp = (std::min)(gain->xp, budget.xpBudget);
-		if (budget.xpReports < 1.0f || gain->xp < 1.0f) {
+		if (gain->xp < 1.0f) {
 			return;
 		}
-		budget.xpReports -= 1.0f;
-		budget.xpBudget -= gain->xp;
 		gain->playerId = a_player.id;
 		broadcast(Protocol::Encode(*gain, Protocol::MessageType::kPartyXp), true, a_player.key);
 	};
@@ -6534,9 +6969,27 @@ void Server::Run()
 			return;
 		}
 		auto done = Protocol::DecodeQuestDone(a_data);
-		if (!done) {
+		if (!done || !Protocol::IsShareableRef(done->quest)) {
+			return;  // a game's own runtime quest is in no other game
+		}
+		// A completion is told once, at the pace quests are completed: the same quest again soon is a repeat.
+		auto&      budget = budgetOf(a_player);
+		const auto now = Clock::now();
+		if (const auto it = budget.questDoneAt.find(done->quest); it != budget.questDoneAt.end() && now - it->second < QUEST_DONE_AGAIN) {
+			refusedOnce(a_player, "quest completed again", std::format("{:08X}", done->quest));
 			return;
 		}
+		if (!budget.questDones.Take(now)) {
+			refusedOnce(a_player, "quests completed faster than play completes them", std::format("{:08X}", done->quest));
+			return;
+		}
+		if (budget.questDoneAt.size() >= MAX_QUEST_DONES_KEPT) {
+			std::erase_if(budget.questDoneAt, [&](const auto& a_entry) { return now - a_entry.second >= QUEST_DONE_AGAIN; });
+			if (budget.questDoneAt.size() >= MAX_QUEST_DONES_KEPT) {
+				budget.questDoneAt.clear();
+			}
+		}
+		budget.questDoneAt[done->quest] = now;
 		done->playerId = a_player.id;
 		broadcast(Protocol::Encode(*done, Protocol::MessageType::kQuestDone), true, a_player.key);
 	};
@@ -7121,13 +7574,19 @@ void Server::Run()
 		std::uint32_t id = 0;
 		if (command == "help") {
 			log("server: console: players | say <text> | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock | "
-				"allowed | allow <address | range | all> | disallow <n | address | range>");
+				"allowed | allow <address | range | all> | disallow <n | address | range> | clock <n | auto>");
 		} else if (command == "say" && words.size() > 1) {
 			// Fallout 4 Online: a line in everyone's chat from the server (the daily restart's warnings say it this way).
 			auto text = a_line.substr(a_line.find("say") + 3);
 			text.remove_prefix((std::min)(text.size(), text.find_first_not_of(" \t")));
 			serverSay(0, text);
 			log("server: console: said in chat");
+		} else if (command == "clock" && words.size() == 2 && words[1] == "auto") {
+			clockKeeper.reset();
+			log("server: console: the session's clock is the host's game's, else the lowest player number's");
+		} else if (command == "clock" && number(id)) {
+			clockKeeper = id;
+			log(std::format("server: console: player {}'s game keeps the session's clock while they are here (unless the host's game is)", id));
 		} else if (command == "players") {
 			log(std::format("server: console: {} in the session{}{}", welcomedCount(), locked ? ", locked" : "", password.empty() ? ", no password" : ", password set"));
 			const auto now = Clock::now();
@@ -7660,6 +8119,7 @@ void Server::Run()
 						// The clock belonged to someone who's gone; the next player brings their own.
 						if (welcomedCount() == 0 && !options.serverClock) {
 							worldTime.reset();
+							clockPace.Forget();
 						}
 					}
 					break;

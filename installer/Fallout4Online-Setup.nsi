@@ -9,7 +9,7 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.4.8"
+  !define VERSION "0.4.9"
 !endif
 !ifndef PAYLOAD
   !define PAYLOAD "payload"
