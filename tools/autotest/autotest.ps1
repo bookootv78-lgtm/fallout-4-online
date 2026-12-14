@@ -457,7 +457,13 @@ try {
 
 		# ---- 6. playing ----
 		Write-Host 'Playing: walk, Pip-Boy, save'
-		if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') { [void](Dev 'menu MessageBoxMenu hide'); Start-Sleep 1 }
+		# Any message box still up (the starter pack, the death rule's notice...) holds the controls: close each, until
+		# none has come back for 3 s.
+		$quiet = 0; $boxEnd = (Get-Date).AddSeconds(20)
+		while ($quiet -lt 3 -and (Get-Date) -lt $boxEnd) {
+			if ((Dev 'menus') -match 'open=[^ ]*MessageBoxMenu') { [void](Dev 'menu MessageBoxMenu hide'); $quiet = 0 } else { $quiet++ }
+			Start-Sleep 1
+		}
 		$focus = Dev 'focus'
 		$menusNow = Dev 'menus'
 		$before = Dev 'pos'
