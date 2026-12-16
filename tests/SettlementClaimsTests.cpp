@@ -61,24 +61,34 @@ TEST("settlement claims: the first to build holds a settlement, nobody else buil
 {
 	SettlementClaims::Book book;
 	using V = SettlementClaims::Verdict;
-	CHECK(book.Build(1, "Alice", SANCTUARY, false) == V::kClaimed);  // only asking
+	CHECK(book.Build(1, "Alice", SANCTUARY, 1000, false) == V::kClaimed);  // only asking
 	CHECK(book.Size() == 0);
-	CHECK(book.Build(1, "Alice", SANCTUARY) == V::kClaimed);
-	CHECK(book.Build(1, "Alice", SANCTUARY) == V::kYours);
-	CHECK(book.Build(2, "Bob", SANCTUARY) == V::kOthers);
-	CHECK(book.Build(1, "Alice", RED_ROCKET) == V::kHasOne);
-	CHECK(book.Build(2, "Bob", RED_ROCKET) == V::kClaimed);
-	CHECK(book.Build(0, "Nobody", 0x1234) == V::kFull);  // no identity: holds nothing
-	CHECK(book.Build(3, "Carol", 0) == V::kFull);        // no workbench: no settlement
+	CHECK(book.Build(1, "Alice", SANCTUARY, 1000) == V::kClaimed);
+	CHECK(book.Build(1, "Alice", SANCTUARY, 1000) == V::kYours);
+	CHECK(book.Build(2, "Bob", SANCTUARY, 1000) == V::kOthers);
+	CHECK(book.Build(1, "Alice", RED_ROCKET, 1000) == V::kHasOne);
+	CHECK(book.Build(2, "Bob", RED_ROCKET, 1000) == V::kClaimed);
+	CHECK(book.Build(0, "Nobody", 0x1234, 1000) == V::kFull);  // no identity: holds nothing
+	CHECK(book.Build(3, "Carol", 0, 1000) == V::kFull);        // no workbench: no settlement
 	CHECK(book.HeldBy(1) == SANCTUARY);
 	CHECK(book.HeldBy(3) == 0);
 	REQUIRE(book.HolderOf(RED_ROCKET));
 	CHECK(book.HolderOf(RED_ROCKET)->name == "Bob");
 
-	CHECK(book.Release(1) == SANCTUARY);
-	CHECK(book.Release(1) == 0);
-	CHECK(book.Build(2, "Bob", SANCTUARY) == V::kHasOne);
-	CHECK(book.Build(3, "Carol", SANCTUARY) == V::kClaimed);
+	// Giving one up frees it for the others, and they wait a day before holding another.
+	CHECK(book.Release(1, 2000) == SANCTUARY);
+	CHECK(book.Release(1, 2000) == 0);
+	CHECK(book.Build(1, "Alice", SANCTUARY, 2001) == V::kWait);
+	CHECK(book.WaitLeft(1, 2001) == SettlementClaims::RECLAIM_WAIT - 1);
+	CHECK(book.Build(1, "Alice", 0x1111, 2000 + SettlementClaims::RECLAIM_WAIT - 1) == V::kWait);
+	CHECK(book.Build(1, "Alice", 0x1111, 2000 + SettlementClaims::RECLAIM_WAIT, false) == V::kClaimed);
+	const auto waiting = book.Save();
+	SettlementClaims::Book read;
+	read.Load(waiting);
+	CHECK(read.WaitLeft(1, 2001) == SettlementClaims::RECLAIM_WAIT - 1);  // the wait outlives a restart
+	CHECK(read.Save() == waiting);
+	CHECK(book.Build(2, "Bob", SANCTUARY, 1000) == V::kHasOne);
+	CHECK(book.Build(3, "Carol", SANCTUARY, 1000) == V::kClaimed);
 	CHECK(book.Free(SANCTUARY));
 	CHECK(!book.Free(SANCTUARY));
 }
@@ -86,7 +96,7 @@ TEST("settlement claims: the first to build holds a settlement, nobody else buil
 TEST("settlement claims: the file reads back, and a bad line, a second holder or a second settlement for one player is left out")
 {
 	SettlementClaims::Book book;
-	CHECK(book.Build(0xA11CE, "Alice  the\tBuilder", SANCTUARY) == SettlementClaims::Verdict::kClaimed);
+	CHECK(book.Build(0xA11CE, "Alice  the\tBuilder", SANCTUARY, 1000) == SettlementClaims::Verdict::kClaimed);
 	CHECK(book.TakeDirty());
 	CHECK(!book.TakeDirty());
 	const auto text = book.Save();
@@ -154,7 +164,8 @@ TEST("settlement claims: in a running server, only the holder's building is shar
 		f.fake->Deliver(3, Build(0xFF00CA01, SANCTUARY, 500.0f));
 		CHECK(Says(ServerLines(Received(f, 3)), "This settlement is Alice's"));
 
-		// Bob gives his up, and Carol's next wall there makes it hers.
+		// An old wall of Carol's own that was kept before she lost the right (here: kept by hand) still moves and goes: see
+		// the next test. Bob gives his up, and Carol's next wall there makes it hers.
 		JoinAs(f, 2, "Bob", 0xB0B);
 		Clear(f, { 2, 3 });
 		f.fake->Deliver(2, Chat("!unclaim"));
@@ -162,6 +173,57 @@ TEST("settlement claims: in a running server, only the holder's building is shar
 		f.fake->Deliver(3, Build(0xFF00CA02, RED_ROCKET, 500.0f));
 		CHECK(Says(ServerLines(Received(f, 3)), "This settlement is yours now"));
 		CHECK(Count(Received(f, 2), MT::kWorkshopItem) == 1);
+
+		// The server's console lists the claims and frees one, whoever holds it.
+		f.server.Console("claims");
+		CHECK(f.LoggedSoon("workbench 000250FE held by Alice"));
+		f.server.Console("freeclaim 000250FE");
+		CHECK(f.LoggedSoon("workbench 000250FE's settlement is free to claim"));
+		f.server.Console("freeclaim 000250FE");
+		CHECK(f.LoggedSoon("nobody holds workbench 000250FE"));
+
+		// Bob can't hop to another settlement right after giving his up: his wall there reaches nobody.
+		f.fake->Deliver(2, Build(0xFF00B0B9, 0x00012345, 100.0f));
+		CHECK(Says(ServerLines(Received(f, 2)), "you can claim another in about 24 hours"));
+		CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 0);
+		// Nor does a wall with no workbench at all, from anyone.
+		f.fake->Deliver(3, Build(0xFF00CA09, 0, 100.0f));
+		CHECK(Count(Received(f, 2), MT::kWorkshopItem) == 0);
+	}
+	std::filesystem::remove(claimsPath);
+	std::filesystem::remove(sessionPath);
+}
+
+TEST("settlement claims: a piece kept before claims came on still moves and goes for its builder, at a settlement someone else now holds")
+{
+	const auto claimsPath = Test::TempPath("f4mp-claims-old", ".txt").string();
+	const auto sessionPath = Test::TempPath("f4mp-claims-old", ".session").string();
+	std::filesystem::remove(claimsPath);
+	std::filesystem::remove(sessionPath);
+	Server::Options options;
+	options.sessionFile = sessionPath;
+	{
+		Fixture f{ options };  // claims off: both build at one settlement
+		JoinAs(f, 1, "Alice", 0xA11CE);
+		JoinAs(f, 2, "Bob", 0xB0B);
+		Clear(f, { 1, 2 });
+		f.fake->Deliver(2, Build(0xFF00B0B1, SANCTUARY, 200.0f));
+		CHECK(Count(Received(f, 1), MT::kWorkshopItem) == 1);
+	}
+	options.claimsFile = claimsPath;
+	{
+		Fixture f{ options };
+		JoinAs(f, 1, "Alice", 0xA11CE);
+		JoinAs(f, 2, "Bob", 0xB0B);
+		Clear(f, { 1, 2 });
+		f.fake->Deliver(1, Build(0xFF000001, SANCTUARY, 100.0f));  // Alice holds it now
+		Clear(f, { 1, 2 });
+		f.fake->Deliver(2, Build(0xFF00B0B1, SANCTUARY, 250.0f));  // Bob moves his old wall
+		CHECK(Count(Received(f, 1), MT::kWorkshopItem) == 1);
+		f.fake->Deliver(2, Build(0xFF00B0B1, SANCTUARY, 250.0f, Protocol::WorkshopOp::kScrapped));  // and takes it down
+		CHECK(Count(Received(f, 1), MT::kWorkshopItem) == 1);
+		f.fake->Deliver(2, Build(0xFF00B0B2, SANCTUARY, 300.0f));  // but builds nothing new there
+		CHECK(Count(Received(f, 1), MT::kWorkshopItem) == 0);
 	}
 	std::filesystem::remove(claimsPath);
 	std::filesystem::remove(sessionPath);
