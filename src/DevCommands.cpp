@@ -20,7 +20,11 @@
 #include "game/EnemyList.h"
 #include "game/EnemySpawn.h"
 #include "game/Downed.h"
+#include "game/AltStart.h"
 #include "game/Equipment.h"
+#include "game/NoTravel.h"
+#include "game/Extras.h"
+#include "game/Online.h"
 #include "game/HostileHold.h"
 #include "game/HostRules.h"
 #include "game/RealTime.h"
@@ -241,6 +245,105 @@ namespace DevCommands
 			return std::format("ingame={} god={} cell={:08X} interior={} worldspace={:08X} location={:08X} '{}'", cell != nullptr, player && player->IsGodMode(), cell ? cell->GetFormID() : 0,
 				cell && cell->IsInterior(), cell && cell->worldSpace ? cell->worldSpace->GetFormID() : 0, location ? location->GetFormID() : 0,
 				location && location->GetFullName() ? location->GetFullName() : "");
+		}
+
+		// online: Fallout 4 Online's own state in one line, for the autotest (tools/autotest): in the world, the Pip-Boy carried
+		// and worn, god mode, the fast start's ghost and grace period, the session link and no fast travel. Read only.
+		//   online chat <text>      says a line in text chat as the player would (a "/" line goes to the slash commands)
+		//   online chatlog          the last chat lines, " | " between them
+		//   online trade            our trade as it stands, a request waiting for us, and our caps
+		//   online trade ask <id> | yes | no | offer <caps> | confirm | cancel
+		std::string Online(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ParseInt = [](std::string_view a_text) -> std::optional<long long> {
+				long long value = 0;
+				const auto [end, ec] = std::from_chars(a_text.data(), a_text.data() + a_text.size(), value);
+				return ec == std::errc{} && end == a_text.data() + a_text.size() ? std::optional{ value } : std::nullopt;
+			};
+			if (!args.empty() && args[0] == "chat") {
+				const auto space = a_args.find(' ');
+				const std::string text{ space == std::string_view::npos ? std::string_view{} : a_args.substr(space + 1) };
+				if (text.empty()) {
+					return "error: usage: online chat <text>";
+				}
+				if (text.starts_with('/') && Extras::Command(text)) {
+					return "command";
+				}
+				::Online::SendChat(text);
+				return "sent";
+			}
+			if (!args.empty() && args[0] == "press") {
+				const auto button = args.size() > 1 ? ParseInt(args[1]) : std::optional<long long>{};
+				if (!button || *button < 0 || *button > 9) {
+					return "error: usage: online press <button 0-9>";
+				}
+				return AltStart::PressBox(static_cast<std::uint8_t>(*button)) ? "pressed" : "no box waiting";
+			}
+			if (!args.empty() && args[0] == "chatlog") {
+				std::string out;
+				for (const auto& line : ::Online::RecentChat()) {
+					out += (out.empty() ? "" : " | ") + line;
+				}
+				return out.empty() ? "none" : out;
+			}
+			if (!args.empty() && args[0] == "trade") {
+				const auto verb = args.size() > 1 ? args[1] : std::string_view{};
+				const auto trade = ::Online::Trade();
+				if (verb == "ask" && args.size() == 3) {
+					const auto id = ParseInt(args[2]);
+					if (!id || *id <= 0) {
+						return "error: usage: online trade ask <playerId>";
+					}
+					::Online::RequestTrade(static_cast<std::uint32_t>(*id));
+					return "asked";
+				}
+				if (verb == "yes" || verb == "no") {
+					::Online::AnswerAsked(verb == "yes");
+					return "answered";
+				}
+				if (verb == "offer" && args.size() == 3) {
+					const auto caps = ParseInt(args[2]);
+					if (!caps || *caps < 0) {
+						return "error: usage: online trade offer <caps>";
+					}
+					::Online::Offer(static_cast<std::uint32_t>(*caps), {});
+					return "offered";
+				}
+				if (verb == "confirm") {
+					::Online::Confirm();
+					return "confirmed";
+				}
+				if (verb == "cancel") {
+					::Online::Cancel();
+					return "cancelled";
+				}
+				if (!verb.empty()) {
+					return "error: usage: online trade [ask <id> | yes | no | offer <caps> | confirm | cancel]";
+				}
+				const auto asked = ::Online::Asked();
+				return std::format("trade={} other={} open={} caps={} theirCaps={} theirItems={} mineConfirmed={} theirsConfirmed={} committing={} askedBy={} myCaps={}", trade ? trade->tradeId : 0,
+					trade ? trade->otherId : 0, trade && trade->open ? 1 : 0, trade ? trade->caps : 0, trade ? trade->theirCaps : 0, trade ? trade->theirs.size() : 0,
+					trade && trade->mineConfirmed ? 1 : 0, trade && trade->theirsConfirmed ? 1 : 0, trade && trade->committing ? 1 : 0, asked ? asked->second : 0, ::Online::Caps());
+			}
+			if (!args.empty()) {
+				return "error: usage: online [chat <text> | chatlog | trade ...]";
+			}
+			constexpr std::uint32_t PIPBOY = 0x00021B3B;
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			bool worn = false;
+			if (player) {
+				for (const auto id : Equipment::Read(player)) {
+					worn = worn || id == PIPBOY;
+				}
+			}
+			const auto status = Session::GetStatus();
+			constexpr std::array<std::string_view, 4> LINKS{ "none", "connecting", "connected", "joined" };
+			const auto link = static_cast<std::size_t>(status.link);
+			const auto& settings = Config::Get();
+			return std::format("ingame={} pipboyWorn={} god={} {} link={} hosting={} server='{}' noTravel={} onlineOnly={} respawn={} caps={}", PlayerCell() != nullptr ? 1 : 0, worn ? 1 : 0,
+				player && player->IsGodMode() ? 1 : 0, AltStart::Describe(), link < LINKS.size() ? LINKS[link] : "?", status.hosting ? 1 : 0, status.address,
+				NoTravel::Active() ? 1 : 0, settings.onlineOnly ? 1 : 0, settings.respawn ? 1 : 0, ::Online::Caps());
 		}
 
 		// frames: frame times since the last call (mean, worst, hitches over 100 ms), and the GPU watch's state (GpuWatch.h).
@@ -5841,6 +5944,7 @@ namespace DevCommands
 
 		constexpr std::array COMMANDS{
 			Entry{ "status", Status },
+			Entry{ "online", Online },
 			Entry{ "frames", Frames },
 			Entry{ "perf", PerfStats },
 			Entry{ "stall", Stall },
