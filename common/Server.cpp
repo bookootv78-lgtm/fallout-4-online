@@ -2222,7 +2222,7 @@ void Server::Run()
 	std::map<std::pair<std::uint32_t, std::uint32_t>, Clock::time_point> claimSaid;  // (player, workbench): when they were last told
 	if (!options.claimsFile.empty()) {
 		if (const auto text = OnlineServer::ReadFile(options.claimsFile)) {
-			claims.Load(*text);
+			claims.Load(*text, std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
 		}
 		log(std::format("server: settlement claims on, {} held", claims.Size()));
 	}
@@ -2325,6 +2325,7 @@ void Server::Run()
 	const auto extrasJoined = [&](const Player& a_player) {
 		const bool first = !leaderboard.Known(a_player.helloId);
 		leaderboard.Joined(a_player.helloId, a_player.name);
+		claims.Seen(a_player.helloId, unixNow());  // Fallout 4 Online: their settlement claim doesn't run out while they keep coming
 		if (options.spawnShield) {
 			shield.Start(a_player.id, Clock::now(), first);
 			const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(first ? OnlineExtras::Shield::FIRST_JOIN : OnlineExtras::Shield::REJOIN).count();
@@ -4575,8 +4576,17 @@ void Server::Run()
 		// that is already kept is always heard, so nothing of theirs is left standing for the others. The first building or
 		// scrapping at a settlement nobody holds claims it, once the report is past the player's share (below).
 		bool claiming = false;
+		// (A kept piece reported at another workbench than it is kept at is a move into another settlement: checked as new.)
+		const auto keptHere = [&] {
+			const auto kept = workshop.Built().find({ workshop.BuilderOf(item->playerId, item->character, item->refId), item->refId });
+			return kept == workshop.Built().end() || kept->second.workshop == item->workshop;
+		};
 		if (!options.claimsFile.empty() && !a_player.local &&
-			(Protocol::IsShareableRef(item->refId) ? item->op == Protocol::WorkshopOp::kPlaced || item->op == Protocol::WorkshopOp::kScrapped : workshop.AddsBuilt(*item))) {
+			(Protocol::IsShareableRef(item->refId) ? item->op == Protocol::WorkshopOp::kPlaced || item->op == Protocol::WorkshopOp::kScrapped :
+													 workshop.AddsBuilt(*item) || (item->op == Protocol::WorkshopOp::kPlaced && !keptHere()))) {
+			if (const auto freed = claims.Expire(unixNow()); freed > 0) {
+				log(std::format("server: {} settlement claim(s) ran out: their holders were away {} days", freed, SettlementClaims::IDLE_LIMIT / 86400));
+			}
 			const auto verdict = claims.Build(a_player.helloId, a_player.name, item->workshop, unixNow(), false);
 			claiming = verdict == SettlementClaims::Verdict::kClaimed;
 			if (verdict != SettlementClaims::Verdict::kYours && !claiming) {
@@ -6207,8 +6217,9 @@ void Server::Run()
 		}
 		if (!options.claimsFile.empty()) {
 			chatCommands.Add("claim", "!claim (the settlement you hold: build at a free one to claim it)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
+				claims.Expire(unixNow());
 				const auto held = claims.HeldBy(a_caller.identity);
-				return { { a_caller.id, held != 0 ? std::format("[Claim] You hold a settlement (workbench {:08X}). Only you can build there. !unclaim gives it up.", held) :
+				return { { a_caller.id, held != 0 ? std::format("[Claim] You hold a settlement (workbench {:08X}). Only you can build there. It stays yours while you join at least every 14 days. !unclaim gives it up.", held) :
 													 std::string{ "[Claim] You hold no settlement. Build at one nobody holds and it's yours: one each, and only its holder builds there." } } };
 			});
 			chatCommands.Add("unclaim", "!unclaim (give up your settlement)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
@@ -6216,7 +6227,7 @@ void Server::Run()
 				if (held != 0) {
 					log(std::format("server: player {} gave up the settlement of workbench {:08X}", a_caller.id, held));
 				}
-				return { { a_caller.id, held != 0 ? std::string{ "[Claim] You gave up your settlement. What you built there still stands, anyone can claim it now, and you can claim another in 24 hours." } :
+				return { { a_caller.id, held != 0 ? std::string{ "[Claim] You gave up your settlement. What you built there still stands, anyone can claim it now, and you can claim another in 24 hours (or take this one back sooner)." } :
 													 std::string{ "[Claim] You hold no settlement." } } };
 			});
 		}
@@ -7640,6 +7651,7 @@ void Server::Run()
 				"allowed | allow <address | range | all> | disallow <n | address | range> | clock <n | auto> | claims | freeclaim <workbench>");
 		} else if (command == "claims") {
 			// Fallout 4 Online: who holds which settlement (common/SettlementClaims.h).
+			claims.Expire(unixNow());
 			log(std::format("server: console: {} settlement(s) held{}", claims.Size(), options.claimsFile.empty() ? " (claims are off: no --claims-file)" : ""));
 			for (const auto& [bench, claim] : claims.All()) {
 				log(std::format("server: console:   workbench {:08X} held by {}", bench, claim.name));

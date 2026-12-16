@@ -78,14 +78,17 @@ TEST("settlement claims: the first to build holds a settlement, nobody else buil
 	// Giving one up frees it for the others, and they wait a day before holding another.
 	CHECK(book.Release(1, 2000) == SANCTUARY);
 	CHECK(book.Release(1, 2000) == 0);
-	CHECK(book.Build(1, "Alice", SANCTUARY, 2001) == V::kWait);
+	CHECK(book.Build(1, "Alice", SANCTUARY, 2001, false) == V::kClaimed);  // the one they left they may take back
+	CHECK(book.Build(1, "Alice", RED_ROCKET, 2001) == V::kOthers);
 	CHECK(book.WaitLeft(1, 2001) == SettlementClaims::RECLAIM_WAIT - 1);
 	CHECK(book.Build(1, "Alice", 0x1111, 2000 + SettlementClaims::RECLAIM_WAIT - 1) == V::kWait);
 	CHECK(book.Build(1, "Alice", 0x1111, 2000 + SettlementClaims::RECLAIM_WAIT, false) == V::kClaimed);
 	const auto waiting = book.Save();
 	SettlementClaims::Book read;
-	read.Load(waiting);
+	read.Load(waiting, 2001);
 	CHECK(read.WaitLeft(1, 2001) == SettlementClaims::RECLAIM_WAIT - 1);  // the wait outlives a restart
+	CHECK(read.Build(1, "Alice", 0x1111, 2001) == V::kWait);
+	CHECK(read.Build(1, "Alice", SANCTUARY, 2001, false) == V::kClaimed);
 	CHECK(read.Save() == waiting);
 	CHECK(book.Build(2, "Bob", SANCTUARY, 1000) == V::kHasOne);
 	CHECK(book.Build(3, "Carol", SANCTUARY, 1000) == V::kClaimed);
@@ -102,14 +105,44 @@ TEST("settlement claims: the file reads back, and a bad line, a second holder or
 	const auto text = book.Save();
 
 	SettlementClaims::Book again;
-	again.Load(text + "garbage\n000250FE 0000000000000B0B Bob\n00054BAE 00000000000A11CE Alice\r\n00054BAE 0000000000000B0B Bob\r\n00000000 0000000000000001 X\n");
+	again.Load(text + "garbage\n000250FE 0000000000000B0B Bob\n00054BAE 00000000000A11CE Alice\r\n00054BAE 0000000000000B0B Bob\r\n00000000 0000000000000001 X\n", 5000);
 	CHECK(!again.TakeDirty());
 	CHECK(again.Size() == 2);
 	CHECK(again.HeldBy(0xA11CE) == SANCTUARY);
 	CHECK(again.HeldBy(0xB0B) == RED_ROCKET);
 	REQUIRE(again.HolderOf(SANCTUARY));
 	CHECK(again.HolderOf(SANCTUARY)->name == "Alice  the?Builder");
-	CHECK(again.Save() == text + "00054BAE 0000000000000B0B Bob\n");
+	CHECK(again.Save() == text + "00054BAE 0000000000000B0B @5000 Bob\n");  // a line with no time counts as seen when read
+}
+
+TEST("settlement claims: a claim runs out when its holder stays away 14 days, and not while they keep coming")
+{
+	using V = SettlementClaims::Verdict;
+	constexpr std::int64_t DAY = 86400;
+	SettlementClaims::Book book;
+	CHECK(book.Build(1, "Alice", SANCTUARY, 0) == V::kClaimed);
+	CHECK(book.Build(2, "Bob", RED_ROCKET, 0) == V::kClaimed);
+	CHECK(book.TakeDirty());
+	book.Seen(1, 60);  // within the hour: the file isn't written again
+	CHECK(!book.TakeDirty());
+	book.Seen(1, 10 * DAY);  // Alice joins on day 10
+	CHECK(book.TakeDirty());
+	CHECK(book.Expire(14 * DAY - 1) == 0);
+	CHECK(book.Expire(14 * DAY) == 1);  // Bob never came back
+	CHECK(book.TakeDirty());
+	CHECK(book.HeldBy(2) == 0);
+	CHECK(book.HeldBy(1) == SANCTUARY);
+	CHECK(book.Build(3, "Carol", RED_ROCKET, 14 * DAY) == V::kClaimed);
+	CHECK(book.Build(2, "Bob", 0x1111, 14 * DAY) == V::kClaimed);  // and waits for nothing
+	CHECK(book.Build(1, "Alice", SANCTUARY, 23 * DAY) == V::kYours);  // building counts as being here
+	CHECK(book.Expire(24 * DAY) == 0);
+
+	// The last-seen time is kept in the file.
+	SettlementClaims::Book again;
+	again.Load(book.Save(), 30 * DAY);
+	CHECK(again.Expire(23 * DAY + 14 * DAY - 1) == 2);  // Carol's and Bob's, from day 14
+	CHECK(again.HeldBy(1) == SANCTUARY);
+	CHECK(again.Expire(23 * DAY + 14 * DAY) == 1);
 }
 
 TEST("settlement claims: in a running server, only the holder's building is shared, the others are told why, and the claim outlives a restart")
@@ -224,6 +257,11 @@ TEST("settlement claims: a piece kept before claims came on still moves and goes
 		CHECK(Count(Received(f, 1), MT::kWorkshopItem) == 1);
 		f.fake->Deliver(2, Build(0xFF00B0B2, SANCTUARY, 300.0f));  // but builds nothing new there
 		CHECK(Count(Received(f, 1), MT::kWorkshopItem) == 0);
+		// Nor does Alice's kept wall move into a settlement Bob holds (a tampered game's report).
+		f.fake->Deliver(2, Build(0xFF00B0B3, RED_ROCKET, 100.0f));
+		Clear(f, { 1, 2 });
+		f.fake->Deliver(1, Build(0xFF000001, RED_ROCKET, 100.0f));
+		CHECK(Count(Received(f, 2), MT::kWorkshopItem) == 0);
 	}
 	std::filesystem::remove(claimsPath);
 	std::filesystem::remove(sessionPath);
