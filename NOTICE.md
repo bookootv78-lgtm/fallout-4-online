@@ -2,8 +2,8 @@
 
 Fallout 4 Online is a fork of F4Multiplayer by Jolley71717 (GPL-3.0).
 
-Upstream: https://github.com/Jolley71717/F4Multiplayer, merged up to commit 5339cd9189 (version 0.29.10 plus upstream's
-fixes of 2026-12-09). The fork first branched from commit 754ae482697b25498eea232753e0e80939e02270 (version 0.29.9).
+Upstream: https://github.com/Jolley71717/F4Multiplayer, merged up to commit 345b2b476d (version 0.32.0, released
+2026-12-16). The fork first branched from commit 754ae482697b25498eea232753e0e80939e02270 (version 0.29.9).
 
 **This is a modified version.** Fallout 4 Online changed the files listed below, starting with v0.2.0. Everything
 else is the upstream source as of the commit it was last merged up to. All of the original LICENSE (GPL-3.0), EXCEPTIONS and credit files
@@ -116,3 +116,14 @@ reward and the board are kept by the server character the server accepted, and c
 src/game/Extras.cpp (the caps given once the game is settled), server/main.cpp (`--daily-file`, `--mail-file`, `--clans-file`, `--news-file`, backed up with the
 others), tools/home-server/install-server.ps1 (`--daily-file daily.txt --mail-file mail.txt --clans-file clans.txt --news-file news.txt`; copies the new
 tools/home-server/news.txt), launcher/HOW TO PLAY.txt, tests/ProtocolSamples.h.
+
+## Upstream F4Multiplayer 0.32.0 merged (after Fallout 4 Online v0.4.9)
+
+F4Multiplayer 0.30.0, 0.30.1, 0.31.0, 0.31.1 and 0.32.0, by Jolley71717 and F4Multiplayer's contributors (GPL-3.0),
+were merged in: shared kill moves, weather and drinking; companions wearing the gear they are given; crash fixes;
+more server checks (map markers, far-away NPCs, pickups); no saving while down or dead; higher limits for looks,
+settlements and drops; container gifts on by default; and many sync fixes. Every fork feature is kept. Conflicts were
+resolved in src/game/MapShare.cpp (a friend's discovery still never opens fast travel), src/game/UiMainMenuEntry.cpp,
+src/game/Party.cpp, src/game/UiSettingsRows.h, src/net/Session.cpp and tests/SessionRulesTests.cpp. Fallout 4
+Online's own message types in common/Protocol.h moved to 236 and up, since 0.32.0 uses 203 and 204. The protocol
+version is now 0.32.0, which does not join 0.31 or older.
