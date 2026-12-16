@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "Protocol.h"
+#include "game/CompanionGear.h"
 #include "game/FrameUse.h"
 #include "game/OwnGear.h"
 
@@ -47,6 +48,9 @@ namespace Equipment
 	// the reference is a plugin's that our player picked up this session and dropped (Drops' note), which the engine can't
 	// tell.
 	[[nodiscard]] bool MayMakeWay(RE::TESObjectREFR* a_ref, bool a_pickedUp);
+
+	// A save is about to load. Every actor waits for its 3D to settle again before item work (ItemWork::Book::Forget).
+	void BeforeLoad();
 
 	// A session starts (its welcome): the refusals' counts and log budgets start again.
 	void OnSessionStart();
@@ -131,6 +135,31 @@ namespace Equipment
 	// owner's. nullopt: it could not be done now (dead, its items not ready: try again later); else how many items went.
 	std::optional<std::uint32_t> TakeRolledLeftovers(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
 
+	// What one LendCompanionGear did.
+	struct Lent
+	{
+		bool          ready = false;  // the actor could be dressed now (else nothing was done: try again later)
+		std::uint32_t lent = 0;
+		std::uint32_t givenBack = 0;
+		std::uint32_t putAway = 0;
+		std::uint32_t equipped = 0;  // equips of the owner's items it issued
+	};
+
+	// Our copy of a friend's companion lent what their companion wears and ours lacks, built with their mods, and what it
+	// wears of its own that theirs does not put away (CompanionGear.h). a_loan is what is on loan to it, kept by the caller
+	// and given back with GiveBackCompanionGear before we stop mirroring it. It puts the owner's items on too (what Wear does),
+	// all in one item work: a copy dressed so needs no Wear after.
+	// a_whole: the report says all it wears (NpcEquipment::rolledRead). Without it nothing is given back or stripped.
+	Lent LendCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// Whether our copy of a friend's companion wears what theirs does as far as this game can show it: nullopt when a pass would
+	// change nothing and it wears each of their items it carries, else what differs (the gear dev command's match).
+	[[nodiscard]] std::optional<std::string> CompanionMatch(RE::Actor* a_actor, const CompanionGear::Loan* a_loan, const std::vector<std::uint32_t>& a_items, bool a_whole);
+
+	// The loan given back: every lent item it still holds taken out, and what it put away of its own put on again. The loan
+	// keeps only what was taken from it (CompanionGear::Returned). How many lent items went.
+	std::uint32_t GiveBackCompanionGear(RE::Actor* a_actor, CompanionGear::Loan& a_loan);
+
 	// Whether a copy WearRolled dressed still matches a_report: nullopt when it does (or it can't be dressed now: dead, no
 	// 3D; in a frame only its hands are compared), else what a dressing would do to it, for the log. Read only. The engine undoes a dressing on its own: it
 	// rolls an actor's outfit again when it holds none of its outfit's items (RolledGear.h), and puts its outfit's items back
@@ -164,6 +193,15 @@ namespace Equipment
 	// (InventoryStacks), so nothing of the removal can land after the new copy is given: true then, and its new copy is
 	// given by a later call (StandInGear::TookAway).
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// Whether the actor's biped holds every piece of armor in a_items with its model (BIPOBJECT::part, the model the
+	// engine picked for the actor's race and sex). That is what a mod reading the biped at the load event sees it
+	// wearing. Weapons and other items are not looked at. False with no biped.
+	bool BipedHolds(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items);
+
+	// Sends the game's load event (TESObjectLoadedEvent, loaded) for the actor, through the engine's own send
+	// (+52D9A0, ID 2201668), as the engine sends it when a reference comes into an attached cell. See StandInLoaded.h.
+	void SendLoaded(RE::Actor* a_actor);
 
 	// Whether the engine has the actor in power armor: the ExtraPowerArmor it puts on an actor as the actor gets
 	// into a frame and takes off as it gets out. (The engine's own PlayerInPowerArmor said false on a player
@@ -241,6 +279,24 @@ namespace Equipment
 	// Main thread.
 	ExitResult SwitchOutOfPowerArmor(RE::Actor* a_actor, RE::TESObjectREFR* a_frame, std::chrono::milliseconds a_wait = std::chrono::milliseconds(0));
 
+	// The last resort for our player sent out of a borrowed frame again and again and still in it (FrameLoan::ForcesOut): the
+	// same steps of the engine's own exit, run to their end at once (no exit animation, set down where they stand, the engine
+	// left to step them clear of the frame), from wherever the exit stands (2 in, 3 to 5 begun and left). Never over an anim
+	// graph preload still loading (kWaiting: tried again later), never on a body. Only out of the frame the engine has them
+	// in (a_frame). Main thread.
+	ExitResult ForceOutOfPowerArmor(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame);
+
+	// What the engine's own exit of our player lets go of and ForceOutOfPowerArmor's steps (no animation) leave behind: the
+	// exit's input layer, held minutes later on the rig (no move, no jump, no Pip-Boy, no HUD), and the power armor HUD open
+	// out of the suit. 1.11.240, read in its code: the exit's begin (+98C099, for the player only) puts the layer on the
+	// FRAME's reference ("SwitchFromPowerArmor", events 0x5E5 off: +4FE760), and the exit lets it go from the furniture
+	// the actor still occupies (+98A4A5: the reference's layer release, +4FE860, ID 2200873). Run at once, our player is out
+	// of the frame by then, and the release finds no furniture. So it is let go of here from a_frame, the engine's own
+	// release (it does nothing to a reference with no layer); a layer of that name still held after that has every event
+	// on it turned back on. Only once our player is out of the suit. What it found and did, for the log; empty when nothing
+	// was left. Main thread.
+	std::string MendAfterForcedExit(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame);
+
 	// Whether the actor's 3D is built on the power armor skeleton: the one the switch-in's queued rebuild gives an actor
 	// in a frame, which has bones its own skeleton has not. Power armor pieces are modelled for those bones.
 	[[nodiscard]] bool HasPowerArmorSkeleton(RE::Actor* a_actor);
@@ -261,6 +317,20 @@ namespace Equipment
 	// switched into: DemoteReference finds no promotion by that owner on it and returns (ExtraDataList::
 	// RemovePromotedRefOwner false; read from disk, 1.11.240), so every frame of ours may be let go before it is deleted.
 	void ReleasePowerArmorFrame(RE::TESObjectREFR* a_frame);
+
+	// A frame of our world held persistent by our own word, and let go of again (FrameLoans holds a frame of ours while it is
+	// lent: FrameLoan::ChooseHold). The engine frees a frame made at runtime as its cell unloads unless something holds it
+	// so; held, it stays in memory (its 3D unloaded) wherever our player goes. The owner is the frame's own base, never the
+	// power armor race the engine promotes a worn frame for: a demotion takes only its own owner's promotion off a reference
+	// (ExtraDataList::RemovePromotedRefOwner, see ReleasePowerArmorFrame), so ours never lets go of a wear's, nor a wear's
+	// of ours. HoldFrame: true when the engine took the promotion. LetGoOfFrame: the engine's answer, true only when no
+	// owner is left holding the frame (ExtraDataList::RemovePromotedRefOwner): false when another still holds it (a quest
+	// alias, the engine's own while worn), ours taken off all the same.
+	bool HoldFrame(RE::TESObjectREFR* a_frame);
+	bool LetGoOfFrame(RE::TESObjectREFR* a_frame);
+
+	// Whether a reference is persistent now (the form flag the engine sets as it promotes one).
+	[[nodiscard]] bool IsPersistent(const RE::TESObjectREFR* a_ref);
 
 	// Puts the grenade or mine among these items in the actor's hand the way the combat AI does before
 	// a throw: through the equip manager, in the weapon's own slot. The console's equipitem leaves a

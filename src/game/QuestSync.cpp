@@ -1,4 +1,5 @@
 #include "game/QuestSync.h"
+#include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 #include "game/Official.h"
 
@@ -6,6 +7,7 @@
 #include "Config.h"
 #include "RewardBook.h"
 #include "game/Achievements.h"
+#include "game/BenchWatch.h"
 #include "game/BodySave.h"
 #include "game/CatchUpMenus.h"
 #include "game/Companions.h"
@@ -1504,7 +1506,7 @@ namespace QuestSync
 		{
 			const auto id = a_quest->GetFormID();
 			OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageSet, a_stage);
-			RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", id, a_stage).c_str());
+			ConsoleQueue::Run(std::format("setstage {:08X} {}", id, a_stage));
 			FadeWatch::Arm(std::format("set {:08X} stage {}", id, a_stage));
 			NoteSetHere(a_quest, a_stage);
 		}
@@ -1581,11 +1583,11 @@ namespace QuestSync
 			}
 			const auto open = StageRules::OpenObjectives(states);
 			for (const auto index : open) {
-				RE::Console::ExecuteCommand(std::format("setobjectivecompleted {:08X} {} 1", id, index).c_str());
+				ConsoleQueue::Run(std::format("setobjectivecompleted {:08X} {} 1", id, index));
 			}
 			const bool completes = !(a_quest->data.flags & QUEST_COMPLETED);
 			if (completes) {
-				RE::Console::ExecuteCommand(std::format("completequest {:08X}", id).c_str());
+				ConsoleQueue::Run(std::format("completequest {:08X}", id));
 			}
 			REX::INFO("QuestSync: {:08X} '{}' stage {}{} closes the memory's quest here, whose player isn't in it: marked done without its script ({} of its {} log entries "
 					  "in the journal), {} objective(s) completed{}{}; the quest's flags {:04X}",
@@ -1766,7 +1768,7 @@ namespace QuestSync
 			if (!a_force && !StageRules::ResetDue(facts)) {
 				return;
 			}
-			RE::Console::ExecuteCommand(StageRules::NewBodyReset(newBody->change.ref, newBody->change.destination).c_str());
+			ConsoleQueue::Run(StageRules::NewBodyReset(newBody->change.ref, newBody->change.destination));
 			REX::INFO("QuestSync: {:08X} reset for her new body after {} ms of play ({} ms on the clock) since her items were moved out ({} of {} stacks still read{})",
 				newBody->change.ref, std::chrono::duration_cast<std::chrono::milliseconds>(newBody->played).count(),
 				std::chrono::duration_cast<std::chrono::milliseconds>(a_now - newBody->removedAt).count(), stacks, newBody->stacksAtRemoval, a_force ? ", forced" : "");
@@ -1778,7 +1780,7 @@ namespace QuestSync
 		{
 			const auto lines = StageRules::NewBodyAfter(a_change.ref, a_change.outfit, a_change.affinity, a_change.factions);
 			for (const auto& line : lines) {
-				RE::Console::ExecuteCommand(line.c_str());
+				ConsoleQueue::Run(line);
 			}
 			REX::INFO("QuestSync: {:08X}'s new body dressed: outfit {:08X}, affinity {}, {} faction changes put back", a_change.ref, a_change.outfit,
 				a_change.affinity ? std::format("{}", *a_change.affinity) : std::string{ "not read" }, a_change.factions.size());
@@ -1835,10 +1837,10 @@ namespace QuestSync
 			newBody = std::move(body);
 			const char* from = "her dressing";
 			if (saved.phase == BodySave::Phase::kRemoval) {
-				RE::Console::ExecuteCommand(removal.c_str());
+				ConsoleQueue::Run(removal);
 				from = "the removal of her items";
 			} else if (saved.phase == BodySave::Phase::kReset) {
-				RE::Console::ExecuteCommand(StageRules::NewBodyReset(saved.ref, saved.destination).c_str());
+				ConsoleQueue::Run(StageRules::NewBodyReset(saved.ref, saved.destination));
 				from = "her reset";
 			} else {
 				DressNewBody(saved);
@@ -1906,7 +1908,7 @@ namespace QuestSync
 			if (newBody) {
 				FinishNewBody(a_now, false, true);  // one before it, done now
 			}
-			RE::Console::ExecuteCommand(removal.c_str());
+			ConsoleQueue::Run(removal);
 			newBody = std::move(body);
 			NoteBody();
 			++newBodies;
@@ -2099,7 +2101,7 @@ namespace QuestSync
 					++missed;
 				}
 				for (const auto& line : lines) {
-					RE::Console::ExecuteCommand(line.c_str());
+					ConsoleQueue::Run(line);
 				}
 			}
 			NoteSetHere(a_quest, a_stage);
@@ -2225,6 +2227,13 @@ namespace QuestSync
 			if (OpenMenus::AnyOpen({ kDialogue, kWorkshop, kPipboy, kContainer, kBarter, kTerminal, kCooking, kPowerArmorMod, kConsole, kPause })) {
 				menuGuard.PlayerActed(a_now);
 			}
+			// On the way into a crafting bench from an E, or in one: its menu (a weapons or armor bench's is an ExamineMenu)
+			// is theirs however long the walk took. The engine opens it only as the enter idle starts, after the walk to the
+			// marker (the furniture step +D34950, ID 2232356, calls UIUtils::ShowCraftingMenu +1086F30, ID 2249718), not on
+			// the spot as a pickup's inspection opens: the E alone can be more than PLAYER_QUIET before it.
+			if (BenchWatch::AtBench()) {
+				menuGuard.PlayerActed(a_now);
+			}
 			if (const auto activated = playerActivatedAt.load(); activated != playerActivatedSeen) {
 				playerActivatedSeen = activated;
 				menuGuard.PlayerActed(Clock::time_point{ Clock::duration{ activated } });
@@ -2316,7 +2325,7 @@ namespace QuestSync
 			const char* name = quest->GetFullName();
 			if (a_kick.kickStage == 0) {
 				OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStarted);
-				RE::Console::ExecuteCommand(std::format("startquest {:08X}", id).c_str());
+				ConsoleQueue::Run(std::format("startquest {:08X}", id));
 				StageChanged(id, Clock::now());
 				return std::format("{:08X} '{}' started, its start-up stage the kick-out", id, name ? name : "");
 			}
@@ -2388,7 +2397,7 @@ namespace QuestSync
 					continue;
 				}
 				OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStarted);
-				RE::Console::ExecuteCommand(std::format("startquest {:08X}", id).c_str());
+				ConsoleQueue::Run(std::format("startquest {:08X}", id));
 				remoteStageAt[id] = a_now;
 				StageChanged(id, a_now);
 				skippedStartsAsked.push_back({ id, a_quest, a_stage, a_now });
@@ -2831,7 +2840,7 @@ namespace QuestSync
 				}
 				++start.tries;
 				OurActs::Note(a_quest, OurActs::By::kQuestSync, OurActs::Act::kStarted);
-				RE::Console::ExecuteCommand(std::format("startquest {:08X}", a_quest).c_str());
+				ConsoleQueue::Run(std::format("startquest {:08X}", a_quest));
 				if (eachWaitLogged.insert(Key(a_quest, a_stage)).second) {
 					REX::INFO("QuestSync: {:08X} '{}' stage {} is its companion's owner's: starting the quest here first", a_quest, name ? name : "", a_stage);
 				}
@@ -3061,7 +3070,7 @@ namespace QuestSync
 						id, name ? name : "", std::chrono::duration_cast<std::chrono::seconds>(wait.played).count(), row.after, row.sets, row.sets,
 						hosting ? "the host's" : "this game's own");
 					OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageSet, row.sets);
-					RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", id, row.sets).c_str());
+					ConsoleQueue::Run(std::format("setstage {:08X} {}", id, row.sets));
 					StageChanged(id, a_now);
 					wait.played = Clock::duration::zero();  // not again at once if the console's set takes a poll to show
 				}
@@ -3188,7 +3197,7 @@ namespace QuestSync
 				break;
 			}
 			REX::WARN("QuestSync: MQ104 is at {} without its stage {}, and MQ105 never started; starting it", mq104->currentStage, MQ104_STARTS_MQ105);
-			RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", MQ105, MQ105_FIRST).c_str());
+			ConsoleQueue::Run(std::format("setstage {:08X} {}", MQ105, MQ105_FIRST));
 			FadeWatch::Arm(std::format("set {:08X} stage {}", MQ105, MQ105_FIRST));
 			sceneHold.StageSet(MQ105, a_now);
 			++repaired;
@@ -3239,7 +3248,7 @@ namespace QuestSync
 					asked.at = a_now;
 					REX::INFO("QuestSync: {:08X} '{}' is completed here, and its objective {} is shown again (a stage taken after a higher one showed it): completing it",
 						quest->GetFormID(), name ? name : "", row.objective);
-					RE::Console::ExecuteCommand(std::format("setobjectivecompleted {:08X} {} 1", quest->GetFormID(), row.objective).c_str());
+					ConsoleQueue::Run(std::format("setobjectivecompleted {:08X} {} 1", quest->GetFormID(), row.objective));
 					++repaired;
 				}
 			}
@@ -3309,7 +3318,7 @@ namespace QuestSync
 						REX::INFO("QuestSync: {:08X} '{}' objective {} reads open with its done stage {} done here (this game's own count of its settlement took it back, "
 								  "or the stage came from a friend): completing it",
 							quest->GetFormID(), name ? name : "", row.objective, row.doneStage);
-						RE::Console::ExecuteCommand(std::format("setobjectivecompleted {:08X} {} 1", quest->GetFormID(), row.objective).c_str());
+						ConsoleQueue::Run(std::format("setobjectivecompleted {:08X} {} 1", quest->GetFormID(), row.objective));
 						++repaired;
 						break;
 					case WorkshopObjectives::Ask::kGiveUp:
@@ -3342,8 +3351,8 @@ namespace QuestSync
 			}
 			// The cheap tests first, every poll: 5 done (every game that played the memory through), or MQ204 never reached.
 			const bool running = (mq204->data.flags & QUEST_RUNNING) != 0;
-			const bool completed = (mq204->data.flags & QUEST_COMPLETED) != 0;
-			if (QuestStageLayout::IsStageDone(mq204, StageRules::MQ204_ENABLES_VIRGIL) || (!running && !completed && !QuestStageLayout::IsStageDone(mq204, StageRules::MQ204_END))) {
+			const bool isCompleted = (mq204->data.flags & QUEST_COMPLETED) != 0;
+			if (QuestStageLayout::IsStageDone(mq204, StageRules::MQ204_ENABLES_VIRGIL) || (!running && !isCompleted && !QuestStageLayout::IsStageDone(mq204, StageRules::MQ204_END))) {
 				return;
 			}
 			const auto virgil = SaveGuard::LookUp<RE::TESObjectREFR>(VIRGIL_REF);
@@ -3351,7 +3360,7 @@ namespace QuestSync
 			const auto dn053 = RE::TESForm::GetFormByID<RE::TESQuest>(DN053);
 			StageRules::VirgilState state;
 			state.running = running;
-			state.completed = completed;
+			state.completed = isCompleted;
 			state.stage = mq204->currentStage;
 			state.disabled = actor && actor->IsDisabled();
 			state.dead = actor && actor->IsDead(false);
@@ -3386,7 +3395,7 @@ namespace QuestSync
 				virgilAskedAt = a_now;
 				REX::WARN("QuestSync: MQ204 is at {}, past the talk with Amari, without its stage {} (an older version's catch-up passed it): setting it, which enables Virgil",
 					mq204->currentStage, StageRules::MQ204_ENABLES_VIRGIL);
-				RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", MQ204, StageRules::MQ204_ENABLES_VIRGIL).c_str());
+				ConsoleQueue::Run(std::format("setstage {:08X} {}", MQ204, StageRules::MQ204_ENABLES_VIRGIL));
 				FadeWatch::Arm(std::format("set {:08X} stage {}", MQ204, StageRules::MQ204_ENABLES_VIRGIL));
 				sceneHold.StageSet(MQ204, a_now);
 				++repaired;
@@ -3507,7 +3516,7 @@ namespace QuestSync
 		}
 		if (close.stop) {
 			OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStopped);
-			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
+			ConsoleQueue::Run(std::format("stopquest {:08X}", id));
 		}
 		REX::INFO("QuestSync: {:08X} '{}' stage {} is a friend's turn-in whose reward was given here: {}{}{} (its script not run)", id, name ? name : "", a_stage,
 			marked ? "marked done" : "done already", close.complete ? ", the quest completed" : "", close.stop ? ", the quest stopped" : "");
@@ -4326,6 +4335,11 @@ namespace QuestSync
 	void OnPlayerActivated()
 	{
 		playerActivatedAt = Clock::now().time_since_epoch().count();
+	}
+
+	std::uint32_t MenusClosed()
+	{
+		return menuGuard.sent;
 	}
 
 	std::vector<std::uint8_t> SaveBodyRecord()

@@ -330,8 +330,11 @@ namespace Protocol
 	inline constexpr std::size_t MAX_SPAWNS_PER_PLAYER = 32;
 	// ...and beside them, the settlers the host's game made at run time and shares calm (SpawnKind::kSettler,
 	// src/game/SettlerSpawns.h): places of their own, so a full settlement takes none of a fight's and a fight none of a
-	// settlement's. A large settlement has twenty-odd settlers.
-	inline constexpr std::size_t MAX_SETTLER_SPAWNS_PER_PLAYER = 32;
+	// settlement's. A settlement grows well past twenty with its beacon and the player's recruits, and a game can have
+	// several loaded, so 128. A friend on an older patch holds 160 friends' spawns (SpawnBook::Theirs::MAX, then 128 + 32),
+	// so 128 settlers and a fight still fit there, and an older dedicated server stops at 32 and refuses the rest gracefully,
+	// as it refuses any spawn past a full share.
+	inline constexpr std::size_t MAX_SETTLER_SPAWNS_PER_PLAYER = 128;
 
 	// Largest item count a single container change may move.
 	inline constexpr std::int32_t MAX_ITEM_COUNT = 1'000'000;
@@ -341,16 +344,28 @@ namespace Protocol
 	inline constexpr std::uint8_t CHANNEL_STATE = 1;  // unreliable, sequenced
 	inline constexpr std::uint8_t CHANNEL_COUNT = 2;
 
+	// Ids taken on other branches and open pull requests, so two never pick the same value. Main is merged into next-1.0
+	// after every merge, so a clash breaks one of them. Take the next free value, add it here in the same pull request, and
+	// drop a line once its change is merged on main (the enum then holds it).
+	//   203, 204  next-1.0, kill moves (kReportKillMove, kKillMove)
+	//   205       quest alias deaths (kQuestAliasDeaths)
+	//   206       free
+	//   207, 208  the loading notice (kReportLoading, kPlayerLoading)
+	//   209, 210  using what someone built (switches, built doors)
+	//   211-214   moving a body by hand, renumbered from its first 203-206
+	//   215       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
 		// client -> server
+		// Fallout 4 Online's own messages are numbered 236 and up (client -> server 236-239, server -> client 240-255), clear of
+		// upstream F4Multiplayer, which numbers its new ones upwards from 200 (0.32.0 took 203 and 204 from us).
 		kHello = 1,
 		kPlayerState = 2,
 		kReportDeath = 3,  // an actor died in the sender's world
 		kReportHealth = 4,  // the sender damaged an actor; this is its health now
 		kReportContainer = 5,  // the sender took items from / put items into a container (one a player built: by its piece's key, ContainerChange::builder)
-		kReportPickup = 6,     // the sender picked up an item lying in the world
+		kReportPickup = 6,     // the sender picked up an item lying in the world (RefPickedUp: where it lay)
 		kReportRefState = 7,   // a door/container the sender used is now open/closed, locked/unlocked
 		kEquipment = 8,        // what the sender is wearing and holding
 		kClaimActors = 9,      // the sender has these NPCs loaded and offers to run their AI
@@ -387,8 +402,8 @@ namespace Protocol
 		kHostCommand = 54,         // the host's own game: kick, ban, unban, lock, unlock or change the password (HostCommand)
 		kRequestHostInfo = 55,     // the host's own game wants the host controls' state (answered with kHostInfo)
 		// 18 and 120 were the ping before version 43, which named only where the sender stood.
-		kChat = 84,                // Fallout 4 Online: a line of text chat the sender typed (ChatLine)
-		kTrade = 85,               // Fallout 4 Online: a step of a trade with another player (TradeMsg)
+		kChat = 236,                // Fallout 4 Online: a line of text chat the sender typed (ChatLine)
+		kTrade = 237,               // Fallout 4 Online: a step of a trade with another player (TradeMsg)
 		kPing = 56,                // the sender pinged what is under their crosshair: a spot, an NPC, an item or a friend
 		kReportRadiantStart = 58,  // a radiant quest started in the sender's game: who and where it sends them to (RadiantRules)
 		kReportRadiantStage = 59,  // a shared radiant quest reached a new stage in the sender's game
@@ -419,6 +434,7 @@ namespace Protocol
 		kReportHostSettlements = 196,  // the host's game: every settlement its player owns, and its Local Leader rank, when they change (HostSettlements; none: forget them)
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
+		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 
 		// server -> client
@@ -433,7 +449,7 @@ namespace Protocol
 		kWorldState = 107,    // sent on join: everything that already happened this session
 		kActorHealth = 108,   // an actor's health changed in another player's world
 		kContainerChanged = 109,  // a player changed a container's contents (also echoed to that player; a built one's key as it is to the receiver)
-		kRefPickedUp = 110,       // another player picked up this world item
+		kRefPickedUp = 110,       // another player picked up this world item (RefPickedUp, the picker named by the server)
 		kRefStateChanged = 111,   // a door/container's open or lock state changed in another player's world
 		kPlayerEquipment = 112,   // what another player is wearing and holding
 		kActorOwners = 113,       // who runs these NPCs' AI (0 = nobody)
@@ -466,13 +482,13 @@ namespace Protocol
 		kRemoved = 154,           // the host removed you (kicked or banned); the connection closes after it
 		kHostInfo = 155,          // to the host's own game: the session's lock, password and ban list (HostInfo)
 		kPinged = 156,            // another player pinged something
-		kChatRelay = 203,         // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
-		kTradeUpdate = 204,       // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
-		kStarterPack = 205,       // Fallout 4 Online: the starter pack the server gave our character, its own (StarterPack; common/ServerCharacters.h)
-		kReportPartyStage = 206,  // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
-		kPartyStage = 207,        // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
-		kPartyMembers = 208,      // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
-		kDailyReward = 209,       // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
+		kChatRelay = 240,         // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
+		kTradeUpdate = 241,       // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
+		kStarterPack = 242,       // Fallout 4 Online: the starter pack the server gave our character, its own (StarterPack; common/ServerCharacters.h)
+		kReportPartyStage = 238,  // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
+		kPartyStage = 243,        // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
+		kPartyMembers = 244,      // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
+		kDailyReward = 245,       // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -511,6 +527,7 @@ namespace Protocol
 		kHostSettlements = 197,   // the host's settlements and Local Leader rank, as the host's game said (HostSettlements; a joiner gets them); none: forget them
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
+		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 	};
 
@@ -712,9 +729,10 @@ namespace Protocol
 
 		// Gifts (src/game/GiftBook.h): a weapon or armor a player puts in a container (not a workbench, a vendor's or a
 		// companion's) is given: it lies there in every friend's copy of the container, and the server grants it to whoever
-		// takes it first (bContainerGifts; experimental, off by default). Welcome flag bit 64, as sharedStorage: off, the
-		// server refuses a gift's report, and the item stays in its player's own copy of the container, as in 0.9.2.
-		bool containerGifts = false;
+		// takes it first (bContainerGifts; on by default since 0.30.0, which also gives through the containers players built).
+		// Welcome flag bit 64, as sharedStorage: off, the server refuses a gift's report, and the item stays in its player's own
+		// copy of the container, as in 0.9.2.
+		bool containerGifts = true;
 
 		// Saves (src/game/AutoSaveRules.h): a player's game makes an autosave as they go down, so a bleed-out loads the
 		// moment they went down instead of whatever save was newest (bSaveOnDown; off by default). Welcome flag bit 128, as
@@ -1252,7 +1270,9 @@ namespace Protocol
 	// settlement reachable by supply lines, not the bench itself). Only those of settlements the keeper owns. The host's game
 	// sends one as it lists the workbench and whenever its supply lines change; the server keeps the latest per workbench
 	// from its keeper alone and tells the others (a joiner, all of them after the owner table). None: no supply lines there.
-	inline constexpr std::size_t MAX_BENCH_LINKS = 64;  // a settlement's supply-line network (the game has some 40 settlements)
+	// A settlement's supply-line network: never more than the other settlements, some fifty in the base game and its DLC and
+	// more with settlement mods. 64 up to 0.30, 256 from 0.31.0 (as many as MAX_HOST_SETTLEMENTS).
+	inline constexpr std::size_t MAX_BENCH_LINKS = 256;
 
 	struct BenchLinks
 	{
@@ -1343,9 +1363,22 @@ namespace Protocol
 		bool operator==(const StorageRefusal&) const = default;
 	};
 
+	// A pickup of an item lying in the world (kReportPickup, kRefPickedUp; a plant picked too). playerId is the picker: the
+	// server sets it to the sender's id when it passes the pickup on, and ignores whatever a sender put there. With
+	// `placed`, where the item lay as it was picked up in the picker's game: cell and worldspace as a PlayerState's (an
+	// interior cell and worldspace 0, or cell 0 and the worldspace outside) and its position. A receiving game judges a
+	// live pickup by how near the picker's stand-in is to the item (WorldSync::ApplyRemotePickup); a world state's list names
+	// pickups with no picker and no place.
 	struct RefPickedUp
 	{
-		std::uint32_t refId = 0;
+		std::uint32_t        refId = 0;
+		std::uint32_t        playerId = 0;
+		bool                 placed = false;
+		std::uint32_t        cell = 0;
+		std::uint32_t        worldspace = 0;
+		std::array<float, 3> position{};
+
+		bool operator==(const RefPickedUp&) const = default;
 	};
 
 	// Open and lock state of a door (or anything else that opens) or a lockable container.
@@ -1440,10 +1473,17 @@ namespace Protocol
 		std::uint32_t        worldspace = 0;     // worldspace form ID, or 0 when inside
 		float                x = 0, y = 0, z = 0;
 		std::uint32_t        takerId = 0;
-		// The container it was put in, a plugin's reference every game has (a gift: src/game/GiftBook.h); 0: it lies loose
-		// in the world. A gift's place is its container's. The server takes a gift's report only under the host's
+		// The container it was put in (a gift: src/game/GiftBook.h); 0: it lies loose in the world. A plugin's reference every
+		// game has, or a container a player built (a built holder: its builder's own reference ID, in the runtime range, with
+		// holderBuilder). A gift's place is its container's. The server takes a gift's report only under the host's
 		// bContainerGifts (SessionRules::containerGifts).
 		std::uint32_t        holder = 0;
+		// A built holder's builder, as a ContainerChange's builder names it (the piece's key: the builder and the builder's
+		// own reference ID for it); 0 for a plugin's reference. The sender names its own piece with its own player id; the
+		// server keeps the key the piece is kept under and tells each game the key as it is to them
+		// (WorkshopStore::BuilderFor). On the wire it follows the holder only when the holder is in the runtime range
+		// (WriteDrop), so a gift in a plugin's container is the bytes it always was. 0.30.0.
+		std::uint32_t        holderBuilder = 0;
 		// The character whose world it left and the one whose world took it in (DropRecord::character), set only in the
 		// server's own book and its session file, like takerId (never sent): a record of another character's world neither
 		// takes it back nor lays it down again. 0: not known (an older build's record or file), which any character matches.
@@ -1569,22 +1609,30 @@ namespace Protocol
 	// parts (hair, eyes, beard, scars, ...), the complexion, sculpting sliders (by region and by
 	// morph), bone sculpting, make-up and skin tints, and the body shape triangle. The others build
 	// their stand-in's look from it.
-	inline constexpr std::size_t MAX_FACE_HEAD_PARTS = 24;
+	// Head parts: a vanilla face has about a dozen, and hair, scar and face-extra mods add more. 24 up to 0.30, 64 from 0.31.0.
+	inline constexpr std::size_t MAX_FACE_HEAD_PARTS = 64;
 	inline constexpr std::size_t MAX_FACE_SLIDERS = 256;
 	inline constexpr std::size_t MAX_FACE_MORPHS = 256;
 	inline constexpr std::size_t MAX_FACE_BONES = 256;
-	inline constexpr std::size_t MAX_FACE_TINTS = 96;
+	// A face's tint layers (makeup, skin details). A makeup mod (LooksMenu Customization Compendium) gives a race hundreds
+	// of templates, and a face edited with it holds a layer for many of them. Up to 0.30 the count was one byte and the
+	// limit 96, which cut such a face's makeup off. From 0.31.0 the count is two bytes and the limit
+	// 512 (twelve bytes a layer, 6 KB at most). A game from before it never joins one that sends them.
+	inline constexpr std::size_t MAX_FACE_TINTS = 512;
 	// LooksMenu's body sliders (F4EE body morphs), for players who have it: a morph's name as BodySlide
 	// built it into the body's meshes, and its strength. Only that many, with names that long, travel; a
 	// value is brought into the range below (LooksMenu's own sliders stay well inside it), so a modified
-	// game cannot stretch a friend's stand-in out of shape in every game.
-	inline constexpr std::size_t MAX_BODY_MORPHS = 128;
+	// game cannot stretch a friend's stand-in out of shape in every game. CBBE alone has some 120 sliders and outfit mods add
+	// their own, so up to 0.30's 128 (a one-byte count) a heavily edited body lost the last ones by name. From 0.31.0
+	// the count is two bytes and the limit 512 (about 35 KB at most).
+	inline constexpr std::size_t MAX_BODY_MORPHS = 512;
 	inline constexpr std::size_t MAX_BODY_MORPH_NAME = 64;
 	inline constexpr float       MAX_BODY_MORPH_VALUE = 2.0f;
 	// LooksMenu's overlays (tattoos, face and body paint: F4EE overlays), for players who have it: a template's ID as an
 	// overlay mod's json names it, laid over the skin at a priority with a tint and a placement. Only that many, with IDs
-	// that long, travel; the placement is brought into the range below (LooksMenu's own sliders stay well inside it).
-	inline constexpr std::size_t MAX_OVERLAYS = 64;
+	// that long, travel; the placement is brought into the range below (LooksMenu's own sliders stay well inside it). 64 with
+	// a one-byte count up to 0.30, 256 with a two-byte count from 0.31.0 (about 45 KB at most).
+	inline constexpr std::size_t MAX_OVERLAYS = 256;
 	inline constexpr std::size_t MAX_OVERLAY_TEMPLATE = 128;
 	inline constexpr float       MAX_OVERLAY_UV = 10.0f;
 
@@ -2434,7 +2482,12 @@ namespace Protocol
 		inline constexpr std::uint8_t kCheer = 7;
 		inline constexpr std::uint8_t kClap = 8;
 		inline constexpr std::uint8_t kThrow = 9;  // a grenade or mine thrown (the stand-in throws whatever grenade it holds)
-		inline constexpr std::uint8_t kMax = kThrow;
+		// A player drinks from water (a sink, a pump, open water), and no longer does: the start is said again about every
+		// second while the drink lasts, and a stand-in drinks only a moment past the last one it heard (ActionState.h). Players
+		// only. They arrive with the 0.30.0 minor release, and a game from before it never joins one that sends them.
+		inline constexpr std::uint8_t kDrinkStart = 10;
+		inline constexpr std::uint8_t kDrinkStop = 11;
+		inline constexpr std::uint8_t kMax = kDrinkStop;
 	}
 
 	// A weapon shot (or another ShotAction), for the animation. refId 0 = the player themselves,
@@ -2458,6 +2511,19 @@ namespace Protocol
 		// or not known: the receiver goes by its own copy of the gun. Only a record
 		// from a plugin file (IsDataFileForm): one a game made at runtime (0xFF......) names something else in every game.
 		std::uint32_t projectile = 0;
+	};
+
+	// A paired kill move began (a melee or gun-bash kill animation that plays on two actors at once): the game that runs
+	// the attacker saw the engine start it (SyncAnimProbe's hook on the two-actor start; src/game/KillMoves.h). attacker 0 =
+	// the sender's player, otherwise an NPC the sender runs; victim the NPC it is played on; idle the paired idle (a
+	// TESIdleForm from a plugin file) the attacker plays. The others play the same idle on their copies of the two, and
+	// hold the victim's death until it ends. playerId is ignored client -> server.
+	struct KillMove
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t attacker = 0;
+		std::uint32_t victim = 0;
+		std::uint32_t idle = 0;
 	};
 
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
@@ -2666,6 +2732,17 @@ namespace Protocol
 		float         daysPassed = 0.0f;  // GameDaysPassed: tells a long sleep from a short one
 		std::uint32_t worldspace = 0;     // where the weather applies (0 = inside)
 		std::uint32_t weather = 0;        // TESWeather form ID, or 0
+		// The weather change under way in the sender's sky (Sky::lastWeather, currentWeatherPct): from `outgoing` to
+		// `weather`, `transition` of the way there. Outgoing 0 and transition 1: none. Not in the session file
+		// (EncodeKeptWorldTime): a saved session starts with none.
+		std::uint32_t outgoing = 0;
+		float         transition = 1.0f;  // 0..1
+		// Where the weather applies within the worldspace: the weather region of the sender's cell (TESRegion form ID, 0 =
+		// none could be read) and where it stands (x, y), for a follower to tell whether its own weather region is the
+		// sender's (WeatherFollow::Range). Not in the session file either.
+		std::uint32_t region = 0;
+		float         x = 0.0f;
+		float         y = 0.0f;
 	};
 
 	// What a ping points at (Ping::kind).
@@ -2815,6 +2892,10 @@ namespace Protocol
 	inline constexpr std::size_t MAX_VOICE_BYTES = 4000;
 	inline constexpr std::size_t MAX_MARKERS_PER_PACKET = 200;
 	inline constexpr std::size_t MAX_SESSION_MARKERS = 8192;
+	// New places one joiner's game may add to the session in a server's run, kept across rejoins (the host's game has no
+	// limit): more than any load order's places, a quarter of the session's room, so one player can't fill it for the
+	// others.
+	inline constexpr std::size_t MAX_MARKERS_PER_PLAYER = MAX_SESSION_MARKERS / 4;
 
 	struct MapMarker
 	{
@@ -4489,7 +4570,7 @@ namespace Protocol
 		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.links.size(), MAX_BENCH_LINKS);
 		w.U32(a_msg.bench);
-		w.U8(static_cast<std::uint8_t>(count));
+		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.links[i]);
 		}
@@ -4503,12 +4584,12 @@ namespace Protocol
 		r.U8();
 		BenchLinks msg;
 		msg.bench = r.U32();
-		const auto count = r.U8();
+		const auto count = r.U16();
 		if (!r.Ok() || !IsShareableRef(msg.bench) || count > MAX_BENCH_LINKS) {
 			return std::nullopt;
 		}
 		msg.links.reserve(count);
-		for (std::uint8_t i = 0; i < count; ++i) {
+		for (std::uint16_t i = 0; i < count; ++i) {
 			const auto link = r.U32();
 			if (!r.Ok() || !IsShareableRef(link) || link == msg.bench || std::ranges::find(msg.links, link) != msg.links.end()) {
 				return std::nullopt;
@@ -4701,6 +4782,15 @@ namespace Protocol
 	{
 		Writer w{ a_type };
 		w.U32(a_msg.refId);
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.placed ? 1 : 0);
+		if (a_msg.placed) {
+			w.U32(a_msg.cell);
+			w.U32(a_msg.worldspace);
+			for (const auto v : a_msg.position) {
+				w.F32(v);
+			}
+		}
 		return w.Data();
 	}
 
@@ -4710,7 +4800,22 @@ namespace Protocol
 		r.U8();
 		RefPickedUp msg;
 		msg.refId = r.U32();
-		if (!r.Ok() || !r.AtEnd()) {
+		msg.playerId = r.U32();
+		const auto placed = r.U8();
+		if (placed > 1) {
+			return std::nullopt;
+		}
+		msg.placed = placed == 1;
+		if (msg.placed) {
+			msg.cell = r.U32();
+			msg.worldspace = r.U32();
+			for (auto& v : msg.position) {
+				v = r.F32();
+			}
+		}
+		// A place is an interior cell or a worldspace, never both or neither, at a position the world can hold.
+		if (!r.Ok() || !r.AtEnd() ||
+			(msg.placed && ((msg.cell == 0) == (msg.worldspace == 0) || !std::ranges::all_of(msg.position, [](float a_v) { return InWorld(a_v); })))) {
 			return std::nullopt;
 		}
 		return msg;
@@ -5450,7 +5555,7 @@ namespace Protocol
 			}
 		}
 		const auto tints = (std::min)(a_msg.tints.size(), MAX_FACE_TINTS);
-		w.U8(static_cast<std::uint8_t>(tints));
+		w.U16(static_cast<std::uint16_t>(tints));
 		for (std::size_t i = 0; i < tints; ++i) {
 			const auto& t = a_msg.tints[i];
 			w.U16(t.templateId);
@@ -5469,7 +5574,7 @@ namespace Protocol
 				morphs.push_back(&m);
 			}
 		}
-		w.U8(static_cast<std::uint8_t>(morphs.size()));
+		w.U16(static_cast<std::uint16_t>(morphs.size()));
 		for (const auto m : morphs) {
 			w.Str(m->name, MAX_BODY_MORPH_NAME);
 			w.F32(m->value);
@@ -5482,7 +5587,7 @@ namespace Protocol
 				overlays.push_back(&o);
 			}
 		}
-		w.U8(static_cast<std::uint8_t>(overlays.size()));
+		w.U16(static_cast<std::uint16_t>(overlays.size()));
 		for (const auto o : overlays) {
 			w.Str(o->templateId, MAX_OVERLAY_TEMPLATE);
 			w.U32(static_cast<std::uint32_t>(o->priority));
@@ -5555,11 +5660,11 @@ namespace Protocol
 			}
 			msg.bones.push_back(b);
 		}
-		const auto tints = r.U8();
+		const auto tints = r.U16();
 		if (tints > MAX_FACE_TINTS) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < tints && r.Ok(); ++i) {
+		for (std::uint16_t i = 0; i < tints && r.Ok(); ++i) {
 			FaceTint t;
 			t.templateId = r.U16();
 			t.type = r.U8();
@@ -5574,11 +5679,11 @@ namespace Protocol
 		for (auto& v : msg.bodyTint) {
 			v = r.U8();
 		}
-		const auto morphs = r.U8();
+		const auto morphs = r.U16();
 		if (morphs > MAX_BODY_MORPHS) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < morphs && r.Ok(); ++i) {
+		for (std::uint16_t i = 0; i < morphs && r.Ok(); ++i) {
 			BodyMorph m;
 			m.name = r.Str(MAX_BODY_MORPH_NAME);
 			m.value = r.F32();
@@ -5589,11 +5694,11 @@ namespace Protocol
 			msg.bodyMorphs.push_back(std::move(m));
 		}
 		msg.skin = r.U32();
-		const auto overlays = r.U8();
+		const auto overlays = r.U16();
 		if (overlays > MAX_OVERLAYS) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < overlays && r.Ok(); ++i) {
+		for (std::uint16_t i = 0; i < overlays && r.Ok(); ++i) {
 			Overlay o;
 			o.templateId = r.Str(MAX_OVERLAY_TEMPLATE);
 			o.priority = static_cast<std::int32_t>(r.U32());
@@ -5672,15 +5777,15 @@ namespace Protocol
 				w.U32(item);
 			}
 			// One entry for each worn item that has mods (one for an item not worn, or a second for the same item, is not).
-			std::vector<const ItemMods*> mods;
+			std::vector<const ItemMods*> worn;
 			for (const auto& entry : a_msg.mods) {
-				if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
-					std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
-					mods.push_back(&entry);
+				if (worn.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
+					std::ranges::none_of(worn, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
+					worn.push_back(&entry);
 				}
 			}
-			w.U8(static_cast<std::uint8_t>(mods.size()));
-			for (const auto entry : mods) {
+			w.U8(static_cast<std::uint8_t>(worn.size()));
+			for (const auto entry : worn) {
 				w.U32(entry->item);
 				w.U16(entry->templateIndex);
 				const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);
@@ -6398,7 +6503,9 @@ namespace Protocol
 	// the others each change and a joiner all of them, and forgets them all when the host's game leaves or loads (bench 0).
 	// A friend's game offers workshop mode's Command on those at that settlement (a job for one is a request the host's
 	// game judges: SettlerRequests.h), not only on the settlers its own save holds.
-	inline constexpr std::size_t MAX_BENCH_SETTLERS = 64;  // a settlement holds about twenty; more is cut (in the host's order)
+	// A settlement holds about twenty in the base game, and population mods raise that past a hundred. 64 up to 0.30, 512 from 0.31.0
+	// (2 KB at most). More is cut, in the host's order.
+	inline constexpr std::size_t MAX_BENCH_SETTLERS = 512;
 
 	struct BenchSettlers
 	{
@@ -6413,7 +6520,7 @@ namespace Protocol
 		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.settlers.size(), MAX_BENCH_SETTLERS);
 		w.U32(a_msg.bench);
-		w.U8(static_cast<std::uint8_t>(count));
+		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.settlers[i]);
 		}
@@ -6428,12 +6535,12 @@ namespace Protocol
 		r.U8();
 		BenchSettlers msg;
 		msg.bench = r.U32();
-		const auto count = r.U8();
+		const auto count = r.U16();
 		if (!r.Ok() || count > MAX_BENCH_SETTLERS || (msg.bench != 0 && !IsShareableRef(msg.bench)) || (msg.bench == 0 && count != 0)) {
 			return std::nullopt;
 		}
 		msg.settlers.reserve(count);
-		for (std::uint8_t i = 0; i < count; ++i) {
+		for (std::uint16_t i = 0; i < count; ++i) {
 			const auto settler = r.U32();
 			if (!r.Ok() || !IsActorRef(settler) || settler == msg.bench || std::ranges::find(msg.settlers, settler) != msg.settlers.end()) {
 				return std::nullopt;
@@ -6451,7 +6558,9 @@ namespace Protocol
 	// joiner, and has them forget it (none) when the host's game leaves. A friend's game at a settlement the host's game runs
 	// shows those settlements in the caravan menu (a supply line's or a move's list), and the host's rank where workshop mode
 	// asks for its player's (a supply line needs Local Leader): the host's game does the work, so its player's perk counts.
-	inline constexpr std::size_t MAX_HOST_SETTLEMENTS = 128;  // the base game and its DLC have about fifty
+	// The base game and its DLC have about fifty, and settlement mods add their own. 128 with a one-byte count up to 0.30,
+	// 256 with a two-byte count from 0.31.0 (as many as the server's tables keep, SettlerRoster::MAX_BENCHES).
+	inline constexpr std::size_t MAX_HOST_SETTLEMENTS = 256;
 
 	struct HostSettlements
 	{
@@ -6466,7 +6575,7 @@ namespace Protocol
 		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.benches.size(), MAX_HOST_SETTLEMENTS);
 		w.U8(a_msg.localLeader);
-		w.U8(static_cast<std::uint8_t>(count));
+		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.benches[i]);
 		}
@@ -6480,12 +6589,12 @@ namespace Protocol
 		r.U8();
 		HostSettlements msg;
 		msg.localLeader = r.U8();
-		const auto count = r.U8();
+		const auto count = r.U16();
 		if (!r.Ok() || count > MAX_HOST_SETTLEMENTS) {
 			return std::nullopt;
 		}
 		msg.benches.reserve(count);
-		for (std::uint8_t i = 0; i < count; ++i) {
+		for (std::uint16_t i = 0; i < count; ++i) {
 			const auto bench = r.U32();
 			if (!r.Ok() || !IsShareableRef(bench) || (!msg.benches.empty() && bench <= msg.benches.back())) {
 				return std::nullopt;
@@ -6836,6 +6945,34 @@ namespace Protocol
 		return msg;
 	}
 
+	inline std::vector<std::uint8_t> Encode(const KillMove& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.attacker);
+		w.U32(a_msg.victim);
+		w.U32(a_msg.idle);
+		return w.Data();
+	}
+
+	inline std::optional<KillMove> DecodeKillMove(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		KillMove msg;
+		msg.playerId = r.U32();
+		msg.attacker = r.U32();
+		msg.victim = r.U32();
+		msg.idle = r.U32();
+		// The attacker is the sender's player (0) or an NPC; the victim always an NPC, never the attacker; the idle a
+		// plugin file's record (a game's runtime forms name something else in every other game).
+		if (!r.Ok() || !r.AtEnd() || (msg.attacker != 0 && !IsActorRef(msg.attacker)) || !IsActorRef(msg.victim) || msg.victim == msg.attacker ||
+			!IsDataFileForm(msg.idle)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const PlayerStatus& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
@@ -6935,32 +7072,74 @@ namespace Protocol
 		return msg;
 	}
 
+	namespace detail
+	{
+		// a_change: with the weather change under way (outgoing, transition), as on the wire; without, as the session file
+		// has kept it since before there was one.
+		inline std::vector<std::uint8_t> EncodeWorldTime(const WorldTime& a_msg, MessageType a_type, bool a_change)
+		{
+			Writer w{ a_type };
+			w.U32(a_msg.playerId);
+			w.F32(a_msg.gameHour);
+			w.F32(a_msg.daysPassed);
+			w.U32(a_msg.worldspace);
+			w.U32(a_msg.weather);
+			if (a_change) {
+				w.U32(a_msg.outgoing);
+				w.F32(a_msg.transition);
+				w.U32(a_msg.region);
+				w.F32(a_msg.x);
+				w.F32(a_msg.y);
+			}
+			return w.Data();
+		}
+
+		inline std::optional<WorldTime> DecodeWorldTime(std::span<const std::uint8_t> a_data, bool a_change)
+		{
+			Reader r{ a_data };
+			r.U8();
+			WorldTime msg;
+			msg.playerId = r.U32();
+			msg.gameHour = r.F32();
+			msg.daysPassed = r.F32();
+			msg.worldspace = r.U32();
+			msg.weather = r.U32();
+			if (a_change) {
+				msg.outgoing = r.U32();
+				msg.transition = r.F32();
+				msg.region = r.U32();
+				msg.x = r.F32();
+				msg.y = r.F32();
+			}
+			if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.gameHour) || msg.gameHour < 0.0f || msg.gameHour >= 24.0f ||
+				!std::isfinite(msg.daysPassed) || msg.daysPassed < 0.0f || msg.daysPassed > 1.0e6f || !std::isfinite(msg.transition) ||
+				msg.transition < 0.0f || msg.transition > 1.0f || !std::isfinite(msg.x) || !std::isfinite(msg.y)) {
+				return std::nullopt;
+			}
+			return msg;
+		}
+	}
+
 	inline std::vector<std::uint8_t> Encode(const WorldTime& a_msg, MessageType a_type)
 	{
-		Writer w{ a_type };
-		w.U32(a_msg.playerId);
-		w.F32(a_msg.gameHour);
-		w.F32(a_msg.daysPassed);
-		w.U32(a_msg.worldspace);
-		w.U32(a_msg.weather);
-		return w.Data();
+		return detail::EncodeWorldTime(a_msg, a_type, true);
 	}
 
 	inline std::optional<WorldTime> DecodeWorldTime(std::span<const std::uint8_t> a_data)
 	{
-		Reader r{ a_data };
-		r.U8();
-		WorldTime msg;
-		msg.playerId = r.U32();
-		msg.gameHour = r.F32();
-		msg.daysPassed = r.F32();
-		msg.worldspace = r.U32();
-		msg.weather = r.U32();
-		if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.gameHour) || msg.gameHour < 0.0f || msg.gameHour >= 24.0f ||
-			!std::isfinite(msg.daysPassed) || msg.daysPassed < 0.0f || msg.daysPassed > 1.0e6f) {
-			return std::nullopt;
-		}
-		return msg;
+		return detail::DecodeWorldTime(a_data, true);
+	}
+
+	// The server's session file's kWorldTime: without the weather change under way (it would be long over when the file is
+	// read), so the file's layout stays as it was. Reads as none under way.
+	inline std::vector<std::uint8_t> EncodeKeptWorldTime(const WorldTime& a_msg)
+	{
+		return detail::EncodeWorldTime(a_msg, MessageType::kWorldTime, false);
+	}
+
+	inline std::optional<WorldTime> DecodeKeptWorldTime(std::span<const std::uint8_t> a_data)
+	{
+		return detail::DecodeWorldTime(a_data, false);
 	}
 
 	inline std::vector<std::uint8_t> Encode(const Ping& a_msg, MessageType a_type)
@@ -7358,6 +7537,9 @@ namespace Protocol
 			w.U32(a_drop.takerId);
 			if (a_holders) {
 				w.U32(a_drop.holder);
+				if ((a_drop.holder >> 24) == 0xFF) {
+					w.U32(a_drop.holderBuilder);  // a built holder's (DroppedItem::holderBuilder)
+				}
 			}
 			if (a_holders && a_characters) {
 				w.U64(a_drop.ownerCharacter);
@@ -7367,7 +7549,8 @@ namespace Protocol
 
 		// An item every game has, a count a dropped reference can hold, mods from plugin files, a condition in 0..1 (or
 		// none), and one place: an interior or a worldspace, at a coordinate the world holds. A gift's holder is a plugin's
-		// reference, and a gift is one item (each item put in is given on its own).
+		// reference with no builder, or a built holder (a runtime reference) with one, and a gift is one item (each item put in
+		// is given on its own).
 		inline std::optional<DroppedItem> ReadDrop(Reader& r, bool a_holders = true, bool a_characters = false)
 		{
 			DroppedItem drop;
@@ -7400,12 +7583,17 @@ namespace Protocol
 			drop.z = r.F32();
 			drop.takerId = r.U32();
 			drop.holder = a_holders ? r.U32() : 0;
+			if ((drop.holder >> 24) == 0xFF) {
+				drop.holderBuilder = r.U32();
+			}
 			if (a_holders && a_characters) {
 				drop.ownerCharacter = r.U64();
 				drop.takerCharacter = r.U64();
 			}
 			const bool healthOk = drop.health == -1.0f || (std::isfinite(drop.health) && drop.health >= 0.0f && drop.health <= 1.0f);
-			const bool holderOk = drop.holder == 0 || (IsShareableRef(drop.holder) && drop.count == 1);
+			const bool holderOk = drop.holder == 0          ? drop.holderBuilder == 0 :
+			                      IsShareableRef(drop.holder) ? drop.count == 1 :
+			                                                    IsBuiltHolderRef(drop.holder) && drop.holderBuilder != 0 && drop.count == 1;
 			if (!r.Ok() || !IsShareableRef(drop.base) || drop.count < 1 || drop.count > MAX_DROP_COUNT || !healthOk || (drop.cell == 0) == (drop.worldspace == 0) ||
 				!InWorld(drop.x) || !InWorld(drop.y) || !InWorld(drop.z) || !holderOk) {
 				return std::nullopt;

@@ -5,8 +5,7 @@
 Fallout 4 Online is one always-on Fallout 4 server that everyone plays on together. All the hard parts come from
 F4Multiplayer by Jolley71717: syncing players, NPCs, combat, loot and quests. This fork adds a one-click launcher
 that connects you to the server by itself, a fast start in Diamond City, chat, trading and rules for a shared public
-server. It is built on F4Multiplayer **0.29.10** (merged up to commit `5339cd9`, upstream's fixes of
-2026-12-09) and keeps that protocol version.
+server. It is built on F4Multiplayer **0.32.0** (merged up to commit `345b2b4`) and keeps that protocol version.
 
 **There is exactly one server.** It runs on the project owner's PC and the launcher connects to it by itself when you
 start the game. There is no hosting your own game, no server list, no joining someone else's game and no address or
@@ -96,6 +95,8 @@ That doesn't mean it's thrown together. Every change goes through the same steps
 - Releases go out as a test build first and have to pass a scripted run of the whole mod on both PCs, about 300 checks. Bigger releases also have to survive a 90-minute session.
 
 All of it is public here: the code, every change and its review in the pull requests, and a [design document](docs/DESIGN.md) that explains how each part syncs and why. Over 700 changes have gone through this so far. If something breaks, the [bug form](https://github.com/Jolley71717/F4Multiplayer/issues/new/choose) is the quickest way to get it fixed. The Nexus page carries the same section.
+
+**Berry Mentats.** Boost your Intelligence and see what's really alive inside your game. [Berry Mentats](https://github.com/Jolley71717/BerryMentats) is an F4SE plugin for mod authors that lets you watch the game's own code run and see what it's really doing. It grew out of the engine trace our in-game tests use, and it's free on [Nexus Mods](https://www.nexusmods.com/fallout4/mods/112580). You don't need it to play F4Multiplayer.
 
 ## Playing together
 
