@@ -22,6 +22,7 @@ namespace MapShare
 		constexpr auto POLL_INTERVAL = 2s;
 		using MapFlags::CAN_TRAVEL;
 		using MapFlags::SHARED;
+		using MapFlags::VISIBLE;  // Fallout 4 Online: a friend's discovery is shown, never opened for fast travel
 
 		std::vector<std::uint32_t>                       markerIds;  // every map marker, found once
 		bool                                             scanned = false;
