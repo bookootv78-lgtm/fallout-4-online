@@ -43,6 +43,7 @@
 #include "TokenBucket.h"
 #include "VersionCheck.h"
 #include "WorkshopStore.h"
+#include "SettlementClaims.h"
 #include "XpBook.h"
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
@@ -2215,6 +2216,15 @@ void Server::Run()
 			clans.Load(*text);
 			log(std::format("server: clans read, {}", clans.Size()));
 		}
+	}
+	// Fallout 4 Online: settlement claims (common/SettlementClaims.h, Options::claimsFile; empty: none).
+	SettlementClaims::Book claims;
+	std::map<std::pair<std::uint32_t, std::uint32_t>, Clock::time_point> claimSaid;  // (player, workbench): when they were last told
+	if (!options.claimsFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.claimsFile)) {
+			claims.Load(*text);
+		}
+		log(std::format("server: settlement claims on, {} held", claims.Size()));
 	}
 	// Fallout 4 Online: the patch notes (Options::newsFile), read afresh each time so a new week's need no restart.
 	const auto newsLines = [&] {
@@ -4559,6 +4569,34 @@ void Server::Run()
 		// Whose world built it: the one their last record named, or, before their record since their welcome or load came, none
 		// yet (tagged when it comes: until then CharacterOf may still be the world they had before the load).
 		item->character = a_player.characterKnown ? drops.CharacterOf(a_player.id) : 0;
+		// Fallout 4 Online: settlement claims. Building at a settlement someone else holds, or at a second settlement, is
+		// neither kept nor shown to anyone (it stays in that player's own game), and so is scrapping the world's own
+		// pieces there. Taking down a piece of their own is always heard, so nothing of theirs is left standing for the
+		// others. The first building at a settlement nobody holds claims it.
+		if (!options.claimsFile.empty() && !a_player.local && item->workshop != 0 &&
+			(item->op == Protocol::WorkshopOp::kPlaced || (item->op == Protocol::WorkshopOp::kScrapped && Protocol::IsShareableRef(item->refId)))) {
+			const auto verdict = claims.Build(a_player.helloId, a_player.name, item->workshop, item->op == Protocol::WorkshopOp::kPlaced);
+			if (verdict == SettlementClaims::Verdict::kClaimed && item->op == Protocol::WorkshopOp::kPlaced) {
+				log(std::format("server: player {} claimed the settlement of workbench {:08X} ({} held)", a_player.id, item->workshop, claims.Size()));
+				serverLine(a_player.id, "[Claim] This settlement is yours now. Only you can build here, and it is the one settlement you hold (!claim).");
+			} else if (verdict != SettlementClaims::Verdict::kYours && verdict != SettlementClaims::Verdict::kClaimed) {
+				const auto now = Clock::now();
+				if (claimSaid.size() >= 4096) {
+					claimSaid.clear();
+				}
+				if (const auto said = claimSaid.find({ a_player.id, item->workshop }); said == claimSaid.end() || now - said->second >= std::chrono::seconds(60)) {
+					claimSaid[{ a_player.id, item->workshop }] = now;
+					const auto* holder = claims.HolderOf(item->workshop);
+					serverLine(a_player.id, verdict == SettlementClaims::Verdict::kOthers && holder ?
+						std::format("[Claim] This settlement is {}'s. What you build here stays in your own game: nobody else sees it.", holder->name) :
+						verdict == SettlementClaims::Verdict::kHasOne ?
+						std::string{ "[Claim] You already hold a settlement, and it's one each. What you build here stays in your own game (!unclaim gives yours up)." } :
+						std::string{ "[Claim] This settlement can't be claimed right now. What you build here stays in your own game." });
+				}
+				refusedOnce(a_player, "building at a settlement they don't hold", std::format("{:08X} at workbench {:08X}", item->refId, item->workshop));
+				return;
+			}
+		}
 		const bool wasLost = item->op == Protocol::WorkshopOp::kPlaced && workshop.IsLost({ workshop.BuilderOf(item->playerId, item->character, item->refId), item->refId });
 		const bool wasApart = WorkshopStore::IsBuilderId(workshop.BuilderOf(a_player.id, item->character, item->refId));
 		// Past their share, what they already have kept can still move or go; nothing new is kept.
@@ -6160,6 +6198,21 @@ void Server::Run()
 				return out;
 			});
 		}
+		if (!options.claimsFile.empty()) {
+			chatCommands.Add("claim", "!claim (the settlement you hold: build at a free one to claim it)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
+				const auto held = claims.HeldBy(a_caller.identity);
+				return { { a_caller.id, held != 0 ? std::format("[Claim] You hold a settlement (workbench {:08X}). Only you can build there. !unclaim gives it up.", held) :
+													 std::string{ "[Claim] You hold no settlement. Build at one nobody holds and it's yours: one each, and only its holder builds there." } } };
+			});
+			chatCommands.Add("unclaim", "!unclaim (give up your settlement)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
+				const auto held = claims.Release(a_caller.identity);
+				if (held != 0) {
+					log(std::format("server: player {} gave up the settlement of workbench {:08X}", a_caller.id, held));
+				}
+				return { { a_caller.id, held != 0 ? std::string{ "[Claim] You gave up your settlement. What you built there still stands, and anyone can claim it now." } :
+													 std::string{ "[Claim] You hold no settlement." } } };
+			});
+		}
 		if (!options.clansFile.empty()) {
 			const auto clanHelp = std::string{ "[Clan] !clan create TAG Name, !clan invite <number>, !clan accept, !clan leave, !clan kick <number>, !clan (yours), !c <text> (clan chat)." };
 			chatCommands.Add("clan", "!clan (make or join a clan: !clan help)", [&, clanHelp](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
@@ -6324,6 +6377,9 @@ void Server::Run()
         }
         if (!options.clansFile.empty() && clans.TakeDirty() && !writeWhole(options.clansFile, clans.Save())) {
             log("server: could not write the clans file");
+        }
+        if (!options.claimsFile.empty() && claims.TakeDirty() && !writeWhole(options.claimsFile, claims.Save())) {
+            log("server: could not write the settlement claims file");
         }
 	};
 	const auto extrasTick = [&](Clock::time_point a_now) {

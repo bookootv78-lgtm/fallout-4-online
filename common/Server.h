@@ -164,6 +164,9 @@ public:
 		std::string                         mailFile;
 		// Clans (common/OnlineSocial.h): tags, leaders and members by game identity. Empty: no clans.
 		std::string                         clansFile;
+		// Settlement claims (common/SettlementClaims.h): the first player to build at a settlement holds it, one each, and
+		// only its holder's building there is kept and shown. Empty: anyone builds anywhere.
+		std::string                         claimsFile;
 		// Patch notes (common/OnlineSocial.h): read afresh at each join and !news. Empty: none.
 		std::string                         newsFile;
 		std::string                         statusFile;
