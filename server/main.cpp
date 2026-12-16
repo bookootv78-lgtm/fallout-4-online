@@ -29,6 +29,7 @@
 // "daily 20:00", "sat 21:00", or "off"), --no-events (neither), --no-spawn-shield (no spawn protection: on by default here).
 // --web-port N (TCP, off unless given; common/WebPort.h): GET /status answers the status file, POST /crash keeps a crash report
 // the launcher sends in --reports-dir PATH (default: "crash-reports" beside where the server runs).
+// --claims-file PATH (Fallout 4 Online, common/SettlementClaims.h): the first player to build at a settlement holds it, one each.
 // --characters-file PATH (Fallout 4 Online, common/ServerCharacters.h): only characters made for this server join, kept in PATH.
 // --ban-file: where the bans are kept, so they outlive the server; without it they last until it stops.
 // While it runs, the console takes the host controls (Server::Console): help, players, kick <n>, ban <n>, bans,
@@ -286,6 +287,8 @@ int main(int argc, char* argv[])
 			options.newsFile = argv[++i];  // Fallout 4 Online: patch notes
 		} else if (arg == "--clans-file" && hasValue) {
 			options.clansFile = argv[++i];  // Fallout 4 Online: clans
+		} else if (arg == "--claims-file" && hasValue) {
+			options.claimsFile = argv[++i];  // Fallout 4 Online: settlement claims
 		} else if (arg == "--mail-file" && hasValue) {
 			options.mailFile = argv[++i];  // Fallout 4 Online: notes left for players
 		} else if (arg == "--daily-file" && hasValue) {
@@ -419,6 +422,9 @@ int main(int argc, char* argv[])
 		}
 		if (!options.clansFile.empty()) {
 			BackUp(options.clansFile, backupDir, backupsKept);  // Fallout 4 Online: clans
+		}
+		if (!options.claimsFile.empty()) {
+			BackUp(options.claimsFile, backupDir, backupsKept);  // Fallout 4 Online: settlement claims
 		}
 	}
 

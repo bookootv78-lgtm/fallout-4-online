@@ -29,7 +29,12 @@ as host.
 - Double-click the shortcut (or click CONNECT TO SERVER): your game starts and connects to the server by itself.
 - Your character is still your own save on your PC. The server keeps the shared world (kills, loot, doors, quests).
 - On the server nobody is "host": there are no host controls in F1. The server's owner kicks and bans from the server PC.
-- Not shared on the server yet: settlement building (everyone builds their own pieces) and settlement attacks.
+- Settlement building is shared: what you build, everyone sees, and it stays after a server restart.
+- Claim a settlement by being the first to build there. Only you can build at your settlement, and you hold one at
+  a time. Type !claim in chat to see yours, !unclaim to give it up (you then wait 24 hours before claiming another).
+  A settlement is freed for others if its holder doesn't join for 14 days. If you build at someone else's settlement, or at
+  a second one, it stays in your own game and nobody else sees it.
+- Settlement attacks are not shared yet.
 - The server needs UDP port 7779 open on ITS side only. Players don't open any ports.
 
 NEW CHARACTER (FAST START)

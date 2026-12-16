@@ -153,7 +153,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Crafting stations | Partly | A chemistry, cooking, armor or weapons station uses the junk of the settlement it stands in, in your game. |
 | Conveyor belts | Partly | They run or stop as their builder's game says. What rides on them isn't shared. |
 | Building done before the session | Your own | A guest's earlier building stays out of the host's world unless the host turns on `bShareGuestBuilds`. |
-| Dedicated server | Not yet | No shared workshop: everyone builds their own pieces, and attacks are each player's own. |
+| Dedicated server | Partly | Building is shared as in the rows above and kept by the server (its session file), so it is still there after a restart and while its builder is away. Each piece stays its builder's: nobody else scraps, moves or wires it. With the server's `--claims-file`, the first player to build at a settlement holds it, one each: anyone else's building there stays in their own game and reaches nobody. Attacks are each player's own. |
 
 ## Items and trading
 
