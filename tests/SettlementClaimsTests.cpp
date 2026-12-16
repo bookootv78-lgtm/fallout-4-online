@@ -209,7 +209,7 @@ TEST("settlement claims: in a running server, only the holder's building is shar
 
 		// The server's console lists the claims and frees one, whoever holds it.
 		f.server.Console("claims");
-		CHECK(f.LoggedSoon("workbench 000250FE held by Alice"));
+		CHECK(f.LoggedSoon("workbench 000250FE held by a player last here 0 day(s) ago"));  // Alice is away; no names in the log
 		f.server.Console("freeclaim 000250FE");
 		CHECK(f.LoggedSoon("workbench 000250FE's settlement is free to claim"));
 		f.server.Console("freeclaim 000250FE");

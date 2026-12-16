@@ -7654,7 +7654,14 @@ void Server::Run()
 			claims.Expire(unixNow());
 			log(std::format("server: console: {} settlement(s) held{}", claims.Size(), options.claimsFile.empty() ? " (claims are off: no --claims-file)" : ""));
 			for (const auto& [bench, claim] : claims.All()) {
-				log(std::format("server: console:   workbench {:08X} held by {}", bench, claim.name));
+				// (Players are numbers in the log, never names: the holder's number while they are on.)
+				std::uint32_t on = 0;
+				for (const auto& [key, player] : players) {
+					on = player.welcomed && player.helloId == claim.identity ? player.id : on;
+				}
+				const auto days = (std::max)(std::int64_t{ 0 }, unixNow() - claim.seen) / 86400;
+				log(on != 0 ? std::format("server: console:   workbench {:08X} held by player {}", bench, on) :
+							  std::format("server: console:   workbench {:08X} held by a player last here {} day(s) ago", bench, days));
 			}
 		} else if (std::uint32_t bench = 0; command == "freeclaim" && words.size() == 2 &&
 				   std::from_chars(words[1].data(), words[1].data() + words[1].size(), bench, 16).ptr == words[1].data() + words[1].size()) {
