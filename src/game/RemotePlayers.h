@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <chrono>
+
 #include "game/Equipment.h"
 #include "game/NetSim.h"
 #include "game/RemoteEdits.h"
@@ -41,7 +43,8 @@ namespace RemotePlayers
 	// Their Pip-Boy light is on (from their status): a light follows their stand-in.
 	void SetLight(std::uint32_t a_id, bool a_on);
 	// The kind of menu they are in (Protocol::MenuKind, from their status): in the Pip-Boy their stand-in raises its own
-	// (StandInPipboy), and in any menu its name tag says so and an icon hangs over it (MenuIcons).
+	// (StandInPipboy), and in any menu its name tag says so and an icon hangs over it (MenuIcons). Called for each status,
+	// so it also notes when their latest came (Info::statusAt).
 	void SetMenu(std::uint32_t a_id, std::uint8_t a_menu);
 	// Their power armor state, the base form of the frame they are in and, when every game has that frame (a
 	// pre-placed one), its reference (else 0); out of it, the frame they got out of last, where it stands in their world
@@ -68,6 +71,7 @@ namespace RemotePlayers
 		RE::Actor*                           actor = nullptr;  // their stand-in, if spawned
 		std::uint8_t                         menu = 0;         // the menu they are in (Protocol::MenuKind), from their status
 		bool                                 unreachable = false;  // their latest state names a place our game does not have (NoteUnplaced)
+		std::chrono::steady_clock::time_point statusAt{};  // when their latest status came (SetMenu, called for each); none yet: the epoch
 	};
 
 	[[nodiscard]] std::vector<Info> List();
@@ -101,6 +105,10 @@ namespace RemotePlayers
 
 	// The player a stand-in actor belongs to, or 0.
 	std::uint32_t PlayerIdFor(std::uint32_t a_actorFormId);
+
+	// Their stand-in is kept, frozen, through a silence of theirs past StateBuffer::STALE_AFTER (StandInSilence::Silent):
+	// hits on it are not passed on to them, as a paused game takes none. Main thread.
+	[[nodiscard]] bool Silent(std::uint32_t a_id);
 
 	// Whether stand-ins may be placed from this base: the default settlers, the ini's iPuppetBaseForm, and
 	// the looks friends asked for this run (non-unique NPCs; a friend's look is known only once that friend
@@ -174,7 +182,7 @@ namespace RemotePlayers
 
 
 	[[nodiscard]] std::string Describe();
-	// The dev's `standindraw [off|once|hold]`: every stand-in's 3D culled once, or every frame, so the steps for a friend near us
+	// The dev's `standindraw [off|once|hold|fade]`: every stand-in's 3D culled once or every frame, or faded out every frame, so the steps for a friend near us
 	// who is not shown (StandInDraw.h) can be seen on the rig; what the mode and the counts are.
 	[[nodiscard]] std::string SetDrawTest(std::string_view a_mode);
 	// The dev's `standinpass [on|off]`: our player let through friends' stand-ins it is held by or that are put inside its body
