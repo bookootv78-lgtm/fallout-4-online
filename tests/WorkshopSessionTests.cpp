@@ -1022,6 +1022,47 @@ TEST("workshop session: a friend's save from an earlier run of the session keeps
 	std::filesystem::remove(path);
 }
 
+// Fallout 4 Online: the one dedicated server (no host's game: Options::hostIdentity 0) with its daily reset.
+TEST("workshop session: on a dedicated server, what one player builds another sees, and a newcomer still gets it after the daily restart with the builder away")
+{
+	const auto path = Test::TempPath("f4mp-dedicated-building", ".session").string();
+	std::filesystem::remove(path);
+	Server::Options options;
+	options.sessionFile = path;
+	options.resetDeadOnStart = true;  // --reset-dead: the dead come back, the building stays
+	std::uint32_t alice = 0;
+	{
+		Fixture f{ options };
+		alice = JoinAs(f, 1, "Alice", 0xA11CE);
+		JoinAs(f, 2, "Bob", 0xB0B);
+		Received(f, 1);
+		auto bob = GameAt(100.0f);
+		bob.Receive(Received(f, 2));
+		f.fake->Deliver(1, Report(Wall(0xFF000001, 100.0f)));
+		f.fake->Deliver(1, Report(Wall(0xFF000002, 200.0f)));
+		f.fake->Deliver(1, Report(Scrapped(Wall(0xFF000002, 200.0f))));  // and takes one down again
+		f.fake->Deliver(1, Report(Wall(0xFF000003, 300.0f)));
+		bob.Receive(Received(f, 2));
+		bob.RunUntilIdle();
+		CHECK(bob.At(100.0f) == 1);
+		CHECK(bob.At(200.0f) == 0);
+		CHECK(bob.At(300.0f) == 1);
+	}  // the nightly restart: the server stops, saving the session
+
+	{
+		Fixture f{ options };
+		JoinAs(f, 3, "Carol", 0xCA201);  // never here before, and Alice isn't on
+		auto carol = GameAt(100.0f);
+		carol.Receive(Received(f, 3));
+		carol.RunUntilIdle();
+		CHECK(carol.At(100.0f) == 1);
+		CHECK(carol.At(200.0f) == 0);
+		CHECK(carol.At(300.0f) == 1);
+		CHECK(carol.copies.contains(Key{ alice, 0xFF000001 }));
+	}
+	std::filesystem::remove(path);
+}
+
 TEST("workshop session: a friend's moved piece moves for you, and one moved into the next cell is made again there with nothing left behind")
 {
 	Fixture f;
