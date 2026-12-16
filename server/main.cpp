@@ -339,8 +339,8 @@ int main(int argc, char* argv[])
 		} else if (arg == "--characters-file" && hasValue) {
 			// Fallout 4 Online: only characters made for this server join (common/ServerCharacters.h).
 			options.charactersFile = argv[++i];
-		} else if (std::uint32_t seconds = 0; arg == "--companion-fall" && hasValue && ParseNumber(argv[i + 1], seconds)) {
-			options.companionFallAfter = std::chrono::seconds(seconds);  // Fallout 4 Online: a follower down this long is lost
+		} else if (std::uint32_t fallSeconds = 0; arg == "--companion-fall" && hasValue && ParseNumber(argv[i + 1], fallSeconds)) {
+			options.companionFallAfter = std::chrono::seconds(fallSeconds);  // Fallout 4 Online: a follower down this long is lost
 			++i;
 		} else if (arg == "--karma-file" && hasValue) {
 			options.karmaFile = argv[++i];  // Fallout 4 Online: witnesses, word of mouth and followers' loyalty
