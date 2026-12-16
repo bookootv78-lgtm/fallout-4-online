@@ -171,6 +171,7 @@ int main(int argc, char* argv[])
 	int           hitDelay = 0;         // --hit-delay
 	std::uint32_t recruitRef = 0;       // --recruit
 	std::optional<std::chrono::steady_clock::time_point> hitAt;  // when the delayed hit goes
+	std::optional<std::chrono::steady_clock::time_point> markerAt;  // --marker: when the found marker is reported
 	std::optional<std::chrono::steady_clock::time_point> reviveAt;  // --revive: the next help-up ask (again every 2 s until helped)
 	int  reviveAsks = 0;
 	bool reviveDone = false;
@@ -415,7 +416,8 @@ int main(int argc, char* argv[])
 								Net::Send(peer, Protocol::Encode(Protocol::XpGain{ 0, xpGain }, Protocol::MessageType::kReportXp), true);
 							}
 							if (markerRef) {
-								Net::Send(peer, Protocol::Encode(Protocol::MarkersFound{ 0, { { markerRef, 3 } } }, Protocol::MessageType::kReportMarkers), true);
+								// A server takes map markers only once our game has said where we are: after our first state.
+								markerAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
 							}
 							if (questDone) {
 								Net::Send(peer, Protocol::Encode(Protocol::QuestDone{ 0, questDone }, Protocol::MessageType::kReportQuestDone), true);
@@ -703,6 +705,11 @@ int main(int argc, char* argv[])
 		const auto now = Clock::now();
 		if (seconds > 0 && now - start > std::chrono::seconds(seconds)) {
 			break;
+		}
+
+		if (markerAt && std::chrono::steady_clock::now() >= *markerAt && welcomed) {
+			markerAt.reset();
+			Net::Send(peer, Protocol::Encode(Protocol::MarkersFound{ 0, { { markerRef, 3 } } }, Protocol::MessageType::kReportMarkers), true);
 		}
 
 		if (reviveAt && std::chrono::steady_clock::now() >= *reviveAt && welcomed) {
