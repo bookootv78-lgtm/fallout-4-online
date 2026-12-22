@@ -58,4 +58,14 @@ Logs: C:\F4MPServer\server.log. World: C:\F4MPServer\session.dat (back it up now
 Updating: when a new Fallout 4 Online version comes out, run install-server.ps1 again with the new F4MPServer.exe.
 Every player must use the same version (major.minor) as the server.
 
+BOT PLAYERS: programs that join as players and stay with one (no game needed, almost no CPU or memory).
+- bots.txt in the server's folder names them: one line each, 16 letters and digits of your choosing from 0-9 and A-F
+  (e.g. B0700000000000A1). Add --bots-file bots.txt to server-args.txt; the next restart reads it. A bot's level and
+  score then don't count: enemies stay at the players' level, and bots are not on the leaderboard.
+- Start one on the server PC:  start-bot.cmd Buddy B0700000000000A1     (name, then its line from bots.txt)
+  It joins, waits for a player, and follows the first one it hears: walks when near, runs when far, goes through
+  doors after them. It moves in straight lines (it can't see walls) and doesn't fight yet. Each bot takes one of the
+  server's player places. Close its window to make it leave.
+- Never start F4MPBot.exe without --load-order-of (start-bot.cmd gives it): the server refuses it.
+
 Not on a dedicated server yet: shared settlement building and settlement attacks (everyone builds their own).

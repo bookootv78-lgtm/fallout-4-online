@@ -394,6 +394,7 @@ namespace
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
 		bool                       local = false;  // the host's own game (Options::hostIdentity)
 		bool                       admin = false;  // Fallout 4 Online: logged in as an admin (!login), or their identity is in the admins file
+		bool                       bot = false;    // Fallout 4 Online: their identity is in the bots file (Options::botsFile)
 		Clock::time_point          turnToldAt{};   // Fallout 4 Online: when they were last told to take turns looting (LootTurns)
 		bool                       karmaClient = false;    // Fallout 4 Online: their game reports deeds and reads karma lines ("!kr hi")
 		std::uint32_t              karmaPlace = 0;         // the community their game says they are in ("!kr at"; Karma::Book)
@@ -1391,7 +1392,7 @@ void Server::Run()
 		}
 		std::vector<SessionLevel::Player> here;
 		for (const auto& [key, other] : players) {
-			if (key != a_leaving && other.welcomed && other.status) {
+			if (key != a_leaving && other.welcomed && other.status && !other.bot) {
 				here.push_back({ other.status->level, other.local, other.status->legendaryMult });
 			}
 		}
@@ -1439,6 +1440,15 @@ void Server::Run()
 				admins.insert(id);
 			}
 		}
+	}
+	std::unordered_set<std::uint64_t> bots;
+	if (!options.botsFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.botsFile)) {
+			for (const auto id : OnlineServer::ParseIdentities(*text)) {
+				bots.insert(id);
+			}
+		}
+		log(std::format("server: {} bot player(s) known (their level and score don't count)", bots.size()));
 	}
 	const auto saveAdmins = [&] {
 		if (options.adminsFile.empty()) {
@@ -2180,7 +2190,7 @@ void Server::Run()
 		}
 		const auto key = keyOfPlayer(a_killer);
 		const auto it = key != 0 ? players.find(key) : players.end();
-		if (it == players.end() || !it->second.welcomed) {
+		if (it == players.end() || !it->second.welcomed || it->second.bot) {
 			return;
 		}
 		leaderboard.Kill(it->second.helloId, it->second.name);
@@ -2189,7 +2199,9 @@ void Server::Run()
 	// A player welcomed: their shield goes up (longer the first time they ever join), and they are told.
 	const auto extrasJoined = [&](const Player& a_player) {
 		const bool first = !leaderboard.Known(a_player.helloId);
-		leaderboard.Joined(a_player.helloId, a_player.name);
+		if (!a_player.bot) {
+			leaderboard.Joined(a_player.helloId, a_player.name);
+		}
 		if (options.spawnShield) {
 			shield.Start(a_player.id, Clock::now(), first);
 			const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(first ? OnlineExtras::Shield::FIRST_JOIN : OnlineExtras::Shield::REJOIN).count();
@@ -2591,6 +2603,7 @@ void Server::Run()
 		a_player.storageMapper.reset();  // made again for these plugins
 		a_player.dropListAt.reset();
 		a_player.helloId = hello->identity;
+		a_player.bot = a_player.helloId != 0 && bots.contains(a_player.helloId);
 		a_player.worldAskedAt = Clock::now();
 		// Their game's world is its save's now: what it keeps is closed to friends until it lists it again, and what it does
 		// at storage others keep waits for its settle (handleStorageSettle).
@@ -5736,7 +5749,7 @@ void Server::Run()
 		}
 		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, text }, Protocol::MessageType::kChatRelay), true, 0);
 		// The game's /stats and /bounty lines carry caps and bounties for the leaderboard (OnlineExtras::ReadChatScore).
-		const auto score = OnlineExtras::ReadChatScore(text);
+		const auto score = a_player.bot ? OnlineExtras::ChatScore{} : OnlineExtras::ReadChatScore(text);
 		if (score.capsHeld) {
 			leaderboard.Caps(a_player.helloId, a_player.name, *score.capsHeld);
 		}

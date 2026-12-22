@@ -87,3 +87,11 @@ installer/Fallout4Online-Setup.nsi. src/game/Extras.cpp: /preset (a host's rule 
 rules when the game plays on the server (new text key extras.preset_server in src/TextEnglish.h, dist/lang/en.txt,
 dist/lang/en-gb.txt and tests/TextTests.cpp). F4Multiplayer's hosting and joining code stays in the source: the
 server and the networking are built on it, and the launcher's game just doesn't offer it.
+
+## Changes after Fallout 4 Online v0.4.8: bot players
+
+New: common/BotFollow.h and tests/BotFollowTests.cpp (a bot player stays with a player), tools/home-server/start-bot.cmd.
+Changed: bot/main.cpp (--follow, --level, --character, --plugins-file, --load-order-of), common/Server.h and
+common/Server.cpp (Options::botsFile: a bot's level stays out of the session's NPC level and legendary chance, and a
+bot is not on the leaderboard or in an event's score), server/main.cpp (--bots-file), tests/ServerSessionTests.cpp,
+tools/home-server/README.txt and tools/home-server/install-server.ps1.

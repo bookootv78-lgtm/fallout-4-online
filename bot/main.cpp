@@ -23,17 +23,35 @@
 //                                                       claims 32 a packet), to show the server's per-player shares hold)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
 //                               show the server keeps its world-state budget across rejoins)
+//           [--follow NAME|any]  (a bot player: stays with that player (any = the first one heard) instead of walking the
+//                                 circle: walks when near, runs when far, stands within BotFollow::STAND_WITHIN of them, and goes
+//                                 through a load door after them. Straight lines only: it knows no walls or ground.
+//                                 Without --x and --y it is nowhere (it sends no state) until it hears them, and starts
+//                                 beside them.)
+//           [--level N] [--character HEX]  (the level and the character key in the status sent after joining: a server
+//                                           that keeps its own characters refuses a status without a key)
+//           [--plugins-file FILE]  (the load order sent in the hello, one plugin file name a line, as a game sends its
+//                                   own. With --content-hash, a bot's hello is then a player's: a hello without a list
+//                                   whose hash is not the saved session's starts the session over on an empty server.)
+//           [--load-order-of SESSIONFILE]  (both of those read from the server's saved session, for a bot run beside its
+//                                           server: the hash and the list the session was saved with)
 //
 // Exit codes: 0 ok, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
 // before --seconds ran out.
 
+#include "BotFollow.h"
 #include "JoinProof.h"
 #include "Net.h"
 #include "Protocol.h"
+#include "SessionFile.h"
 
+#include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <iostream>
 #include <map>
 #include <numbers>
@@ -159,6 +177,11 @@ int main(int argc, char* argv[])
 	std::uint32_t floodSent = 0;
 	int           rejoins = 0;  // --rejoin-loop: joins still to make after this one
 	int           worldStates = 0;
+	std::string   followName;          // --follow: the player to stay with ("any": the first one heard)
+	bool          placed = false;      // --x or --y given: with --follow, the bot starts there and not beside them
+	std::uint16_t statusLevel = 7;
+	std::uint64_t character = 0;       // PlayerStatus::character
+	std::vector<std::string> plugins;  // Hello::plugins (--plugins-file)
 
 	if (argc % 2 == 0) {
 		std::cerr << "missing value for " << argv[argc - 1] << '\n';
@@ -184,8 +207,10 @@ int main(int argc, char* argv[])
 			ok = ParseNumber(value, contentHash, 16);
 		} else if (key == "--x") {
 			ok = ParseNumber(value, cx);
+			placed = true;
 		} else if (key == "--y") {
 			ok = ParseNumber(value, cy);
+			placed = true;
 		} else if (key == "--z") {
 			ok = ParseNumber(value, cz);
 		} else if (key == "--radius") {
@@ -294,6 +319,42 @@ int main(int argc, char* argv[])
 			const auto from = colon != std::string_view::npos ? value.find(':', colon + 1) : std::string_view::npos;
 			ok = colon != std::string_view::npos && flood != Flood::kNone && ParseNumber(value.substr(colon + 1, from == std::string_view::npos ? std::string_view::npos : from - colon - 1), floodCount) &&
 			     (from == std::string_view::npos || ParseNumber(value.substr(from + 1), floodFrom, 16));
+		} else if (key == "--follow") {
+			followName = value;
+			ok = !followName.empty();
+		} else if (key == "--level") {
+			ok = ParseNumber(value, statusLevel) && statusLevel > 0;
+		} else if (key == "--character") {
+			ok = ParseNumber(value, character, 16);
+		} else if (key == "--plugins-file") {
+			std::ifstream file{ std::string(value) };
+			ok = file.is_open();
+			for (std::string line; ok && std::getline(file, line);) {
+				if (line.starts_with("\xEF\xBB\xBF")) {
+					line.erase(0, 3);
+				}
+				while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+					line.pop_back();
+				}
+				if (!line.empty()) {
+					plugins.push_back(line);
+				}
+			}
+			ok = ok && !plugins.empty() && plugins.size() <= Protocol::MAX_PLUGINS;
+		} else if (key == "--load-order-of") {
+			// The server writes the file whole now and then: a read that lands in the middle of one is tried again.
+			ok = false;
+			for (int attempt = 0; attempt < 5 && !ok; ++attempt) {
+				std::ifstream file{ std::string(value), std::ios::binary };
+				const std::vector<std::uint8_t> bytes{ std::istreambuf_iterator<char>(file), {} };
+				if (const auto saved = SessionFile::Decode(bytes); saved && !saved->plugins.empty()) {
+					contentHash = saved->contentHash;
+					plugins = saved->plugins;
+					ok = true;
+				} else {
+					std::this_thread::sleep_for(std::chrono::milliseconds(200));
+				}
+			}
 		} else if (key == "--rejoin-loop") {
 			ok = ParseNumber(value, rejoins) && rejoins >= 0;
 		} else {
@@ -334,13 +395,22 @@ int main(int argc, char* argv[])
 	std::uint32_t sequence = 0;
 	Protocol::Hello sentHello;  // kept to say again with the answer to a password challenge
 
+	// --follow (common/BotFollow.h): who is here, where each was last heard, and where the bot stands (it starts at --x --y --z).
+	std::map<std::uint32_t, std::string>           names;
+	std::map<std::uint32_t, Protocol::PlayerState> heard;
+	std::uint32_t                                  followId = 0;
+	BotFollow::Mover                               mover{ cell, cell ? 0 : worldspace, cx, cy, cz };
+	const auto sameName = [](std::string_view a_one, std::string_view a_other) {
+		return std::ranges::equal(a_one, a_other, [](const unsigned char a, const unsigned char b) { return std::tolower(a) == std::tolower(b); });
+	};
+
 	for (;;) {
 		ENetEvent event;
 		while (enet_host_service(host, &event, 5) > 0) {
 			switch (event.type) {
 			case ENET_EVENT_TYPE_CONNECT:
 				std::cout << "connected, sending hello\n";
-				sentHello = Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .appearance = appearance, .world = world, .identity = identity };
+				sentHello = Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .appearance = appearance, .world = world, .identity = identity, .plugins = plugins };
 				Net::Send(peer, Protocol::Encode(sentHello), true);
 				break;
 			case ENET_EVENT_TYPE_RECEIVE:
@@ -368,7 +438,11 @@ int main(int argc, char* argv[])
 							if (shootWeapon) {
 								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
 							}
-							Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
+							{
+								Protocol::PlayerStatus status{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), statusLevel, statusDowned, statusOpening };
+								status.character = character;
+								Net::Send(peer, Protocol::Encode(status, Protocol::MessageType::kReportStatus), true);
+							}
 							if (reviveTarget) {
 								Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
 							}
@@ -426,6 +500,7 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kPlayerJoined:
 						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
 							std::cout << "player joined: " << msg->playerId << " " << msg->name << std::endl;
+							names[msg->playerId] = msg->name;
 							// Players already here are announced right after our Welcome, so this
 							// covers a target who joined before us as well as one who joins later.
 							if (hitPlayer.playerId == msg->playerId && !hitSent) {
@@ -541,6 +616,11 @@ int main(int argc, char* argv[])
 								firstHeard = std::chrono::steady_clock::now();
 							}
 							playerStatesHeard += static_cast<std::uint32_t>(msg->players.size());
+							for (const auto& remote : msg->players) {
+								if (!followName.empty() && remote.state.IsFinite()) {
+									heard[remote.playerId] = remote.state;
+								}
+							}
 						}
 						break;
 					case Protocol::MessageType::kActorStatesRelay:
@@ -581,6 +661,12 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kPlayerLeft:
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
 							std::cout << "player left: " << msg->playerId << std::endl;
+							names.erase(msg->playerId);
+							heard.erase(msg->playerId);
+							if (followId == msg->playerId) {
+								followId = 0;
+								std::cout << "follow: they left; waiting here" << std::endl;
+							}
 						}
 						break;
 					default:
@@ -646,6 +732,38 @@ int main(int argc, char* argv[])
 			state.y = cy + radius * std::cos(a);
 			state.z = cz;
 
+			// --follow: towards them instead of round the circle.
+			float followSpeed = 0.0f;
+			if (!followName.empty()) {
+				if (followId == 0) {
+					for (const auto& [id, theirName] : names) {
+						if (heard.contains(id) && (followName == "any" || sameName(theirName, followName))) {
+							followId = id;
+							std::cout << "follow: following player " << id << std::endl;
+							if (!placed) {
+								BotFollow::Arrive(mover, heard[id]);
+								placed = true;
+							}
+							break;
+						}
+					}
+				}
+				if (const auto it = heard.find(followId); followId != 0 && it != heard.end()) {
+					const auto step = BotFollow::Advance(mover, it->second, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::duration<float>(dt)), walkSpeed);
+					followSpeed = step.speed;
+					if (step.moved) {
+						std::cout << "follow: through a door after them, cell " << std::hex << mover.cell << " worldspace " << mover.worldspace << std::dec << std::endl;
+					} else if (sequence % 60 == 0 && mover.elsewhere.count() == 0) {  // every 2 s
+						std::cout << "follow: " << std::lround(step.distance) << " units from them" << std::endl;
+					}
+				}
+				state.cell = mover.cell;
+				state.worldspace = mover.worldspace;
+				state.x = mover.x;
+				state.y = mover.y;
+				state.z = mover.z;
+			}
+
 			// Optional jump 1 s into the standing phase: 0.8 s arc, 60 units high.
 			const float standTime = std::fmod(elapsed, 7.0f) - 4.0f;
 			if (jump && standTime > 1.0f && standTime < 1.8f) {
@@ -660,6 +778,11 @@ int main(int argc, char* argv[])
 			state.speed = walking ? walkSpeed : 0.0f;
 			// ActorState::moveMode: 0x01 forward, 0x40 walking, 0x80 running.
 			state.moveMode = walking ? (walkSpeed > 200.0f ? 0x81 : 0x41) : 0;
+			if (!followName.empty()) {
+				state.heading = mover.heading;
+				state.speed = followSpeed;
+				state.moveMode = followSpeed > 0.0f ? (followSpeed > 200.0f ? 0x81 : 0x41) : 0;
+			}
 			const bool shoot = shootWeapon && !walking && sequence % 15 == 0;
 			if (timeHour >= 0.0f && sequence % 150 == 1) {
 				const float hour = static_cast<float>(std::fmod(timeDays, 1.0) * 24.0);
@@ -721,7 +844,10 @@ int main(int argc, char* argv[])
 				}
 				state.x = state.y = 0.0f;
 			}
-			Net::Send(peer, Protocol::Encode(state), false);
+			// A follower with no place of its own yet is nowhere: no state until it has heard them.
+			if (followName.empty() || placed) {
+				Net::Send(peer, Protocol::Encode(state), false);
+			}
 		}
 	}
 
