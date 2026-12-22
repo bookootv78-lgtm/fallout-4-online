@@ -10,6 +10,8 @@
 #include <chrono>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <string>
@@ -2122,4 +2124,54 @@ TEST("server session file: on a server that keeps characters, a hello with no pl
 		REQUIRE(f.Join(1, stranger));
 		CHECK(f.Logged("load order changed"));
 	}
+}
+
+// Fallout 4 Online: a bot player (Options::botsFile) is in the session as anyone is, but its level is nobody's measure. A
+// level 1 bot beside a level 9 player made the session's NPC level 5: every enemy rolled after it joined was half of what
+// the player's own game would have built.
+TEST("server bots: a bot's level stays out of the session's NPC level, and a bot is not on the leaderboard")
+{
+	constexpr std::uint64_t BOT = 0xB07000000000A1;
+	const TempSessionFile   bots;
+	const TempSessionFile   leaderboard;
+	{
+		std::ofstream out{ bots.path };
+		out << "# bots\n" << std::format("{:X}\n", BOT);
+	}
+	Server::Options options;
+	options.botsFile = bots.path.string();
+	options.leaderboardFile = leaderboard.path.string();
+	{
+		Fixture f{ options };
+		CHECK(f.LoggedSoon("1 bot player(s) known"));
+
+		REQUIRE(f.Join(1, Fixture::MakeHello("Player", 0xA11CE)));
+		f.fake->Deliver(1, Protocol::Encode(Status(9), MT::kReportStatus));
+		CHECK(f.LoggedSoon("the session's NPC level is 9"));
+
+		REQUIRE(f.Join(2, Fixture::MakeHello("Bot", BOT)));
+		f.fake->Deliver(2, Protocol::Encode(Status(1), MT::kReportStatus));
+		// A second player's level does move it, so the bot's status has been read by then: (9 + 5) / 2.
+		REQUIRE(f.Join(3, Fixture::MakeHello("Friend", 0xB0B)));
+		f.fake->Deliver(3, Protocol::Encode(Status(5), MT::kReportStatus));
+		CHECK(f.LoggedSoon("the session's NPC level is 7 (was 9"));
+		CHECK(!f.Logged("the session's NPC level is 5"));
+		CHECK(!f.Logged("the session's NPC level is 1 "));
+
+	}
+	// Saved as the server stopped: the two players are on the board, the bot is not.
+	std::ifstream     in{ leaderboard.path, std::ios::binary };
+	const std::string board{ std::istreambuf_iterator<char>(in), {} };
+	CHECK(Contains(board, "Player"));
+	CHECK(Contains(board, "Friend"));
+	CHECK(!Contains(board, "Bot"));
+
+	// The same three without a bots file: the bot is a player like the others, (9 + 1 + 5) / 3.
+	Fixture plain;
+	REQUIRE(plain.Join(1, Fixture::MakeHello("Player", 0xA11CE)));
+	plain.fake->Deliver(1, Protocol::Encode(Status(9), MT::kReportStatus));
+	CHECK(plain.LoggedSoon("the session's NPC level is 9"));
+	REQUIRE(plain.Join(2, Fixture::MakeHello("Bot", BOT)));
+	plain.fake->Deliver(2, Protocol::Encode(Status(1), MT::kReportStatus));
+	CHECK(plain.LoggedSoon("the session's NPC level is 5 (was 9"));
 }

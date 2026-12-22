@@ -34,6 +34,9 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Silen
 Start-Sleep -Seconds 2
 Copy-Item "$here\F4MPServer.exe" "$Dir\F4MPServer.exe" -Force
 if (Test-Path "$here\server-console.cmd") { Copy-Item "$here\server-console.cmd" "$Dir\server-console.cmd" -Force }
+# Bot players (README.txt): the bot and its starter go beside the server, which reads bots.txt (below) if the owner made one.
+if (Test-Path "$here\start-bot.cmd") { Copy-Item "$here\start-bot.cmd" "$Dir\start-bot.cmd" -Force }
+if (Test-Path "$here\F4MPBot.exe") { Copy-Item "$here\F4MPBot.exe" "$Dir\F4MPBot.exe" -Force }
 
 # Fallout 4 Online: the files beside the server. welcome.txt is said in chat to each player who joins; admin-password.txt
 # holds the password for "!login" in chat (made here at random the first time); discord-webhook.txt (made by the owner, from
@@ -61,6 +64,7 @@ $publicArgs = "--welcome-file welcome.txt --companions-file companions.txt --cha
 	"--admin-password-file admin-password.txt --admins-file admins.txt --backup-dir backups --backups 7"
 if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
 if (Test-Path "$Dir\mod-rules.txt") { $publicArgs += " --mod-rules mod-rules.txt" }
+if (Test-Path "$Dir\bots.txt") { $publicArgs += " --bots-file bots.txt" }
 # Fallout 4 Online extras: the leaderboard, the status file and the web port (TCP, same number: status page, crash reports).
 $extrasArgs = "--leaderboard-file leaderboard.txt --status-file status.json --web-port $Port --reports-dir crash-reports"
 $serverArgs = "--port $Port --max-players $MaxPlayers --session-file session.dat --ban-file bans.txt $Rules $publicArgs $extrasArgs $ExtraArgs".Trim()

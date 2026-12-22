@@ -183,6 +183,11 @@ public:
 		// hello identity). Admins use /kick, /ban, /mute, /unmute, /say and /players in chat. Empty password = no admins.
 		std::string adminPassword;
 		std::string adminsFile;
+		// Bot players (bot/main.cpp --follow): the identities, one a line in hex, of the programs the server's keeper runs as
+		// players. A bot is in the session as anyone is, but it is no one's measure: its level and its game's difficulty stay
+		// out of the session's NPC level and legendary chance (a level 1 bot beside a level 20 player halved the level
+		// their enemies were built at), and it is not on the leaderboard or in an event's score. Read once, at the start.
+		std::string botsFile;
 		// Players near a body take turns looting it, one stack each (common/LootTurns.h). Needs games that know the refusal's
 		// kTurn reason (Fallout 4 Online 0.4.8 and later).
 		bool lootTurns = false;
