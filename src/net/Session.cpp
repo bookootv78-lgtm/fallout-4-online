@@ -1093,6 +1093,11 @@ namespace Session
 					Online::ApplyChat(*msg);
 				}
 				break;
+			case MessageType::kPlayerBadges:  // Fallout 4 Online: what shows beside a player's name in chat (common/ChatBadges.h)
+				if (const auto msg = Protocol::DecodePlayerBadges(a_data)) {
+					Online::ApplyBadges(*msg);
+				}
+				break;
 			case MessageType::kChatTagged:  // Fallout 4 Online: a line on a channel (common/ChatChannels.h)
 				if (const auto msg = Protocol::DecodeChatTagged(a_data)) {
 					Online::ApplyTagged(*msg);

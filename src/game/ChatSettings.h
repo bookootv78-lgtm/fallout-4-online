@@ -31,6 +31,8 @@ namespace ChatSettings
 		look.corner = static_cast<ChatHudRules::Corner>((std::min<std::uint8_t>)(a_settings.chatCorner, 3));
 		look.timestamps = a_settings.chatTimestamps;
 		look.compact = a_settings.chatCompact;
+		look.details = a_settings.chatDetails;
+		look.nameTint = a_settings.chatNameTint;
 		if (a_settings.chatHudColor && a_hudColor) {
 			look.accent = *a_hudColor & 0xFFFFFF;
 		}
@@ -90,6 +92,30 @@ namespace ChatSettings
 				return false;
 			}
 			return std::nullopt;
+		}
+
+		// The on/off settings: the word typed after /chat, the setting it turns and its ini key. None for another word.
+		[[nodiscard]] inline std::pair<bool*, const char*> SwitchOf(Config::Settings& a_settings, std::string_view a_word)
+		{
+			if (a_word == "timestamps") {
+				return { &a_settings.chatTimestamps, "bChatTimestamps" };
+			}
+			if (a_word == "compact") {
+				return { &a_settings.chatCompact, "bChatCompact" };
+			}
+			if (a_word == "sound") {
+				return { &a_settings.chatSound, "bChatSound" };
+			}
+			if (a_word == "log") {
+				return { &a_settings.chatLog, "bChatLog" };
+			}
+			if (a_word == "details") {
+				return { &a_settings.chatDetails, "bChatDetails" };
+			}
+			if (a_word == "tint") {
+				return { &a_settings.chatNameTint, "bChatNameTint" };
+			}
+			return { nullptr, "" };
 		}
 
 		[[nodiscard]] inline std::optional<std::uint32_t> Number(std::string_view a_word)
@@ -152,9 +178,10 @@ namespace ChatSettings
 		} else if ((setting == "color" || setting == "colour") && (value == "hud" || value == "red")) {
 			a_settings.chatHudColor = value == "hud";
 			done("bChatHudColor", value == "hud" ? "true" : "false");
-		} else if (const auto on = detail::Switch(value); on && (setting == "timestamps" || setting == "compact" || setting == "sound" || setting == "log")) {
-			(setting == "timestamps" ? a_settings.chatTimestamps : setting == "compact" ? a_settings.chatCompact : setting == "sound" ? a_settings.chatSound : a_settings.chatLog) = *on;
-			done(setting == "timestamps" ? "bChatTimestamps" : setting == "compact" ? "bChatCompact" : setting == "sound" ? "bChatSound" : "bChatLog", *on ? "true" : "false");
+		} else if (const auto on = detail::Switch(value); on && detail::SwitchOf(a_settings, setting).first) {
+			const auto [flag, key] = detail::SwitchOf(a_settings, setting);
+			*flag = *on;
+			done(key, *on ? "true" : "false");
 		} else {
 			result.say = ::Text::Get("chat.set_usage");
 		}

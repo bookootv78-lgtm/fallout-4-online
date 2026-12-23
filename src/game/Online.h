@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ChatBadges.h"
 #include "ChatChannels.h"
 #include "Protocol.h"
 
@@ -33,7 +34,14 @@ namespace Online
 		bool          action = false;   // a "/me" line: text is what they did
 		ChatChannels::Channel channel = ChatChannels::Channel::kAll;  // party, clan, trade, a whisper, the server's word
 		std::string   to;               // our own whisper: whom it was to
+		ChatBadges::Badge badge;        // what is known of who said it, as of now
 	};
+	// What shows beside a player's name: what the server says of them (kPlayerBadges), their level, and whether they
+	// are in our party.
+	void ApplyBadges(const Protocol::PlayerBadges& a_badges);
+	[[nodiscard]] ChatBadges::Badge BadgeOf(std::uint32_t a_player);
+	// Our own player's number in the session (0: not in one).
+	[[nodiscard]] std::uint32_t LocalId();
 	// The channel a plain line goes to: the chat box's open tab (All: everyone, as ever).
 	void SetChannel(ChatChannels::Channel a_channel);
 	[[nodiscard]] std::vector<ChatEntry> ChatEntries();

@@ -3,6 +3,7 @@
 #include "game/ChatNotices.h"
 #include "game/ChatSocial.h"
 #include "game/Party.h"
+#include "game/QuestSync.h"
 #include "game/Extras.h"
 
 #include "game/Hud.h"
@@ -13,6 +14,7 @@
 #include "PartyInvite.h"
 #include "Text.h"
 
+#include <map>
 #include <deque>
 #include <fstream>
 #include <random>
@@ -46,6 +48,7 @@ namespace Online
 		std::deque<Kept>                       entries;  // the same lines, for the chat box on the HUD
 		ChatChannels::Channel                  sendChannel = ChatChannels::Channel::kAll;  // the chat box's open tab
 		std::string                            lastWhisper;  // who whispered to us last, by name ("/r" answers them)
+		std::map<std::uint32_t, Protocol::PlayerBadges> badges;  // what the server says shows beside each player's name
 		// Players whose trade requests are declined unseen (BlockTrades), by name: an id is another player's after
 		// they leave. Kept until the game is closed.
 		std::set<std::string>                  tradeBlocked;
@@ -370,6 +373,7 @@ namespace Online
 			asked.reset();
 			invited.reset();
 			lastWhisper.clear();
+			badges.clear();
 		}
 		localId = a_id;
 		++serial;
@@ -405,6 +409,42 @@ namespace Online
 	void SetChannel(ChatChannels::Channel a_channel)
 	{
 		sendChannel = a_channel;
+	}
+
+	void ApplyBadges(const Protocol::PlayerBadges& a_badges)
+	{
+		if (a_badges.flags == 0 && a_badges.tag.empty() && a_badges.title.empty()) {
+			badges.erase(a_badges.playerId);
+		} else {
+			badges[a_badges.playerId] = a_badges;
+		}
+		++serial;  // the chat box and the players list show it
+	}
+
+	std::uint32_t LocalId()
+	{
+		return localId;
+	}
+
+	ChatBadges::Badge BadgeOf(std::uint32_t a_player)
+	{
+		ChatBadges::Badge badge;
+		if (const auto known = badges.find(a_player); known != badges.end()) {
+			badge.admin = (known->second.flags & ChatBadges::kAdmin) != 0;
+			badge.wanted = (known->second.flags & ChatBadges::kWanted) != 0;
+			badge.lfg = (known->second.flags & ChatBadges::kLfg) != 0;
+			badge.tag = known->second.tag;
+			badge.title = known->second.title;
+		}
+		if (a_player == localId) {
+			if (const auto self = Player()) {
+				badge.level = static_cast<std::uint16_t>((std::max)(self->GetLevel(), std::int16_t{ 0 }));
+			}
+		} else {
+			badge.level = Party::LevelOf(a_player);
+			badge.party = QuestSync::InParty(a_player);
+		}
+		return badge;
 	}
 
 	void ApplyTagged(const Protocol::ChatTagged& a_line)
@@ -472,8 +512,11 @@ namespace Online
 		}
 		const auto who = server ? Text::Get("online.server") : NameOf(a_line.playerId);
 		// "/me waves" from any player is shown as what they did: "* amy waves".
-		const auto action = server ? std::nullopt : ChatSocial::ActionOf(a_line.text);
-		const auto text = action ? *action : a_line.text;
+		// The clan tag and title the server writes before a line show beside the name instead (ChatBadges).
+		const auto known = server ? badges.end() : badges.find(a_line.playerId);
+		const auto said = known != badges.end() ? ChatBadges::Strip(a_line.text, known->second.tag, known->second.title) : a_line.text;
+		const auto action = server ? std::nullopt : ChatSocial::ActionOf(said);
+		const auto text = action ? *action : said;
 		auto       line = action ? std::format("* {} {}", who, text) : std::format("{}: {}", who, text);
 		chat.push_back(line);
 		LogChat(action ? "* " + who : who, text);
@@ -514,7 +557,7 @@ namespace Online
 		const auto             now = Clock::now();
 		std::vector<ChatEntry> list;
 		for (const auto& entry : entries) {
-			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention, entry.action, entry.channel, entry.to });
+			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention, entry.action, entry.channel, entry.to, entry.player != 0 ? BadgeOf(entry.player) : ChatBadges::Badge{} });
 		}
 		return list;
 	}

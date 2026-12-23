@@ -27,6 +27,7 @@
 #include "PvpRules.h"
 #include "OnlineServer.h"
 #include "OnlineSocial.h"
+#include "ChatBadges.h"
 #include "ChatChannels.h"
 #include "PartyInvite.h"
 #include "TimeScaleBook.h"
@@ -401,6 +402,8 @@ namespace
 		// Fallout 4 Online: text chat. The times of the player's last lines (CHAT_BURST within CHAT_WINDOW), and the host's mute.
 		std::vector<Clock::time_point> chatTimes;
 		bool                           muted = false;
+		bool                           lfg = false;  // Fallout 4 Online: looking for a group (!lfg), shown beside their name
+		Protocol::PlayerBadges         badgesSent;  // what the others were last told shows beside their name (tickBadges); nothing until told
 		Clock::time_point              shieldToldAt{};  // a hit on a shielded player was refused and they were told (OnlineExtras::Shield)
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
@@ -2369,6 +2372,10 @@ void Server::Run()
 	};
 
 	const auto leave = [&](const Player& a_player) {
+		// Fallout 4 Online: what showed beside their name goes with them (their number may be another player's next).
+		if (a_player.welcomed && a_player.badgesSent != Protocol::PlayerBadges{ a_player.id }) {
+			broadcast(Protocol::Encode(Protocol::PlayerBadges{ a_player.id }), true, a_player.key);
+		}
 		if (a_player.welcomed) {
 			log(std::format("[tla] s leave player={}", a_player.id));  // the TLA+ check of a run (tlaDrop below)
 			if (const auto member = members.find(a_player.helloId); member != members.end()) {
@@ -2939,6 +2946,14 @@ void Server::Run()
 
 		log(std::format("server: player {} {} from {} ({} online)", a_player.id, returning ? "came back" : "joined", describe(a_player.key),
 			welcomedCount()));
+		// Fallout 4 Online: what shows beside the others' names in chat (theirs follows within a second, to everyone).
+		a_player.badgesSent = { a_player.id };
+		a_player.lfg = false;
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && other.key != a_player.key && other.badgesSent != Protocol::PlayerBadges{ other.id }) {
+				send(a_player.key, Protocol::Encode(other.badgesSent), true);
+			}
+		}
 		// Fallout 4 Online: the server's welcome (its rules, the keys), an admin's own game known again, and the join for Discord.
 		for (const auto& line : options.welcomeLines) {
 			serverSay(a_player.key, line);
@@ -5927,6 +5942,25 @@ void Server::Run()
 			}
 		}
 	};
+	// What shows beside each player's name in chat (common/ChatBadges.h), told to everyone when it changes: looked at
+	// after every chat command (a login, a clan joined, !lfg) and about once a second (a title earned, a bounty), so
+	// nothing that changes it has to say so. A player with nothing to show is never told of: that is what a game
+	// takes a player for until it hears otherwise.
+	const auto tickBadges = [&](Clock::time_point a_now) {
+		for (auto& [key, player] : players) {
+			if (!player.welcomed) {
+				continue;
+			}
+			Protocol::PlayerBadges now{ player.id };
+			now.flags = static_cast<std::uint8_t>((player.admin ? ChatBadges::kAdmin : 0) | (options.pvp && pvp.Wanted(player.id, a_now) ? ChatBadges::kWanted : 0) | (player.lfg ? ChatBadges::kLfg : 0));
+			now.tag = clans.TagOf(player.helloId).substr(0, Protocol::MAX_BADGE_TAG);
+			now.title = std::string{ titleOf(player) }.substr(0, Protocol::MAX_BADGE_TITLE);
+			if (player.badgesSent != now) {
+				player.badgesSent = now;
+				broadcast(Protocol::Encode(now), true, 0);
+			}
+		}
+	};
 	// Who a player is to the chat commands. admin: the admin commands' own (not set here yet).
 	const auto chatCaller = [&](const Player& a_player) {
 		return ChatCommands::Caller{ a_player.id, a_player.helloId, a_player.name, a_player.admin };
@@ -5963,6 +5997,7 @@ void Server::Run()
 		// "!something": a command for the server, answered by it and never passed on to the others.
 		if (ChatCommands::Table::IsCommand(text)) {
 			sendServerLines(chatCommands.Run(chatCaller(a_player), text));
+			tickBadges(now);  // what the command changed beside a name (an admin, a clan's tag, !lfg), told at once
 			return;
 		}
 		// Fallout 4 Online: the others read it with the speaker's title before it (common/OnlineSocial.h).
@@ -6585,6 +6620,17 @@ void Server::Run()
 		return { { 0, std::string{ a_args }, static_cast<std::uint8_t>(ChatChannels::Channel::kAnnounce) } };
 	}, true);
 
+	// Fallout 4 Online: looking for a group. A mark beside the player's name, in chat and in the players list, until
+	// they take it off or leave.
+	chatCommands.Add("lfg", "!lfg (show or hide that you're looking for a group)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+		for (auto& [key, player] : players) {
+			if (player.id == a_caller.id) {
+				player.lfg = a_args == "on" || (a_args != "off" && !player.lfg);
+				return { { a_caller.id, player.lfg ? "You're marked as looking for a group. !lfg takes the mark off." : "You're no longer marked as looking for a group." } };
+			}
+		}
+		return {};
+	});
 	const auto handleTrade = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -8214,6 +8260,7 @@ void Server::Run()
 			lootTurns.Prune(now);
 			pvp.Prune(now);
 			tickPublic(now);          // Fallout 4 Online: the server's clock
+			tickBadges(now);          // Fallout 4 Online: what shows beside the players' names in chat
 		}
 
 		for (const auto& line : TakeConsole()) {
