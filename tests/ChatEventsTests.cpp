@@ -97,6 +97,8 @@ TEST("chat events: the lines, and which kill counts are worth one")
 	CHECK(ChatEvents::Down("amy") == "amy went down.");
 	CHECK(ChatEvents::Down("amy", "bob") == "amy was brought down by bob.");
 	CHECK(ChatEvents::Kills("amy", 100) == "amy has 100 kills on this server.");
+	CHECK(ChatEvents::Legendary("amy", 30) == "amy killed a legendary enemy (level 30).");
+	CHECK(ChatEvents::Legendary("amy", 0) == "amy killed a legendary enemy.");
 	CHECK(ChatEvents::Leads("amy", ChatEvents::BoardName(0)) == "amy now leads the board for kills.");
 	CHECK(ChatEvents::BoardName(3) == "event wins");
 	CHECK(ChatEvents::Settlement(1) == "A settlement was taken: 1 now belongs to this world.");
@@ -176,6 +178,40 @@ TEST("chat events server: the others are told who joined and left, a level gaine
 	REQUIRE(left.size() == 1);
 	CHECK(left[0].text == "Bob left (1 online).");
 	CHECK(ChatEvents::FromWire(left[0].kind) == Kind::kJoin);
+}
+
+TEST("chat events server: the kill of an NPC its runner rolled legendary is news, a plain one's is not, and one player's such lines are ten seconds apart")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice", 0xA11CE);
+	JoinAs(f, 2, "Bob", 0xB0B);
+	Status(f, 1, 30);  // a game claims NPCs once the server knows where its player is
+	Clear(f, { 1, 2 });
+	const auto kill = [&](std::uint32_t a_ref, std::uint8_t a_flags) {
+		Protocol::NpcIdentity roll{ .refId = a_ref, .originalBase = 0x00020593, .level = 30, .flags = a_flags, .mask = 1 };
+		roll.templates[0] = 0x00020594;
+		f.Advance(200ms);
+		f.fake->Deliver(1, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { a_ref, Protocol::ClaimReason::kUnowned } }));
+		f.fake->Deliver(1, Protocol::Encode(roll, MT::kReportNpcIdentity));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::ActorDeath{ .refId = a_ref, .killed = true }, MT::kReportDeath));
+		Sync(f, 1);
+		Sync(f, 2);
+	};
+	// The kill lines alone: who leads the board is news of its own, said when the server next looks.
+	const auto kills = [&] {
+		auto lines = Events(f, 2);
+		std::erase_if(lines, [](const auto& a_line) { return a_line.first != Kind::kKill; });
+		return lines;
+	};
+	kill(0x0001F0B1, 0);
+	CHECK(kills().empty());
+	kill(0x0001F0B2, Protocol::NpcIdentity::kLegendary);
+	CHECK((kills() == Lines{ { Kind::kKill, "Alice killed a legendary enemy (level 30)." } }));
+	kill(0x0001F0B3, Protocol::NpcIdentity::kLegendary);
+	CHECK(kills().empty());
+	f.Advance(11s);
+	kill(0x0001F0B4, Protocol::NpcIdentity::kLegendary);
+	CHECK((kills() == Lines{ { Kind::kKill, "Alice killed a legendary enemy (level 30)." } }));
 }
 
 TEST("chat events server: the console's restart warns everyone on the announcement channel, and restart off stops it")

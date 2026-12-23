@@ -406,6 +406,7 @@ namespace
 		bool                           muted = false;
 		bool                           lfg = false;  // Fallout 4 Online: looking for a group (!lfg), shown beside their name
 		Clock::time_point              downSaidAt{};  // Fallout 4 Online: when chat was last told they went down (ChatEvents)
+		Clock::time_point              legendarySaidAt{};  // Fallout 4 Online: when chat was last told they killed a legendary (ChatEvents)
 		// Fallout 4 Online (common/ChatModeration.h): when an admin's timed mute ends (none: no end, or not muted), when
 		// they were last told they are muted, when they last reported someone, and when their typing was last passed on.
 		std::optional<Clock::time_point> mutedUntil;
@@ -2344,7 +2345,12 @@ void Server::Run()
 		}
 	};
 	// A kill the session believes (a death's KillerOf): on the leaderboard, and for the event running now.
-	const auto extrasKill = [&](std::uint32_t a_killer) {
+	// The level of an NPC its runner rolled legendary, while the session still keeps what it was.
+	const auto legendaryLevel = [&](std::uint32_t a_ref) -> std::optional<std::uint16_t> {
+		const auto known = npcIdentities.find(a_ref);
+		return known != npcIdentities.end() && (known->second.flags & Protocol::NpcIdentity::kLegendary) != 0 ? std::optional{ known->second.level } : std::nullopt;
+	};
+	const auto extrasKill = [&](std::uint32_t a_killer, std::optional<std::uint16_t> a_legendary = std::nullopt) {
 		if (a_killer == 0) {
 			return;
 		}
@@ -2354,6 +2360,12 @@ void Server::Run()
 			return;
 		}
 		leaderboard.Kill(it->second.helloId, it->second.name);
+		// A legendary's end is news (what it was rolled as is its runner's word, npcIdentities): at most one such line
+		// from a player in ten seconds, so a game that makes them up fills no one's chat.
+		if (a_legendary && Clock::now() - it->second.legendarySaidAt >= std::chrono::seconds(10)) {
+			it->second.legendarySaidAt = Clock::now();
+			serverEvent(ChatEvents::Kind::kKill, ChatEvents::Legendary(OnlineServer::CleanName(it->second.name), *a_legendary));
+		}
 		if (const auto* score = leaderboard.Find(it->second.helloId); score && ChatEvents::KillMilestone(score->kills)) {
 			serverEvent(ChatEvents::Kind::kKill, ChatEvents::Kills(OnlineServer::CleanName(it->second.name), score->kills));
 		}
@@ -3234,12 +3246,13 @@ void Server::Run()
 		npcEquipment.erase(a_death.refId);
 		npcBuilds.Forget(a_death.refId);
 		npcHealths.Forget(a_death.refId);
+		const auto legendary = legendaryLevel(a_death.refId);
 		npcIdentities.erase(a_death.refId);
 		a_death.killerId = friendsKill(a_player, a_death, now);
 		a_death.playerId = a_player.id;
 		broadcast(Protocol::Encode(a_death, Protocol::MessageType::kActorDied), true, a_player.key);
 		creditKill(a_death);
-		extrasKill(Protocol::KillerOf(a_death));  // Fallout 4 Online
+		extrasKill(Protocol::KillerOf(a_death), legendary);  // Fallout 4 Online
 		sendOwners({ { a_death.refId, 0 } }, 0);
 		endLoansOfGoneSpawns();
 	};
@@ -3464,12 +3477,13 @@ void Server::Run()
 		npcSpots.erase(death->refId);
 		npcBuilds.Forget(death->refId);
 		npcHealths.Forget(death->refId);
+		const auto legendary = legendaryLevel(death->refId);
 		npcIdentities.erase(death->refId);
 		death->killerId = friendsKill(a_player, *death, diedNow);
 		death->playerId = a_player.id;
 		broadcast(Protocol::Encode(*death, Protocol::MessageType::kActorDied), true, a_player.key);
 		creditKill(*death);
-		extrasKill(Protocol::KillerOf(*death));  // Fallout 4 Online: the leaderboard and the event running now
+		extrasKill(Protocol::KillerOf(*death), legendary);  // Fallout 4 Online: the leaderboard and the event running now
 		// Its next life (a cell reset) is another roll, the same in every game: each is told the count, the reporter too.
 		if (const auto life = rollLives.find(death->refId); life != rollLives.end() || rollLives.size() < Protocol::MAX_SESSION_ROLLS) {
 			auto& lives = rollLives[death->refId];
