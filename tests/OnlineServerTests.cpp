@@ -229,7 +229,9 @@ TEST("online server: \"!\" lines are commands, answered to the sender alone; adm
 		f.fake->Deliver(1, Chat("!say Server restarts soon"));
 		Sync(f, 1);
 		// The server's own word: on the announcement channel, which the chat box colors as such.
-		const auto said = Decoded(Received(f, 1), MT::kChatTagged, [](auto a_data) { return Protocol::DecodeChatTagged(a_data); });
+		// (The news that Bob left is on the event channel, and may come before or after this look.)
+		auto said = Decoded(Received(f, 1), MT::kChatTagged, [](auto a_data) { return Protocol::DecodeChatTagged(a_data); });
+		std::erase_if(said, [](const Protocol::ChatTagged& a_line) { return a_line.channel == static_cast<std::uint8_t>(ChatChannels::Channel::kEvent); });
 		CHECK((said == std::vector{ Protocol::ChatTagged{ 0, static_cast<std::uint8_t>(ChatChannels::Channel::kAnnounce), 0, 0, "Server restarts soon" } }));
 	}
 	{
