@@ -474,6 +474,7 @@ namespace Protocol
 		kPartyMembers = 208,      // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
 		kDailyReward = 209,       // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
 		kChatTagged = 236,        // Fallout 4 Online: a chat line that is not plain talk: party, clan, trade, a whisper, the server's word (ChatTagged; common/ChatChannels.h)
+		kPlayerBadges = 237,      // Fallout 4 Online: what shows beside a player's name in chat: admin, wanted, their clan's tag, their title (PlayerBadges; common/ChatBadges.h)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -7131,6 +7132,45 @@ namespace Protocol
 		msg.toId = r.U32();
 		msg.text = r.Str(MAX_CHAT_LENGTH);
 		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Fallout 4 Online, kPlayerBadges: what the server knows of a player that shows beside their name in chat
+	// (common/ChatBadges.h). Sent to everyone when it changes, and each player's to a joiner.
+	inline constexpr std::size_t MAX_BADGE_TAG = 12;
+	inline constexpr std::size_t MAX_BADGE_TITLE = 32;
+	struct PlayerBadges
+	{
+		std::uint32_t playerId = 0;
+		std::uint8_t  flags = 0;  // ChatBadges::Flag; bits a game doesn't know are ignored
+		std::string   tag;        // their clan's tag, "" for none
+		std::string   title;      // their title, "" for none
+
+		bool operator==(const PlayerBadges&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const PlayerBadges& a_msg)
+	{
+		Writer w{ MessageType::kPlayerBadges };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.flags);
+		w.Str(a_msg.tag, MAX_BADGE_TAG);
+		w.Str(a_msg.title, MAX_BADGE_TITLE);
+		return w.Data();
+	}
+
+	inline std::optional<PlayerBadges> DecodePlayerBadges(std::span<const std::uint8_t> a_data)
+	{
+		Reader       r{ a_data };
+		PlayerBadges msg;
+		r.U8();
+		msg.playerId = r.U32();
+		msg.flags = r.U8();
+		msg.tag = r.Str(MAX_BADGE_TAG);
+		msg.title = r.Str(MAX_BADGE_TITLE);
+		if (!r.Ok() || !r.AtEnd() || msg.playerId == 0) {
 			return std::nullopt;
 		}
 		return msg;

@@ -395,3 +395,50 @@ TEST("chat box: the bar flashes for a whisper that just came, on and off with th
 	talk[0] = { "amy", "hi", false, 1.0, 7 };
 	CHECK(!ChatHudRules::BuildTyping(talk, std::nullopt, true)->flash);
 }
+
+TEST("chat box: a name shows its player's level, title, tag and marks, in gold for an admin and else in a color of its own")
+{
+	using ChatHudRules::Entry;
+	ChatBadges::Badge badge;
+	badge.level = 12;
+	badge.tag = "BOS";
+	badge.title = "Veteran";
+	badge.party = true;
+	Entry amy{ "amy", "hello", false, 1.0, 7 };
+	amy.badge = badge;
+	Entry admin{ "bob", "behave", false, 1.0, 8 };
+	admin.badge.admin = true;
+	Entry server{ "Server", "welcome", true, 1.0, 0 };
+	Entry me{ "amy", "waves", false, 1.0, 7 };
+	me.action = true;
+	me.badge = badge;
+	Entry party{ "amy", "over here", false, 1.0, 7 };
+	party.channel = ChatChannels::Channel::kParty;
+	party.badge = badge;
+	Entry whisper{ "amy", "psst", false, 1.0, 7 };
+	whisper.channel = ChatChannels::Channel::kWhisper;
+	whisper.badge = badge;
+
+	const auto panel = ChatHudRules::BuildTyping({ amy, admin, server, me, party, whisper }, ChatHudRules::Typing{}, true);
+	REQUIRE(panel);
+	REQUIRE(panel->lines.size() == 6);
+	CHECK(panel->lines[0].name == "[P] [BOS] amy L12 (Veteran):");
+	CHECK(panel->lines[0].color == ChatBadges::NameColor("amy"));
+	CHECK(panel->lines[1].name == "bob:");
+	CHECK(panel->lines[1].color == ChatBadges::GOLD);
+	CHECK(panel->lines[2].name == "Server:");
+	CHECK(panel->lines[2].color == 0);  // the box's own
+	CHECK(panel->lines[3].name == "* [P] [BOS] amy L12 (Veteran)");
+	CHECK(panel->lines[4].name == "[Party] [P] [BOS] amy L12 (Veteran):");
+	CHECK(panel->lines[4].color == ChatHudRules::ChannelColor(ChatChannels::Channel::kParty));  // a channel's color before a player's own
+	CHECK(panel->lines[5].name == "amy whispers:");  // a whisper names them bare
+
+	// Both can be turned off: bare names, all in the box's color (an admin still gold).
+	ChatHudRules::Look plain;
+	plain.details = false;
+	plain.nameTint = false;
+	const auto bare = ChatHudRules::BuildTyping({ amy, admin }, ChatHudRules::Typing{}, true, {}, {}, plain);
+	CHECK(bare->lines[0].name == "amy:");
+	CHECK(bare->lines[0].color == 0);
+	CHECK(bare->lines[1].color == ChatBadges::GOLD);
+}

@@ -121,3 +121,8 @@ tools/home-server/news.txt), launcher/HOW TO PLAY.txt, tests/ProtocolSamples.h.
 
 New: common/ChatChannels.h (party, clan, trade, whisper, announcement and event channels; what a typed "/p hello" asks for; whom a whisper is to), common/PartyInvite.h (the party invite's line, shared by the server and the game), tests/ChatChannelsTests.cpp, tests/PartyInviteTests.cpp.
 Changed: common/Protocol.h (kChatTagged 236: a chat line on a channel, with who said it and for a whisper whom it is to), common/ChatCommands.h (an answer can be a line on a channel), common/Server.cpp (!p party talk, !t trade talk, !w whispers; !c and !say and the console's say go out on their channels), common/FormTranslate.h, src/net/Session.cpp, src/game/Online.*, src/game/ChatHud.*, src/game/ChatHudRules.h, src/game/ChatEdit.h, src/game/ChatNotices.h, src/game/UiPages.cpp, tests/ProtocolSamples.h.
+
+## Changes in Fallout 4 Online (next minor version): what shows beside a name in chat
+
+New: common/ChatBadges.h (a name with its player's level, title, clan tag and marks; each name's own color; the server's tag and title taken off the talk), tests/ChatBadgesTests.cpp.
+Changed: common/Protocol.h (kPlayerBadges 237: a player's admin, wanted and looking-for-group flags with their clan tag and title), common/Server.cpp (tells every game when one changes, and a joiner of all; !lfg), common/FormTranslate.h, src/net/Session.cpp, src/game/Online.*, src/game/ChatHud.cpp, src/game/ChatHudRules.h, src/game/ChatSettings.h (/chat details, /chat tint), src/game/PlayersHud.cpp, src/game/PlayersHudRules.h, src/Config.h, src/ConfigRead.h, src/game/UiSettingsRows.h, dist/F4Multiplayer.ini, tests/ProtocolSamples.h.

@@ -109,3 +109,13 @@ TEST("players online: the panel sits inside the part of the HUD that is on the s
 	spot = Place({ 0.0, 0.0, 1280.0, 720.0 }, { 5000.0, 120.0 });
 	CHECK(spot.scale == 0.5);
 }
+
+TEST("players online: a player looking for a group is marked after their name")
+{
+	PlayersHudRules::Player amy{ "amy", 4, false };
+	amy.lfg = true;
+	const auto panel = PlayersHudRules::Build({ { "Mic", 12, true }, amy });
+	REQUIRE(panel.rows.size() == 2);
+	CHECK(panel.rows[0].name == "Mic");
+	CHECK(panel.rows[1].name == "amy [LFG]");
+}

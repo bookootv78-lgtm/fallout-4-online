@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "game/Hud.h"
+#include "game/Online.h"
 #include "game/Party.h"
 #include "game/PlayersHudRules.h"
 #include "game/RemotePlayers.h"
@@ -36,10 +37,10 @@ namespace PlayersHud
 			std::vector<PlayersHudRules::Player> players;
 			if (const auto self = RE::PlayerCharacter::GetSingleton()) {
 				const char* name = self->GetDisplayFullName();
-				players.push_back({ name ? name : "", static_cast<std::uint16_t>((std::max)(self->GetLevel(), std::int16_t{ 0 })), true });
+				players.push_back({ name ? name : "", static_cast<std::uint16_t>((std::max)(self->GetLevel(), std::int16_t{ 0 })), true, Online::BadgeOf(Online::LocalId()).lfg });
 			}
 			for (const auto& player : RemotePlayers::List()) {
-				players.push_back({ player.name, Party::LevelOf(player.id), false });
+				players.push_back({ player.name, Party::LevelOf(player.id), false, Online::BadgeOf(player.id).lfg });
 			}
 			return PlayersHudRules::Build(std::move(players));
 		}

@@ -27,6 +27,7 @@ namespace PlayersHudRules
 		std::string                  name;
 		std::optional<std::uint16_t> level;  // not known yet (no status heard from them)
 		bool                         self = false;
+		bool                         lfg = false;  // looking for a group (!lfg): marked after the name
 	};
 
 	// A name as it shows: control characters (a line break from a player's name would break the list) dropped, and
@@ -84,7 +85,7 @@ namespace PlayersHudRules
 		const auto shown = (std::min)(a_players.size(), MAX_ROWS);
 		for (std::size_t i = 0; i < shown; ++i) {
 			const auto& player = a_players[i];
-			panel.rows.push_back({ Cut(player.name), player.level ? ::Text::Format("online.players_level", { { "level", *player.level } }) : std::string{}, player.self });
+			panel.rows.push_back({ Cut(player.name) + (player.lfg ? " " + ::Text::Get("chat.mark_lfg") : std::string{}), player.level ? ::Text::Format("online.players_level", { { "level", *player.level } }) : std::string{}, player.self });
 		}
 		if (a_players.size() > shown) {
 			panel.more = ::Text::Format("online.players_more", { { "n", a_players.size() - shown } });

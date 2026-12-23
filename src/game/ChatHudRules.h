@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "ChatBadges.h"
 #include "ChatChannels.h"
 #include "Name.h"
 #include "Text.h"
@@ -67,6 +68,8 @@ namespace ChatHudRules
 		bool          timestamps = false;
 		bool          compact = false;  // idle: only the newest line, on a faint plate
 		std::uint32_t accent = RED;     // the bar's and the names' color (the HUD's own with bChatHudColor)
+		bool          details = true;   // a name shows the player's level, title, clan tag and marks
+		bool          nameTint = true;  // and has a color of its own
 
 		bool operator==(const Look&) const = default;
 	};
@@ -156,7 +159,14 @@ namespace ChatHudRules
 		bool          action = false;   // a "/me" line: text is what the player did, shown as "* amy waves"
 		ChatChannels::Channel channel = ChatChannels::Channel::kAll;
 		std::string   to;               // our own whisper: whom it was to
+		ChatBadges::Badge badge;        // what is known of who said it (never the server)
 	};
+
+	// The marks around a name, in the player's language.
+	[[nodiscard]] inline ChatBadges::Words BadgeWords()
+	{
+		return { ::Text::Get("chat.mark_wanted"), ::Text::Get("chat.mark_party"), ::Text::Get("chat.mark_lfg"), ::Text::Get("chat.mark_level") };
+	}
 
 	// Whether a line shows under a tab: everything under All, a channel's own lines under its tab, and the server's
 	// word under every one.
@@ -363,8 +373,15 @@ namespace ChatHudRules
 			if (a_typed && !Under(a_scene.tab, entry->channel)) {
 				continue;
 			}
-			Line line{ PlayersHudRules::Cut(entry->who) + ":", Clean(entry->text), entry->server, entry->server || entry->self ? 0 : entry->player };
-			line.color = ChannelColor(entry->channel);
+			// The name with what is known of the player around it: "[P] [BOS] amy L12 (Veteran)". (A whisper's name
+			// is in a sentence of its own, bare.)
+			const auto named = a_look.details && !entry->server ? Clean(ChatBadges::Decorate(PlayersHudRules::Cut(entry->who), entry->badge, BadgeWords())) : PlayersHudRules::Cut(entry->who);
+			Line       line{ named + ":", Clean(entry->text), entry->server, entry->server || entry->self ? 0 : entry->player };
+			// Its color: an admin's gold, else its channel's, else the player's own, else the box's.
+			line.color = !entry->server && entry->badge.admin ? ChatBadges::GOLD
+						 : ChannelColor(entry->channel) != 0 ? ChannelColor(entry->channel)
+						 : a_look.nameTint && !entry->server ? ChatBadges::NameColor(entry->who)
+						 : 0;
 			switch (entry->channel) {
 			case ChatChannels::Channel::kParty:
 				line.name = ::Text::Get("chat.label_party") + " " + line.name;
@@ -388,7 +405,7 @@ namespace ChatHudRules
 				break;
 			}
 			if (entry->action && !entry->server && entry->channel == ChatChannels::Channel::kAll) {
-				line.name = "* " + PlayersHudRules::Cut(entry->who);  // "* amy waves": no colon
+				line.name = "* " + named;  // "* amy waves": no colon
 			} else if (entry->server && line.text.starts_with("* ") && line.text.size() > 2) {
 				line.name = "*";  // the server's own action lines ("* amy waves."): not "Server: * amy waves."
 				line.text.erase(0, 2);

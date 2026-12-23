@@ -188,6 +188,8 @@ namespace Config
 		bool          chatSound = true;        // a soft sound for another player's line, another for one that names us
 		bool          chatTip = true;          // the chat box's one-time tip is still to be shown (written false once it was)
 		bool          chatLog = false;         // chat is also written to F4Multiplayer_chat.txt beside the ini (/chat log on)
+		bool          chatDetails = true;      // a name in chat shows the player's level, title, clan tag and marks (/chat details off)
+		bool          chatNameTint = true;     // and each player's name has a color of its own (/chat tint off)
 		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F11 by default (it was F9, the game's own quickload,
 		// which could load a save instead).
 		std::uint32_t keyPhoto = 0x7A;

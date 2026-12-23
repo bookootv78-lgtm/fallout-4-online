@@ -372,6 +372,10 @@ namespace Config
 				a_settings.chatTip = detail::ParseBool(value);
 			} else if (key == "bChatLog") {
 				a_settings.chatLog = detail::ParseBool(value);
+			} else if (key == "bChatDetails") {
+				a_settings.chatDetails = detail::ParseBool(value);
+			} else if (key == "bChatNameTint") {
+				a_settings.chatNameTint = detail::ParseBool(value);
 			} else if (key == "bAutoStart") {
 				a_settings.autoStart = detail::ParseBool(value);
 			} else if (key == "bOnlineOnly") {

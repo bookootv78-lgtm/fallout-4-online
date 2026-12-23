@@ -273,3 +273,27 @@ TEST("chat looks: the box sits in the corner chosen, higher in power armor, and 
 	CHECK(!ChatHudRules::OnBox(stage, spot, 400.0, 100.0, 1.5, 0.5));
 	CHECK(!ChatHudRules::OnBox(stage, PlayersHudRules::Spot{ 28.0, 488.0, 0.0 }, 400.0, 100.0, 0.1, 0.7));
 }
+
+TEST("chat settings: /chat details and /chat tint turn the names' extras off and on")
+{
+	Config::Settings settings;
+	CHECK(settings.chatDetails);
+	CHECK(settings.chatNameTint);
+	CHECK(ChatSettings::LookOf(settings).details);
+	CHECK(ChatSettings::LookOf(settings).nameTint);
+	const auto details = ChatSettings::Command("/chat details off", settings);
+	CHECK(details.handled);
+	CHECK((details.writes == std::vector<std::pair<std::string, std::string>>{ { "bChatDetails", "false" } }));
+	CHECK(!settings.chatDetails);
+	CHECK(!ChatSettings::LookOf(settings).details);
+	const auto tint = ChatSettings::Command("/chat tint off", settings);
+	CHECK((tint.writes == std::vector<std::pair<std::string, std::string>>{ { "bChatNameTint", "false" } }));
+	CHECK(!ChatSettings::LookOf(settings).nameTint);
+	CHECK(ChatSettings::Command("/chat tint on", settings).handled);
+	CHECK(settings.chatNameTint);
+	// The ini keeps them.
+	Config::Settings read;
+	Config::Read("bChatDetails = false\nbChatNameTint = false\n", read, [](bool, const std::string&) {});
+	CHECK(!read.chatDetails);
+	CHECK(!read.chatNameTint);
+}
