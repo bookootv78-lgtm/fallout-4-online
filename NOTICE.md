@@ -116,3 +116,8 @@ reward and the board are kept by the server character the server accepted, and c
 src/game/Extras.cpp (the caps given once the game is settled), server/main.cpp (`--daily-file`, `--mail-file`, `--clans-file`, `--news-file`, backed up with the
 others), tools/home-server/install-server.ps1 (`--daily-file daily.txt --mail-file mail.txt --clans-file clans.txt --news-file news.txt`; copies the new
 tools/home-server/news.txt), launcher/HOW TO PLAY.txt, tests/ProtocolSamples.h.
+
+## Changes in Fallout 4 Online (next minor version): the chat box's channels
+
+New: common/ChatChannels.h (party, clan, trade, whisper, announcement and event channels; what a typed "/p hello" asks for; whom a whisper is to), common/PartyInvite.h (the party invite's line, shared by the server and the game), tests/ChatChannelsTests.cpp, tests/PartyInviteTests.cpp.
+Changed: common/Protocol.h (kChatTagged 236: a chat line on a channel, with who said it and for a whisper whom it is to), common/ChatCommands.h (an answer can be a line on a channel), common/Server.cpp (!p party talk, !t trade talk, !w whispers; !c and !say and the console's say go out on their channels), common/FormTranslate.h, src/net/Session.cpp, src/game/Online.*, src/game/ChatHud.*, src/game/ChatHudRules.h, src/game/ChatEdit.h, src/game/ChatNotices.h, src/game/UiPages.cpp, tests/ProtocolSamples.h.

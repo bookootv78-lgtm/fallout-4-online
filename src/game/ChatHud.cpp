@@ -76,6 +76,8 @@ namespace ChatHud
 		enum class Menu : std::uint8_t { kNone, kName, kQuick };
 		std::atomic<Menu>          menu{ Menu::kNone };
 		std::atomic<std::uint32_t> menuPlayer{ 0 };
+		std::atomic<ChatChannels::Channel> tab{ ChatChannels::Channel::kAll };  // the open tab: kept while the game runs
+		std::optional<std::string>         prefill;  // what a click wants typed ("/w amy "); main thread
 
 		void SetDrawn(Drawn a_drawn)
 		{
@@ -145,7 +147,9 @@ namespace ChatHud
 		{
 			const auto before = ChatHudRules::Utf16Length(a_line.Before());
 			ColorPart(a_movie, a_field, GREY, 0, before);
-			ColorPart(a_movie, a_field, a_line.server ? ChatHudRules::Soften(a_accent) : a_accent, before, before + ChatHudRules::Utf16Length(a_line.name));
+			// The name in the box's color, or its channel's; a whisper and the server's word are their color all through.
+			const auto color = a_line.color != 0 ? a_line.color : a_line.server ? ChatHudRules::Soften(a_accent) : a_accent;
+			ColorPart(a_movie, a_field, color, before, a_line.whole ? ChatHudRules::Utf16Length(a_line.Whole()) : before + ChatHudRules::Utf16Length(a_line.name));
 		}
 
 		// The field's final place and size: fixed, so nothing the HUD does later can clip the text.
@@ -189,6 +193,18 @@ namespace ChatHud
 				return ChatHud::MakeBlock(a_into, measures, a_text, a_color, a_wrap);
 			};
 
+			// The tabs along the top (the open box only).
+			std::vector<Block>  tabs;
+			std::vector<double> tabWidths;
+			for (const auto& label : a_panel.tabs) {
+				auto block = MakeBlock(a_movie, label, WHITE, false);
+				if (!block) {
+					return false;
+				}
+				tabWidths.push_back(block->width);
+				tabs.push_back(std::move(*block));
+			}
+			const std::vector<Click> tabClicks(tabs.size(), Click::kTab);
 			std::optional<Block> ask;
 			std::optional<Block> askHint;
 			std::vector<Block>   buttons;
@@ -251,15 +267,24 @@ namespace ChatHud
 			const std::vector<Click> noClicks;
 			const auto&              clicks = a_panel.ask ? a_panel.ask->clicks : noClicks;
 			const auto               askRow = !buttons.empty() ? ButtonsHeight(buttonWidths, clicks, measures.width) : askHint ? askHint->height : 0.0;
-			const auto layout = LayOut(a_panel, ask ? ask->height : 0.0, askRow, lineHeights, input ? input->height : 0.0, hint ? hint->height : 0.0, badge ? badge->height : 0.0);
+			const auto layout = LayOut(a_panel, ask ? ask->height : 0.0, askRow, lineHeights, input ? input->height : 0.0, hint ? hint->height : 0.0, badge ? badge->height : 0.0,
+				tabs.empty() ? 0.0 : ButtonsHeight(tabWidths, tabClicks, measures.width));
 			auto       targets = ButtonTargets(layout.buttonsTop, buttonWidths, clicks, a_panel.ask ? a_panel.ask->player : 0, measures.width);
+			const auto tabTargets = tabs.empty() ? std::vector<Target>{} : ButtonTargets(layout.tabsTop, tabWidths, tabClicks, 0, measures.width);
 
 			const auto left = ACCENT + PAD_X;
 			if (a_panel.plate > 0.0) {
 				Rect(graphics, BACK, a_panel.plate, 0.0, 0.0, layout.width, layout.height);
 			}
-			if (!a_panel.bare) {
+			if (a_panel.flash) {
+				Rect(graphics, ChannelColor(ChatChannels::Channel::kWhisper), 1.0, 0.0, 0.0, ACCENT * 2.5, layout.height);  // a whisper just came
+			} else if (!a_panel.bare) {
 				Rect(graphics, RED, 0.95, 0.0, 0.0, ACCENT, layout.height);
+			}
+			// The tabs: the open one filled, the others a darker plate.
+			for (std::size_t i = 0; i < tabTargets.size(); ++i) {
+				const auto& target = tabTargets[i];
+				Rect(graphics, RED, i == a_panel.tab ? 0.80 : 0.22, target.left, target.top, target.right - target.left, target.bottom - target.top);
 			}
 			if (layout.askRule) {
 				Rect(graphics, RED, 0.45, left, layout.askRuleTop, layout.width - ACCENT - PAD_X * 2.0, 1.0);
@@ -279,6 +304,10 @@ namespace ChatHud
 				Rect(graphics, RED, i == 0 ? 0.80 : 0.30, target.left, target.top, target.right - target.left, target.bottom - target.top);
 			}
 			panel.Invoke("addChild", nullptr, &plate, 1);
+			for (std::size_t i = 0; i < tabs.size() && i < tabTargets.size(); ++i) {
+				PutBlock(panel, tabs[i], tabTargets[i].left + BUTTON_PAD, tabTargets[i].top + (BUTTON_HEIGHT - tabs[i].height) / 2.0);
+				targets.push_back(tabTargets[i]);
+			}
 			if (ask) {
 				PutBlock(panel, *ask, left, layout.askTop);
 			}
@@ -444,6 +473,19 @@ namespace ChatHud
 			break;
 		case ChatHudRules::Click::kClose:
 			break;
+		case ChatHudRules::Click::kTab:
+			if (hit.player < ChatHudRules::TABS.size()) {
+				tab = ChatHudRules::TABS[hit.player];
+				Online::SetChannel(tab.load());
+				lookChanged = true;
+			}
+			break;
+		case ChatHudRules::Click::kWhisper:
+			// The line being typed starts a whisper to them: UiPages takes it from here (TakePrefill).
+			if (const auto name = Online::PlayerName(hit.player); !name.empty()) {
+				prefill = "/w " + name + " ";
+			}
+			break;
 		case ChatHudRules::Click::kPartyAccept:
 			Online::AnswerInvite(true);
 			break;
@@ -480,6 +522,11 @@ namespace ChatHud
 		return false;
 	}
 
+	std::optional<std::string> TakePrefill()
+	{
+		return std::exchange(prefill, std::nullopt);
+	}
+
 	void RightClick(double a_u, double a_v)
 	{
 		ChatHudRules::Hit hit;
@@ -511,9 +558,9 @@ namespace ChatHud
 		}
 	}
 
-	void Heard(bool a_server, bool a_self, bool a_mention)
+	void Heard(bool a_server, bool a_self, bool a_mention, bool a_whisper)
 	{
-		const auto sound = sounds.Pick(Config::Get().chatSound && Working(), a_server, a_self, a_mention, Clock::now());
+		const auto sound = sounds.Pick(Config::Get().chatSound && Working(), a_server, a_self, a_mention, Clock::now(), a_whisper);
 		if (const auto name = ChatNotices::SoundName(sound)) {
 			ClickWatch::Note(ClickRates::Source::kChatSound);
 			RE::UIUtils::PlayMenuSound(name);
@@ -556,6 +603,7 @@ namespace ChatHud
 			scene.powerArmor = player && Equipment::InPowerArmor(player);
 			scene.busy = OpenMenus::AnyOpen({ OpenMenus::Menu::kDialogue, OpenMenus::Menu::kVats, OpenMenus::Menu::kFader });
 			scene.hidden = hidden;
+			scene.tab = tab.load();
 			// The one-time tip, a few seconds into the first session the box shows in.
 			if (!joinedAt) {
 				joinedAt = now;
@@ -568,7 +616,7 @@ namespace ChatHud
 			const auto look = ChatSettings::LookOf(settings, settings.chatHudColor ? HudColor(scene.powerArmor) : std::nullopt);
 			std::vector<ChatHudRules::Entry> entries;
 			for (auto& entry : Online::ChatEntries()) {
-				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{}, entry.mention, entry.action });
+				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{}, entry.mention, entry.action, entry.channel, std::move(entry.to) });
 			}
 			scene.unread = hidden ? ChatHudRules::Unread(entries, std::chrono::duration<double>(now - hiddenAt).count()) : 0;
 			const auto asked = Online::Asked();

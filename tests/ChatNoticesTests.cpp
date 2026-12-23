@@ -109,3 +109,17 @@ TEST("chat notices: a line that names us is marked, and a hidden talk counts wha
 	CHECK(with.badgeTop == ChatHudRules::PAD_Y);
 	CHECK(without.height == ChatHudRules::PAD_Y * 2.0);
 }
+
+TEST("chat notices: a whisper has a sound of its own, heard as soon as a mention is")
+{
+	using namespace std::chrono_literals;
+	ChatNotices::Sounds sounds;
+	const auto          t0 = ChatNotices::Clock::time_point{} + 1h;
+	CHECK(sounds.Pick(true, false, false, false, t0, true) == ChatNotices::Sound::kWhisper);
+	CHECK(sounds.Pick(true, false, false, false, t0 + 100ms, true) == ChatNotices::Sound::kNone);  // not twice at once
+	CHECK(sounds.Pick(true, false, false, false, t0 + ChatNotices::MENTION_GAP, true) == ChatNotices::Sound::kWhisper);
+	CHECK(sounds.Pick(true, false, true, false, t0 + 10s, true) == ChatNotices::Sound::kNone);  // our own, come back
+	CHECK(sounds.Pick(false, false, false, false, t0 + 20s, true) == ChatNotices::Sound::kNone);  // sounds off
+	CHECK(std::string_view{ ChatNotices::SoundName(ChatNotices::Sound::kWhisper) } != ChatNotices::SoundName(ChatNotices::Sound::kMention));
+	CHECK(std::string_view{ ChatNotices::SoundName(ChatNotices::Sound::kWhisper) } != ChatNotices::SoundName(ChatNotices::Sound::kMessage));
+}

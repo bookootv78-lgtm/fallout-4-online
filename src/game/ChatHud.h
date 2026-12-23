@@ -40,7 +40,9 @@ namespace ChatHud
 
 	// Main thread. A chat line came: another player's gets a soft sound, one that names us another (bChatSound,
 	// /chat sound off), spaced out so a busy chat is not a drum roll.
-	void Heard(bool a_server, bool a_self, bool a_mention);
+	void Heard(bool a_server, bool a_self, bool a_mention, bool a_whisper = false);
+	// What the last click wants typed into the line ("/w amy " from a name's menu), once.
+	[[nodiscard]] std::optional<std::string> TakePrefill();
 
 	// Whether chat shows in the box: the HUD has not refused to draw it. Any thread.
 	[[nodiscard]] bool Working();

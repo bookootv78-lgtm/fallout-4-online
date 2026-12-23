@@ -473,6 +473,7 @@ namespace Protocol
 		kPartyStage = 207,        // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
 		kPartyMembers = 208,      // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
 		kDailyReward = 209,       // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
+		kChatTagged = 236,        // Fallout 4 Online: a chat line that is not plain talk: party, clan, trade, a whisper, the server's word (ChatTagged; common/ChatChannels.h)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -7087,6 +7088,47 @@ namespace Protocol
 		ChatLine msg;
 		r.U8();
 		msg.playerId = r.U32();
+		msg.text = r.Str(MAX_CHAT_LENGTH);
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Fallout 4 Online, kChatTagged: a chat line on a channel (common/ChatChannels.h). Plain talk still goes as a
+	// ChatLine; this one says which channel the line is on, so the chat box can color and sort it, and for a whisper
+	// whom it is to (the whisperer's own game gets the line back, to show what it said to whom).
+	struct ChatTagged
+	{
+		std::uint32_t playerId = 0;  // who said it; 0: the server
+		std::uint8_t  channel = 0;   // ChatChannels::Channel; one a game doesn't know reads as plain talk
+		std::uint8_t  kind = 0;      // an event's kind, for the chat box's filters; 0 for anything else
+		std::uint32_t toId = 0;      // a whisper: whom it is to
+		std::string   text;
+
+		bool operator==(const ChatTagged&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ChatTagged& a_msg)
+	{
+		Writer w{ MessageType::kChatTagged };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.channel);
+		w.U8(a_msg.kind);
+		w.U32(a_msg.toId);
+		w.Str(a_msg.text, MAX_CHAT_LENGTH);
+		return w.Data();
+	}
+
+	inline std::optional<ChatTagged> DecodeChatTagged(std::span<const std::uint8_t> a_data)
+	{
+		Reader     r{ a_data };
+		ChatTagged msg;
+		r.U8();
+		msg.playerId = r.U32();
+		msg.channel = r.U8();
+		msg.kind = r.U8();
+		msg.toId = r.U32();
 		msg.text = r.Str(MAX_CHAT_LENGTH);
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;

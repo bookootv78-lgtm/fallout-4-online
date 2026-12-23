@@ -4,6 +4,8 @@
 
 #include "ServerFixture.h"
 
+#include "ChatChannels.h"
+
 #include "CompanionBook.h"
 #include "OnlineServer.h"
 #include "SessionFile.h"
@@ -226,7 +228,9 @@ TEST("online server: \"!\" lines are commands, answered to the sender alone; adm
 		f.Advance(11s);  // past the chat burst
 		f.fake->Deliver(1, Chat("!say Server restarts soon"));
 		Sync(f, 1);
-		CHECK(AnyHas(ServerLines(f, 1), "Server restarts soon"));
+		// The server's own word: on the announcement channel, which the chat box colors as such.
+		const auto said = Decoded(Received(f, 1), MT::kChatTagged, [](auto a_data) { return Protocol::DecodeChatTagged(a_data); });
+		CHECK((said == std::vector{ Protocol::ChatTagged{ 0, static_cast<std::uint8_t>(ChatChannels::Channel::kAnnounce), 0, 0, "Server restarts soon" } }));
 	}
 	{
 		// The next run knows the admin's game by its identity: no login needed.

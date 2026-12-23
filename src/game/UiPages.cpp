@@ -1928,6 +1928,10 @@ namespace UiPages
 			// A trade accepted: the box closes and the trade's page opens, once the unseen menu has gone.
 			CloseChatBox();
 			tradeOpenAt = Clock::now() + 400ms;
+		} else if (auto prefill = ChatHud::TakePrefill()) {
+			chatEdit.text = std::move(*prefill).substr(0, Protocol::MAX_CHAT_LENGTH);  // "/w amy ": a whisper to the name clicked
+			chatEdit.cursor = chatEdit.text.size();
+			chatEdit.tabbing = false;
 		}
 	}
 

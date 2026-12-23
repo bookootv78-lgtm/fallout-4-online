@@ -36,6 +36,12 @@ namespace ChatCommands
 	{
 		std::uint32_t to = 0;
 		std::string   text;
+		// A line on a channel (common/ChatChannels.h; 0: the server's plain answer): who said it (0: the server), an
+		// event's kind, and for a whisper whom it is to.
+		std::uint8_t  channel = 0;
+		std::uint32_t from = 0;
+		std::uint32_t whisperTo = 0;
+		std::uint8_t  kind = 0;
 
 		bool operator==(const Reply&) const = default;
 	};

@@ -34,9 +34,11 @@ namespace ChatEdit
 	}
 
 	// The commands Tab finishes and the list under the line shows: the server's own ('!') and the game's ('/').
-	inline constexpr std::array<std::string_view, 43> COMMANDS{ "!help", "!me", "!top", "!events", "!players", "!pvp on", "!pvp off", "!wanted", "!party invite", "!party accept",
+	inline constexpr std::array<std::string_view, 49> COMMANDS{ "!help", "!me", "!top", "!events", "!players", "!pvp on", "!pvp off", "!wanted", "!party invite", "!party accept",
 		"!party leave", "!clan", "!c", "!mail", "!board", "!daily", "!season", "!news", "!karma", "!titles", "!emotes", "!shield", "!wave", "!dance", "!cheer", "!salute", "!laugh", "!bow",
-		"!shrug", "!thumbsup", "!facepalm", "!sit", "/stats", "/quests", "/bounty", "/roll", "/tips", "/chat", "/me", "/mute", "/unmute", "/ignore", "/unignore" };
+		"!shrug", "!thumbsup", "!facepalm", "!sit", "/stats", "/quests", "/bounty", "/roll", "/tips", "/chat", "/me", "/mute", "/unmute", "/ignore", "/unignore", "/p", "/c", "/t", "/w", "/r", "/g" };
+
+	inline constexpr std::string_view REPLY = "/r ";  // what Tab on an empty line types
 
 	struct State
 	{
@@ -139,6 +141,13 @@ namespace ChatEdit
 	{
 		a_state.cursor = (std::min)(a_state.cursor, a_state.text.size());
 		if (a_key == KEY_TAB) {
+			// On an empty line: the start of a whisper back to whoever whispered last, in one key.
+			if (a_state.text.empty() && REPLY.size() <= a_max) {
+				a_state.text = REPLY;
+				a_state.cursor = a_state.text.size();
+				a_state.tabbing = false;
+				return true;
+			}
 			return Complete(a_state, a_names, a_max);
 		}
 		a_state.tabbing = false;
