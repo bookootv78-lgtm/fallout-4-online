@@ -27,6 +27,9 @@ namespace ChatHud
 	// Main thread. The mouse button let go, with the box open: a box pressed where nothing is to click and let go in
 	// another quarter of the screen moves to that corner (kept in the ini).
 	void Release(double a_u, double a_v);
+	// A right click with the box open: on a name its menu (trade, invite to party, mute, block trades), elsewhere on
+	// the box the ready lines.
+	void RightClick(double a_u, double a_v);
 
 	// Main thread. A line typed in chat: true for "/chat ..." (ChatSettings), which sets how the box looks.
 	bool Command(const std::string& a_line);

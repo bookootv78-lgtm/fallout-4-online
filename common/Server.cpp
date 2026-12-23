@@ -27,6 +27,7 @@
 #include "PvpRules.h"
 #include "OnlineServer.h"
 #include "OnlineSocial.h"
+#include "PartyInvite.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
 #include "WorkshopPace.h"
@@ -6476,7 +6477,7 @@ void Server::Run()
 						break;
 					}
 					return { { a_caller.id, std::format("You invited {} to your party.", nameOf(target->id)) },
-						{ target->id, std::format("{} invites you to their party: type !party accept within 2 minutes.", OnlineServer::CleanName(a_caller.name)) } };
+						{ target->id, PartyInvite::Line(OnlineServer::CleanName(a_caller.name)) } };
 				}
 				if (verb == "accept") {
 					const auto inviter = parties.InviterOf(a_caller.id);

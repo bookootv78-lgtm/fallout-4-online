@@ -10,6 +10,7 @@
 #include "game/RemotePlayers.h"
 #include "net/Session.h"
 #include "Config.h"
+#include "PartyInvite.h"
 #include "Text.h"
 
 #include <deque>
@@ -47,6 +48,8 @@ namespace Online
 		std::vector<std::vector<std::uint8_t>> outgoing;
 		std::optional<TradeView>               trade;
 		std::optional<std::pair<std::uint32_t, std::uint32_t>> asked;
+		// A party invite that waits for our answer: who invites, and when it came.
+		std::optional<std::pair<std::string, Clock::time_point>> invited;
 		// What our game took out for a commit, kept until the server gives the swap or our own back (or we give up).
 		struct Taken
 		{
@@ -328,6 +331,7 @@ namespace Online
 			GiveBackTaken("left the session");
 			trade.reset();
 			asked.reset();
+			invited.reset();
 		}
 		localId = a_id;
 		++serial;
@@ -358,6 +362,18 @@ namespace Online
 		}
 		const bool server = a_line.playerId == 0;
 		const bool self = !server && a_line.playerId == localId;
+		// A party invite: the chat box shows it with its buttons instead of the server's line (which says what to type).
+		if (const auto inviter = server ? PartyInvite::InviterOf(a_line.text) : std::nullopt) {
+			if (Quiet().Hides(*inviter)) {
+				return;
+			}
+			if (ChatHud::Working()) {
+				invited = { *inviter, Clock::now() };
+				++serial;
+				ChatHud::Heard(false, false, true);
+				return;
+			}
+		}
 		if (!server && !self && Quiet().Hides(RemotePlayers::NameOf(a_line.playerId))) {
 			return;  // muted or ignored: not shown, not heard, not logged
 		}
@@ -491,6 +507,26 @@ namespace Online
 		Send(msg);
 		asked.reset();
 		++serial;
+	}
+
+	std::optional<std::string> Invited()
+	{
+		if (invited && std::chrono::duration<double>(Clock::now() - invited->second).count() >= PartyInvite::SECONDS) {
+			invited.reset();
+		}
+		return invited ? std::optional{ invited->first } : std::nullopt;
+	}
+
+	void AnswerInvite(bool a_accept)
+	{
+		if (!invited) {
+			return;
+		}
+		invited.reset();
+		++serial;
+		if (a_accept && localId != 0) {
+			Send("!party accept");
+		}
 	}
 
 	void BlockTrades(std::uint32_t a_other)

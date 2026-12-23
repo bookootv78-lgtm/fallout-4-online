@@ -72,6 +72,10 @@ namespace ChatHud
 		std::mutex drawnLock;
 		Drawn      drawn;
 		bool       dragging = false;  // the box was pressed where nothing is to click; main thread
+		// What a right click opened over the talk: a player's menu (menuPlayer's) or the ready lines.
+		enum class Menu : std::uint8_t { kNone, kName, kQuick };
+		std::atomic<Menu>          menu{ Menu::kNone };
+		std::atomic<std::uint32_t> menuPlayer{ 0 };
 
 		void SetDrawn(Drawn a_drawn)
 		{
@@ -244,9 +248,11 @@ namespace ChatHud
 			if (!a_panel.badge.empty()) {
 				badge = MakeBlock(a_movie, a_panel.badge, RED_SOFT);
 			}
-			const auto askRow = !buttons.empty() ? BUTTON_HEIGHT : askHint ? askHint->height : 0.0;
+			const std::vector<Click> noClicks;
+			const auto&              clicks = a_panel.ask ? a_panel.ask->clicks : noClicks;
+			const auto               askRow = !buttons.empty() ? ButtonsHeight(buttonWidths, clicks, measures.width) : askHint ? askHint->height : 0.0;
 			const auto layout = LayOut(a_panel, ask ? ask->height : 0.0, askRow, lineHeights, input ? input->height : 0.0, hint ? hint->height : 0.0, badge ? badge->height : 0.0);
-			auto       targets = ButtonTargets(layout.buttonsTop, buttonWidths);
+			auto       targets = ButtonTargets(layout.buttonsTop, buttonWidths, clicks, a_panel.ask ? a_panel.ask->player : 0, measures.width);
 
 			const auto left = ACCENT + PAD_X;
 			if (a_panel.plate > 0.0) {
@@ -267,7 +273,7 @@ namespace ChatHud
 					Rect(graphics, RED, 0.22 * a_panel.lines[i].alpha, ACCENT, layout.lineTops[i], layout.width - ACCENT, lineHeights[i]);
 				}
 			}
-			// The buttons: Accept filled red, the others outlined by a darker plate.
+			// The buttons: the first (Accept, Trade) filled red, the others outlined by a darker plate.
 			for (std::size_t i = 0; i < targets.size(); ++i) {
 				const auto& target = targets[i];
 				Rect(graphics, RED, i == 0 ? 0.80 : 0.30, target.left, target.top, target.right - target.left, target.bottom - target.top);
@@ -417,9 +423,37 @@ namespace ChatHud
 			hit = ChatHudRules::HitTest(drawn.targets, drawn.stage, drawn.spot, a_u, a_v);
 		}
 		const auto asked = Online::Asked();
+		// Any click answers an open menu, or closes it.
+		if (menu.exchange(Menu::kNone) != Menu::kNone) {
+			lookChanged = true;
+		}
 		switch (hit.click) {
 		case ChatHudRules::Click::kTrade:
 			Online::RequestTrade(hit.player);
+			break;
+		case ChatHudRules::Click::kInvite:
+			Online::SendChat(std::format("!party invite {}", hit.player));
+			break;
+		case ChatHudRules::Click::kMute:
+			if (const auto name = Online::PlayerName(hit.player); !name.empty()) {
+				Online::SendChat("/mute " + name);
+			}
+			break;
+		case ChatHudRules::Click::kBlockTrades:
+			Online::BlockTrades(hit.player);
+			break;
+		case ChatHudRules::Click::kClose:
+			break;
+		case ChatHudRules::Click::kPartyAccept:
+			Online::AnswerInvite(true);
+			break;
+		case ChatHudRules::Click::kPartyDecline:
+			Online::AnswerInvite(false);
+			break;
+		case ChatHudRules::Click::kQuick:
+			if (const auto line = ChatHudRules::QuickLine(hit.player); !line.empty()) {
+				Online::SendChat(line);
+			}
 			break;
 		case ChatHudRules::Click::kAccept:
 			if (asked) {
@@ -444,6 +478,22 @@ namespace ChatHud
 		}
 		RE::UIUtils::PlayMenuSound("UIMenuOK");
 		return false;
+	}
+
+	void RightClick(double a_u, double a_v)
+	{
+		ChatHudRules::Hit hit;
+		bool              onBox = false;
+		{
+			std::scoped_lock l{ drawnLock };
+			hit = ChatHudRules::HitTest(drawn.targets, drawn.stage, drawn.spot, a_u, a_v);
+			onBox = ChatHudRules::OnBox(drawn.stage, drawn.spot, drawn.width, drawn.height, a_u, a_v);
+		}
+		// On a name in the talk: that player's menu. Elsewhere on the box: the ready lines. Off it: an open menu goes.
+		const bool name = hit.click == ChatHudRules::Click::kTrade && menu.load() == Menu::kNone && hit.player != 0;
+		menuPlayer = name ? hit.player : 0;
+		menu = name ? Menu::kName : onBox && menu.load() == Menu::kNone ? Menu::kQuick : Menu::kNone;
+		lookChanged = true;
 	}
 
 	void Release(double a_u, double a_v)
@@ -477,6 +527,7 @@ namespace ChatHud
 		}
 		if (!a_typed) {
 			dragging = false;
+			menu = Menu::kNone;  // a menu is only there to click, and there is a cursor only while the box is open
 		}
 		if (typed != a_typed) {
 			typed = a_typed;
@@ -521,7 +572,17 @@ namespace ChatHud
 			}
 			scene.unread = hidden ? ChatHudRules::Unread(entries, std::chrono::duration<double>(now - hiddenAt).count()) : 0;
 			const auto asked = Online::Asked();
-			panel = ChatHudRules::BuildTyping(entries, typed, Cursor(), asked ? Online::PlayerName(asked->second) : std::string{}, UiKeyNames::Display(settings.keyChat), look, scene);
+			// Over the talk: a menu the player opened, else a trade request (BuildTyping's own), else a party invite.
+			std::optional<ChatHudRules::Ask> over;
+			const auto                       chatKey = UiKeyNames::Display(settings.keyChat);
+			if (const auto open = menu.load(); open == Menu::kName && typed) {
+				over = ChatHudRules::MenuAsk(Online::PlayerName(menuPlayer), menuPlayer);
+			} else if (open == Menu::kQuick && typed) {
+				over = ChatHudRules::QuickAsk();
+			} else if (const auto inviter = Online::Invited(); inviter && !asked) {
+				over = ChatHudRules::InviteAsk(*inviter, typed.has_value(), chatKey);
+			}
+			panel = ChatHudRules::BuildTyping(entries, typed, Cursor(), asked ? Online::PlayerName(asked->second) : std::string{}, chatKey, look, scene, over);
 			animating = panel && ChatHudRules::Animating(entries, typed.has_value(), look);
 		} else {
 			animating = false;

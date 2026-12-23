@@ -23,6 +23,8 @@ namespace UiPages
 	void ChatClick(double a_u, double a_v);
 	// The mouse button let go there: the end of a drag of the box to another corner.
 	void ChatRelease(double a_u, double a_v);
+	// A right click with the chat box open (ChatHud::RightClick).
+	void ChatMenu(double a_u, double a_v);
 
 	// Shows the main page in the multiplayer menu of our own (MPMenu), which shows every page from then on until it closes.
 	void OpenInPanel();

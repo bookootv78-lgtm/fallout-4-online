@@ -51,7 +51,7 @@ TEST("chat box: the line being typed shows with a blinking cursor, and a hint un
 {
 	const auto empty = ChatHudRules::Build({}, std::string{}, true);
 	CHECK(empty->input == "Say: _");
-	CHECK(empty->hint == "Enter sends - Esc closes");
+	CHECK(empty->hint == "Enter sends - Esc closes - right-click for quick lines");
 	const auto typed = ChatHudRules::Build({}, std::string{ "hello" }, true);
 	CHECK(typed->input == "Say: hello_");
 	CHECK(typed->hint.empty());
@@ -59,7 +59,7 @@ TEST("chat box: the line being typed shows with a blinking cursor, and a hint un
 	CHECK(blink->input == "Say: hello");
 	CHECK(*typed != *blink);  // a change, so the box is drawn again
 	// With another player's line up, the hint says its name can be clicked.
-	CHECK(ChatHudRules::Build({ { "amy", "hi", false, 1.0, 7 } }, std::string{}, true)->hint == "Enter sends - Esc closes - click a name to trade");
+	CHECK(ChatHudRules::Build({ { "amy", "hi", false, 1.0, 7 } }, std::string{}, true)->hint == "Enter sends - Esc closes - click a name to trade, right-click it for more");
 }
 
 TEST("chat box: only the newest lines, and no more rows than the box holds")
@@ -161,6 +161,52 @@ TEST("chat box: a trade request shows over the talk until answered, with buttons
 	CHECK(open->ask->hint.empty());
 	CHECK(!ChatHudRules::Build({}, std::string{}, false)->ask);
 	// The buttons sit side by side, each as wide as its text, in the order of what they do.
+	// A name's menu: five buttons, more than one row of the box holds, each with the player it is about.
+	const auto menu = ChatHudRules::MenuAsk("amy", 7);
+	CHECK(menu.text == "amy");
+	CHECK((menu.buttons == std::vector<std::string>{ "Trade", "Invite to party", "Mute", "Block trades", "Close" }));
+	CHECK(menu.clicks.size() == menu.buttons.size());
+	const std::vector<double> menuWidths{ 40.0, 110.0, 40.0, 90.0, 40.0 };
+	const auto                menuTargets = ChatHudRules::ButtonTargets(30.0, menuWidths, menu.clicks, menu.player);
+	CHECK(menuTargets.size() == 5);
+	CHECK(menuTargets[0].click == ChatHudRules::Click::kTrade);
+	CHECK(menuTargets[1].click == ChatHudRules::Click::kInvite);
+	CHECK(menuTargets[3].click == ChatHudRules::Click::kBlockTrades);
+	CHECK(menuTargets[4].click == ChatHudRules::Click::kClose);
+	for (const auto& target : menuTargets) {
+		CHECK(target.player == 7);
+		CHECK(target.right <= ChatHudRules::WIDTH - ChatHudRules::PAD_X);
+	}
+	CHECK(menuTargets[0].top == 30.0);
+	CHECK(menuTargets.back().top == 30.0 + ChatHudRules::BUTTON_HEIGHT + ChatHudRules::BUTTON_ROW_GAP);  // a second row
+	CHECK(menuTargets[2].top == 30.0);
+	CHECK(menuTargets[3].top == menuTargets.back().top);
+	CHECK(menuTargets[3].left == menuTargets[0].left);
+	CHECK(ChatHudRules::ButtonsHeight(menuWidths, menu.clicks) == ChatHudRules::BUTTON_HEIGHT * 2.0 + ChatHudRules::BUTTON_ROW_GAP);
+	CHECK(ChatHudRules::ButtonsHeight({ 50.0, 60.0, 40.0 }) == ChatHudRules::BUTTON_HEIGHT);
+	CHECK(ChatHudRules::ButtonsHeight({}) == 0.0);
+	// One button wider than the box still gets a row of its own, not rows without end.
+	CHECK(ChatHudRules::ButtonTargets(0.0, { 900.0, 900.0 }, menu.clicks).back().top == ChatHudRules::BUTTON_HEIGHT + ChatHudRules::BUTTON_ROW_GAP);
+	// The ready lines: each target says which line it is.
+	const auto quick = ChatHudRules::QuickAsk();
+	CHECK((quick.buttons == std::vector<std::string>{ "Help!", "Follow me", "Thanks", "Trade?", "Close" }));
+	const auto quickTargets = ChatHudRules::ButtonTargets(0.0, { 40.0, 70.0, 50.0, 50.0, 40.0 }, quick.clicks, 99);
+	CHECK(quickTargets[2].click == ChatHudRules::Click::kQuick);
+	CHECK(quickTargets[2].player == 2);
+	CHECK(quickTargets[4].click == ChatHudRules::Click::kClose);
+	CHECK(ChatHudRules::QuickLine(2) == "Thanks");
+	CHECK(ChatHudRules::QuickLine(4).empty());
+	// A party invite: shown idle with how to answer, open with its two buttons; and it takes a trade request's place.
+	const auto invitedIdle = ChatHudRules::BuildTyping({}, std::nullopt, false, {}, "Y", {}, {}, ChatHudRules::InviteAsk("amy", false, "Y"));
+	CHECK(invitedIdle);
+	CHECK(invitedIdle->ask->text == "amy invites you to their party");
+	CHECK(invitedIdle->ask->buttons.empty());
+	CHECK(invitedIdle->ask->hint == "Press Y to answer");
+	const auto invitedOpen = ChatHudRules::BuildTyping({}, ChatHudRules::Typing{}, false, {}, "Y", {}, {}, ChatHudRules::InviteAsk("amy", true, "Y"));
+	CHECK((invitedOpen->ask->buttons == std::vector<std::string>{ "Accept", "Decline" }));
+	CHECK((invitedOpen->ask->clicks == std::vector<ChatHudRules::Click>{ ChatHudRules::Click::kPartyAccept, ChatHudRules::Click::kPartyDecline }));
+	CHECK(ChatHudRules::BuildTyping({}, ChatHudRules::Typing{}, false, "bob", "Y", {}, {}, menu)->ask->text == "amy");  // the menu the player opened is on top
+
 	const auto buttons = ChatHudRules::ButtonTargets(30.0, { 50.0, 60.0, 40.0 });
 	CHECK(buttons.size() == 3);
 	CHECK(buttons[0].click == ChatHudRules::Click::kAccept);
