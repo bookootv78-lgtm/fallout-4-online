@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "ChatChannels.h"
 #include "Name.h"
 #include "Text.h"
 #include "game/PlayersHudRules.h"
@@ -78,7 +79,34 @@ namespace ChatHudRules
 		bool busy = false;        // talking to someone, in VATS, the screen faded: an idle box hides
 		bool hidden = false;      // the player hid the talk (Shift + the chat key)
 		std::size_t unread = 0;   // other players' lines that came since (Unread)
+		ChatChannels::Channel tab = ChatChannels::Channel::kAll;  // the tab that is open: what shows while typing, and where a line goes
 	};
+
+	// The tabs along the top of the open box, left to right.
+	inline constexpr std::array<ChatChannels::Channel, 5> TABS{ ChatChannels::Channel::kAll, ChatChannels::Channel::kParty, ChatChannels::Channel::kClan, ChatChannels::Channel::kTrade,
+		ChatChannels::Channel::kWhisper };
+
+	// A channel's color: its lines' names (a whisper and the server's word are that color all through). 0: the box's own.
+	[[nodiscard]] constexpr std::uint32_t ChannelColor(ChatChannels::Channel a_channel)
+	{
+		switch (a_channel) {
+		case ChatChannels::Channel::kParty:
+			return 0x6FB7FF;  // blue
+		case ChatChannels::Channel::kClan:
+			return 0x7BE07B;  // green
+		case ChatChannels::Channel::kTrade:
+			return 0xFFB347;  // orange
+		case ChatChannels::Channel::kWhisper:
+			return 0xFF8AE2;  // pink
+		case ChatChannels::Channel::kAnnounce:
+			return 0xFFD24A;  // gold
+		case ChatChannels::Channel::kEvent:
+			return 0xB8C4CC;  // pale grey-blue
+		default:
+			return 0;
+		}
+	}
+	inline constexpr double WHISPER_FLASH = 3.0;  // seconds the box's edge flashes for a whisper
 
 	// The box's measures for a look.
 	struct Measures
@@ -126,7 +154,16 @@ namespace ChatHudRules
 		std::string   stamp;       // when it came, as the player's clock had it ("14:05"); shown with timestamps on
 		bool          mention = false;  // it names us (ChatNotices::Mentions)
 		bool          action = false;   // a "/me" line: text is what the player did, shown as "* amy waves"
+		ChatChannels::Channel channel = ChatChannels::Channel::kAll;
+		std::string   to;               // our own whisper: whom it was to
 	};
+
+	// Whether a line shows under a tab: everything under All, a channel's own lines under its tab, and the server's
+	// word under every one.
+	[[nodiscard]] constexpr bool Under(ChatChannels::Channel a_tab, ChatChannels::Channel a_line)
+	{
+		return a_tab == ChatChannels::Channel::kAll || a_line == a_tab || a_line == ChatChannels::Channel::kAnnounce;
+	}
 
 	// A text as the box shows it: no control characters (a line break in a line would pass for a second line).
 	[[nodiscard]] inline std::string Clean(std::string a_text)
@@ -165,6 +202,8 @@ namespace ChatHudRules
 		double        alpha = 1.0; // fading out at the end of its time, in tenths
 		double        shift = 0.0; // sliding in from the left as it comes
 		bool          mention = false;  // it names us: marked
+		std::uint32_t color = 0;        // the name's color (a channel's); 0: the box's own
+		bool          whole = false;    // the text is that color too (a whisper, the server's word)
 
 		// What comes before the name, and the whole line as the box shows it.
 		[[nodiscard]] std::string Before() const { return stamp.empty() ? std::string{} : stamp + " "; }
@@ -188,6 +227,8 @@ namespace ChatHudRules
 		kPartyAccept,  // a party invite over the talk
 		kPartyDecline,
 		kQuick,        // a ready line ("Thanks"): which one is the target's number
+		kTab,          // a tab along the top: which one is the target's number
+		kWhisper,      // the name menu: start a whisper to that player
 	};
 
 	// A trade request that waits for our answer, shown over the talk.
@@ -209,8 +250,9 @@ namespace ChatHudRules
 	{
 		Ask ask;
 		ask.text = PlayersHudRules::Cut(a_name);
-		ask.buttons = { ::Text::Get("chat.menu_trade"), ::Text::Get("chat.menu_invite"), ::Text::Get("chat.menu_mute"), ::Text::Get("chat.menu_block"), ::Text::Get("chat.menu_close") };
-		ask.clicks = { Click::kTrade, Click::kInvite, Click::kMute, Click::kBlockTrades, Click::kClose };
+		ask.buttons = { ::Text::Get("chat.menu_trade"), ::Text::Get("chat.menu_whisper"), ::Text::Get("chat.menu_invite"), ::Text::Get("chat.menu_mute"), ::Text::Get("chat.menu_block"),
+			::Text::Get("chat.menu_close") };
+		ask.clicks = { Click::kTrade, Click::kWhisper, Click::kInvite, Click::kMute, Click::kBlockTrades, Click::kClose };
 		ask.player = a_player;
 		return ask;
 	}
@@ -273,6 +315,9 @@ namespace ChatHudRules
 		bool               bare = false;  // compact and idle: no bar down the side
 		std::string        badge;         // the talk is hidden and lines came: "New messages: 3 - Shift + Y to show"
 		bool               powerArmor = false;
+		std::vector<std::string> tabs;    // "All", "Party"... along the top (typing only)
+		std::size_t        tab = 0;       // which of them is open
+		bool               flash = false; // a whisper just came: the bar down the side flashes
 
 		bool operator==(const Panel&) const = default;
 	};
@@ -309,12 +354,40 @@ namespace ChatHudRules
 		const auto        most = a_typed ? measures.typingLines : a_scene.hidden ? 0 : a_look.compact && idle ? (std::min)(COMPACT_LINES, measures.idleLines) : measures.idleLines;
 		// Scrolled back (Page Up, typing only): the newest lines are passed over, the oldest always left in sight.
 		const auto skip = a_typed && !a_entries.empty() ? (std::min)(a_typed->scroll, a_entries.size() - 1) : std::size_t{ 0 };
+		bool flash = false;
 		for (auto entry = a_entries.rbegin() + static_cast<std::ptrdiff_t>(skip); entry != a_entries.rend() && lines.size() < most; ++entry) {
 			if (!a_typed && entry->age >= measures.showFor) {
 				break;  // older ones came before it
 			}
+			// The open box shows its tab's lines; an idle one shows whatever comes.
+			if (a_typed && !Under(a_scene.tab, entry->channel)) {
+				continue;
+			}
 			Line line{ PlayersHudRules::Cut(entry->who) + ":", Clean(entry->text), entry->server, entry->server || entry->self ? 0 : entry->player };
-			if (entry->action && !entry->server) {
+			line.color = ChannelColor(entry->channel);
+			switch (entry->channel) {
+			case ChatChannels::Channel::kParty:
+				line.name = ::Text::Get("chat.label_party") + " " + line.name;
+				break;
+			case ChatChannels::Channel::kClan:
+				line.name = ::Text::Get("chat.label_clan") + " " + line.name;
+				break;
+			case ChatChannels::Channel::kTrade:
+				line.name = ::Text::Get("chat.label_trade") + " " + line.name;
+				break;
+			case ChatChannels::Channel::kWhisper:
+				// "amy whispers: hello", or for our own "To amy: hello".
+				line.name = entry->self ? ::Text::Format("chat.whisper_to", { { "player", PlayersHudRules::Cut(entry->to) } }) : ::Text::Format("chat.whisper_from", { { "player", PlayersHudRules::Cut(entry->who) } });
+				line.whole = true;
+				flash = flash || (!entry->self && entry->age < WHISPER_FLASH);
+				break;
+			case ChatChannels::Channel::kAnnounce:
+				line.whole = true;
+				break;
+			default:
+				break;
+			}
+			if (entry->action && !entry->server && entry->channel == ChatChannels::Channel::kAll) {
 				line.name = "* " + PlayersHudRules::Cut(entry->who);  // "* amy waves": no colon
 			} else if (entry->server && line.text.starts_with("* ") && line.text.size() > 2) {
 				line.name = "*";  // the server's own action lines ("* amy waves."): not "Server: * amy waves."
@@ -352,6 +425,7 @@ namespace ChatHudRules
 		panel.lines.assign(lines.rbegin(), lines.rend());
 		panel.look = a_look;
 		panel.powerArmor = a_scene.powerArmor;
+		panel.flash = flash && a_cursor;  // on and off with the cursor's blink
 		// Darker while typing or asked: the line being typed must read on any ground. Compact and idle, a faint plate.
 		const auto plate = static_cast<double>((std::min<std::uint8_t>)(a_look.opacity, 100)) / 100.0;
 		panel.bare = a_look.compact && idle;
@@ -371,9 +445,25 @@ namespace ChatHudRules
 		}
 		if (a_typed) {
 			panel.typing = true;
+			panel.tabs = { ::Text::Get("chat.tab_all"), ::Text::Get("chat.tab_party"), ::Text::Get("chat.tab_clan"), ::Text::Get("chat.tab_trade"), ::Text::Get("chat.tab_whisper") };
+			panel.tab = static_cast<std::size_t>(std::ranges::find(TABS, a_scene.tab) - TABS.begin()) % TABS.size();
 			// The cursor: at the end it blinks; inside the line it is a bar that stays, so the text doesn't jump about.
 			const auto after = Clean(a_typed->after);
-			panel.input = ::Text::Get("chat.say") + " " + Clean(a_typed->before) + (after.empty() ? (a_cursor ? "_" : "") : "|") + after;
+			const auto say = [&] {
+				switch (a_scene.tab) {
+				case ChatChannels::Channel::kParty:
+					return ::Text::Get("chat.say_party");
+				case ChatChannels::Channel::kClan:
+					return ::Text::Get("chat.say_clan");
+				case ChatChannels::Channel::kTrade:
+					return ::Text::Get("chat.say_trade");
+				case ChatChannels::Channel::kWhisper:
+					return ::Text::Get("chat.say_whisper");
+				default:
+					return ::Text::Get("chat.say");
+				}
+			}();
+			panel.input = say + " " + Clean(a_typed->before) + (after.empty() ? (a_cursor ? "_" : "") : "|") + after;
 			if (skip > 0) {
 				panel.hint = ::Text::Get("chat.box_scrolled");
 			} else if (!a_typed->note.empty()) {
@@ -449,6 +539,7 @@ namespace ChatHudRules
 		double              inputTop = 0.0;  // the line being typed, and the hint under it
 		double              hintTop = 0.0;
 		double              badgeTop = 0.0;  // "New messages: 3", under whatever else shows
+		double              tabsTop = 0.0;   // the tabs, over everything (typing only)
 		Corner              corner = Corner::kBottomLeft;
 		bool                powerArmor = false;
 	};
@@ -456,7 +547,7 @@ namespace ChatHudRules
 	// a_askHeight is the request's text, a_askRow its buttons or hint (both 0 with no request); a_lines the height of
 	// each line of the talk.
 	[[nodiscard]] inline Layout LayOut(const Panel& a_panel, double a_askHeight, double a_askRow, const std::vector<double>& a_lines, double a_inputHeight, double a_hintHeight,
-		double a_badgeHeight = 0.0)
+		double a_badgeHeight = 0.0, double a_tabsHeight = 0.0)
 	{
 		Layout layout;
 		layout.width = Measure(a_panel.look).width;
@@ -464,6 +555,10 @@ namespace ChatHudRules
 		layout.powerArmor = a_panel.powerArmor;
 		const auto pad = a_panel.bare ? PAD_Y / 2.0 : PAD_Y;
 		auto       at = pad;
+		if (a_tabsHeight > 0.0) {
+			layout.tabsTop = at;
+			at += a_tabsHeight + RULE_GAP;
+		}
 		const bool below = !a_lines.empty() || a_panel.typing || !a_panel.badge.empty();
 		if (a_panel.ask) {
 			layout.askTop = at;
@@ -533,7 +628,7 @@ namespace ChatHudRules
 				top += BUTTON_HEIGHT + BUTTON_ROW_GAP;
 			}
 			const auto click = a_clicks.empty() ? ASK_BUTTONS[i] : a_clicks[i];
-			targets.push_back({ at, top, at + width, top + BUTTON_HEIGHT, click, click == Click::kQuick ? static_cast<std::uint32_t>(i) : a_player });
+			targets.push_back({ at, top, at + width, top + BUTTON_HEIGHT, click, click == Click::kQuick || click == Click::kTab ? static_cast<std::uint32_t>(i) : a_player });
 			at += width + BUTTON_GAP;
 		}
 		return targets;

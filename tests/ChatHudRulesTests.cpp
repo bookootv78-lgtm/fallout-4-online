@@ -164,10 +164,14 @@ TEST("chat box: a trade request shows over the talk until answered, with buttons
 	// A name's menu: five buttons, more than one row of the box holds, each with the player it is about.
 	const auto menu = ChatHudRules::MenuAsk("amy", 7);
 	CHECK(menu.text == "amy");
-	CHECK((menu.buttons == std::vector<std::string>{ "Trade", "Invite to party", "Mute", "Block trades", "Close" }));
+	CHECK((menu.buttons == std::vector<std::string>{ "Trade", "Whisper", "Invite to party", "Mute", "Block trades", "Close" }));
 	CHECK(menu.clicks.size() == menu.buttons.size());
-	const std::vector<double> menuWidths{ 40.0, 110.0, 40.0, 90.0, 40.0 };
-	const auto                menuTargets = ChatHudRules::ButtonTargets(30.0, menuWidths, menu.clicks, menu.player);
+	CHECK(menu.clicks[1] == ChatHudRules::Click::kWhisper);
+	// (The rows are measured without Whisper: five buttons, two rows.)
+	const std::vector<double>              menuWidths{ 40.0, 110.0, 40.0, 90.0, 40.0 };
+	const std::vector<ChatHudRules::Click> menuClicks{ ChatHudRules::Click::kTrade, ChatHudRules::Click::kInvite, ChatHudRules::Click::kMute, ChatHudRules::Click::kBlockTrades,
+		ChatHudRules::Click::kClose };
+	const auto menuTargets = ChatHudRules::ButtonTargets(30.0, menuWidths, menuClicks, menu.player);
 	CHECK(menuTargets.size() == 5);
 	CHECK(menuTargets[0].click == ChatHudRules::Click::kTrade);
 	CHECK(menuTargets[1].click == ChatHudRules::Click::kInvite);
@@ -182,11 +186,11 @@ TEST("chat box: a trade request shows over the talk until answered, with buttons
 	CHECK(menuTargets[2].top == 30.0);
 	CHECK(menuTargets[3].top == menuTargets.back().top);
 	CHECK(menuTargets[3].left == menuTargets[0].left);
-	CHECK(ChatHudRules::ButtonsHeight(menuWidths, menu.clicks) == ChatHudRules::BUTTON_HEIGHT * 2.0 + ChatHudRules::BUTTON_ROW_GAP);
+	CHECK(ChatHudRules::ButtonsHeight(menuWidths, menuClicks) == ChatHudRules::BUTTON_HEIGHT * 2.0 + ChatHudRules::BUTTON_ROW_GAP);
 	CHECK(ChatHudRules::ButtonsHeight({ 50.0, 60.0, 40.0 }) == ChatHudRules::BUTTON_HEIGHT);
 	CHECK(ChatHudRules::ButtonsHeight({}) == 0.0);
 	// One button wider than the box still gets a row of its own, not rows without end.
-	CHECK(ChatHudRules::ButtonTargets(0.0, { 900.0, 900.0 }, menu.clicks).back().top == ChatHudRules::BUTTON_HEIGHT + ChatHudRules::BUTTON_ROW_GAP);
+	CHECK(ChatHudRules::ButtonTargets(0.0, { 900.0, 900.0 }, menuClicks).back().top == ChatHudRules::BUTTON_HEIGHT + ChatHudRules::BUTTON_ROW_GAP);
 	// The ready lines: each target says which line it is.
 	const auto quick = ChatHudRules::QuickAsk();
 	CHECK((quick.buttons == std::vector<std::string>{ "Help!", "Follow me", "Thanks", "Trade?", "Close" }));
@@ -297,4 +301,97 @@ TEST("chat box: bottom left of the screen, over the health bar, growing upwards,
 	const auto nan = std::numeric_limits<double>::quiet_NaN();
 	CHECK(ChatHudRules::Place({ nan, nan, nan, nan }, layout).x == ChatHudRules::MARGIN_X);
 	CHECK(ChatHudRules::Place({ 0.0, 0.0, 0.0, 0.0 }, layout).y == 720.0 - ChatHudRules::BOTTOM_GAP - 100.0);
+}
+
+TEST("chat box: channels have their colors and labels, a whisper reads as one, and the open box shows its tab's lines")
+{
+	using ChatChannels::Channel;
+	using ChatHudRules::Entry;
+	std::vector<Entry> talk;
+	talk.push_back({ "amy", "hello all", false, 9.0, 7 });
+	talk.push_back({ "amy", "over here", false, 8.0, 7, false, {}, false, false, Channel::kParty });
+	talk.push_back({ "bob", "raid at 8", false, 7.0, 8, false, {}, false, false, Channel::kClan });
+	talk.push_back({ "bob", "selling stimpaks", false, 6.0, 8, false, {}, false, false, Channel::kTrade });
+	talk.push_back({ "amy", "psst", false, 5.0, 7, false, {}, false, false, Channel::kWhisper });
+	talk.push_back({ "You", "what?", false, 4.0, 1, true, {}, false, false, Channel::kWhisper, "amy" });
+	talk.push_back({ "Server", "restart in 5 minutes", true, 3.5, 0, false, {}, false, false, Channel::kAnnounce });
+
+	// Idle: everything that came, each channel in its own color with its label.
+	const auto idle = ChatHudRules::BuildTyping(talk, std::nullopt, true);
+	REQUIRE(idle);
+	REQUIRE(idle->lines.size() == 6);  // the idle box's six newest
+	CHECK(idle->tabs.empty());
+	CHECK(idle->lines[0].name == "[Party] amy:");
+	CHECK(idle->lines[0].color == ChatHudRules::ChannelColor(Channel::kParty));
+	CHECK(!idle->lines[0].whole);
+	CHECK(idle->lines[1].name == "[Clan] bob:");
+	CHECK(idle->lines[2].name == "[Trade] bob:");
+	CHECK(idle->lines[3].name == "amy whispers:");
+	CHECK(idle->lines[3].whole);
+	CHECK(idle->lines[3].trade == 7);  // still a name to click
+	CHECK(idle->lines[4].name == "To amy:");
+	CHECK(idle->lines[4].trade == 0);
+	CHECK(idle->lines[5].name == "Server:");
+	CHECK(idle->lines[5].color == ChatHudRules::ChannelColor(Channel::kAnnounce));
+	CHECK(idle->lines[5].whole);
+	// Every channel but plain talk has a color, and no two the same.
+	std::vector<std::uint32_t> colors;
+	for (std::uint8_t c = 1; c <= ChatChannels::LAST; ++c) {
+		colors.push_back(ChatHudRules::ChannelColor(ChatChannels::FromWire(c)));
+		CHECK(colors.back() != 0);
+		CHECK(std::ranges::count(colors, colors.back()) == 1);
+	}
+	CHECK(ChatHudRules::ChannelColor(Channel::kAll) == 0);
+
+	// Open: the tabs along the top, All first; each tab shows its own lines and the server's word.
+	ChatHudRules::Scene scene;
+	const auto          all = ChatHudRules::BuildTyping(talk, ChatHudRules::Typing{}, true, {}, {}, {}, scene);
+	CHECK((all->tabs == std::vector<std::string>{ "All", "Party", "Clan", "Trade", "Whispers" }));
+	CHECK(all->tab == 0);
+	CHECK(all->lines.size() == 7);
+	CHECK(all->input.starts_with("Say:"));
+	scene.tab = Channel::kParty;
+	const auto party = ChatHudRules::BuildTyping(talk, ChatHudRules::Typing{}, true, {}, {}, {}, scene);
+	CHECK(party->tab == 1);
+	REQUIRE(party->lines.size() == 2);
+	CHECK(party->lines[0].text == "over here");
+	CHECK(party->lines[1].text == "restart in 5 minutes");
+	CHECK(party->input.starts_with("Party:"));
+	scene.tab = Channel::kWhisper;
+	const auto whispers = ChatHudRules::BuildTyping(talk, ChatHudRules::Typing{}, true, {}, {}, {}, scene);
+	CHECK(whispers->tab == 4);
+	CHECK(whispers->lines.size() == 3);
+	CHECK(whispers->input.starts_with("Whisper back:"));
+	scene.tab = Channel::kTrade;
+	CHECK(ChatHudRules::BuildTyping(talk, ChatHudRules::Typing{}, true, {}, {}, {}, scene)->input.starts_with("Trade:"));
+	// An idle box minds no tab: a party line shows whatever tab was left open.
+	CHECK(ChatHudRules::BuildTyping(talk, std::nullopt, true, {}, {}, {}, scene)->lines.size() == 6);
+
+	// The tabs' targets say which tab, and take room at the top of the box.
+	const std::vector<ChatHudRules::Click> tabClicks(5, ChatHudRules::Click::kTab);
+	const auto                             tabs = ChatHudRules::ButtonTargets(8.0, { 25.0, 40.0, 35.0, 40.0, 70.0 }, tabClicks);
+	REQUIRE(tabs.size() == 5);
+	CHECK(tabs[3].click == ChatHudRules::Click::kTab);
+	CHECK(tabs[3].player == 3);
+	CHECK(tabs[4].top == 8.0);  // one row at the box's usual width
+	const auto with = ChatHudRules::LayOut(*all, 0.0, 0.0, { 20.0 }, 20.0, 0.0, 0.0, ChatHudRules::BUTTON_HEIGHT);
+	const auto without = ChatHudRules::LayOut(*all, 0.0, 0.0, { 20.0 }, 20.0, 0.0);
+	CHECK(with.tabsTop == ChatHudRules::PAD_Y);
+	CHECK(with.lineTops[0] == without.lineTops[0] + ChatHudRules::BUTTON_HEIGHT + ChatHudRules::RULE_GAP);
+	CHECK(with.height == without.height + ChatHudRules::BUTTON_HEIGHT + ChatHudRules::RULE_GAP);
+}
+
+TEST("chat box: the bar flashes for a whisper that just came, on and off with the cursor, never for our own")
+{
+	using ChatChannels::Channel;
+	std::vector<ChatHudRules::Entry> talk;
+	talk.push_back({ "amy", "psst", false, 1.0, 7, false, {}, false, false, Channel::kWhisper });
+	CHECK(ChatHudRules::BuildTyping(talk, std::nullopt, true)->flash);
+	CHECK(!ChatHudRules::BuildTyping(talk, std::nullopt, false)->flash);  // the off half of the blink
+	talk[0].age = ChatHudRules::WHISPER_FLASH + 0.5;
+	CHECK(!ChatHudRules::BuildTyping(talk, std::nullopt, true)->flash);
+	talk[0] = { "You", "hi", false, 1.0, 1, true, {}, false, false, Channel::kWhisper, "amy" };
+	CHECK(!ChatHudRules::BuildTyping(talk, std::nullopt, true)->flash);
+	talk[0] = { "amy", "hi", false, 1.0, 7 };
+	CHECK(!ChatHudRules::BuildTyping(talk, std::nullopt, true)->flash);
 }

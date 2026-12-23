@@ -40,8 +40,12 @@ namespace Online
 			std::uint32_t     player = 0;
 			bool              mention = false;
 			bool              action = false;
+			ChatChannels::Channel channel = ChatChannels::Channel::kAll;
+			std::string       to;
 		};
 		std::deque<Kept>                       entries;  // the same lines, for the chat box on the HUD
+		ChatChannels::Channel                  sendChannel = ChatChannels::Channel::kAll;  // the chat box's open tab
+		std::string                            lastWhisper;  // who whispered to us last, by name ("/r" answers them)
 		// Players whose trade requests are declined unseen (BlockTrades), by name: an id is another player's after
 		// they leave. Kept until the game is closed.
 		std::set<std::string>                  tradeBlocked;
@@ -125,6 +129,39 @@ namespace Online
 		void Send(const std::string& a_text)
 		{
 			outgoing.push_back(Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kChat));
+		}
+
+		// A line for a channel: the server's command for it, a whisper with the number of the player it is to.
+		void SendOn(ChatChannels::Channel a_channel, bool a_reply, const std::string& a_rest)
+		{
+			if (a_channel == ChatChannels::Channel::kAll) {
+				if (!a_rest.empty()) {
+					Send(a_rest);  // "/g hello": to everyone, whatever tab is open
+				}
+				return;
+			}
+			if (a_channel != ChatChannels::Channel::kWhisper) {
+				if (a_rest.empty()) {
+					Note(Text::Get("chat.channel_usage"));
+				} else {
+					Send(std::format("{} {}", ChatChannels::Command(a_channel), a_rest));
+				}
+				return;
+			}
+			std::vector<std::pair<std::uint32_t, std::string>> players;
+			for (const auto& player : RemotePlayers::List()) {
+				players.emplace_back(player.id, player.name);
+			}
+			if (a_reply && lastWhisper.empty()) {
+				Note(Text::Get("chat.whisper_nobody"));
+				return;
+			}
+			const auto whom = ChatChannels::Whom(a_reply ? lastWhisper + " " + a_rest : a_rest, players);
+			if (!whom) {
+				Note(Text::Get(a_reply ? "chat.whisper_gone" : "chat.whisper_usage"));
+			} else if (!whom->text.empty()) {
+				Send(std::format("{} {} {}", ChatChannels::Command(a_channel), whom->player, whom->text));
+			}
 		}
 
 		// "/mute amy", "/ignore amy", "/me waves", "/roll 2d6": true when the line was one of these.
@@ -332,6 +369,7 @@ namespace Online
 			trade.reset();
 			asked.reset();
 			invited.reset();
+			lastWhisper.clear();
 		}
 		localId = a_id;
 		++serial;
@@ -349,9 +387,64 @@ namespace Online
 		if (a_text.find_first_not_of(' ') == std::string::npos) {
 			return;
 		}
+		// "/p hello", "/w amy hello", "/r hello": a line for one channel. Else a plain line goes to the open tab's.
+		if (const auto typed = ChatChannels::Parse(a_text)) {
+			SendOn(typed->channel, typed->reply, typed->rest);
+			return;
+		}
+		if (sendChannel != ChatChannels::Channel::kAll && a_text[0] != '!' && a_text[0] != '/') {
+			SendOn(sendChannel, sendChannel == ChatChannels::Channel::kWhisper, a_text);
+			return;
+		}
 		Send(a_text);
 		if (a_text[0] != '!') {
 			EmoteNamed(a_text);
+		}
+	}
+
+	void SetChannel(ChatChannels::Channel a_channel)
+	{
+		sendChannel = a_channel;
+	}
+
+	void ApplyTagged(const Protocol::ChatTagged& a_line)
+	{
+		const auto channel = ChatChannels::FromWire(a_line.channel);
+		if (channel == ChatChannels::Channel::kAll) {
+			ApplyChat({ a_line.playerId, a_line.text });  // a channel this build doesn't know: plain talk
+			return;
+		}
+		const bool server = a_line.playerId == 0;
+		const bool self = !server && a_line.playerId == localId;
+		const auto name = server ? std::string{} : RemotePlayers::NameOf(a_line.playerId);
+		if (!server && !self && Quiet().Hides(name)) {
+			return;  // muted or ignored: on any channel
+		}
+		const bool whisper = channel == ChatChannels::Channel::kWhisper;
+		const auto who = server ? Text::Get("online.server") : NameOf(a_line.playerId);
+		const auto to = whisper && self ? NameOf(a_line.toId) : std::string{};
+		if (whisper && !self && !name.empty()) {
+			lastWhisper = name;
+		}
+		// The dialog's list and the log say the channel in words; the chat box colors it (ChatHudRules).
+		const auto label = whisper ? (self ? Text::Format("chat.whisper_to", { { "player", to } }) : Text::Format("chat.whisper_from", { { "player", who } }))
+								   : channel == ChatChannels::Channel::kParty ? Text::Get("chat.label_party") + " " + who + ":"
+								   : channel == ChatChannels::Channel::kClan ? Text::Get("chat.label_clan") + " " + who + ":"
+								   : channel == ChatChannels::Channel::kTrade ? Text::Get("chat.label_trade") + " " + who + ":"
+								   : who + ":";
+		const auto line = label + " " + a_line.text;
+		chat.push_back(line);
+		LogChat(label.substr(0, label.size() - 1), a_line.text);
+		const bool mention = !server && !self && !whisper && ChatNotices::Mentions(a_line.text, Session::OwnName());
+		entries.push_back({ who, a_line.text, server, Clock::now(), a_line.playerId, mention, false, channel, to });
+		while (chat.size() > CHAT_KEPT) {
+			chat.pop_front();
+			entries.pop_front();
+		}
+		++serial;
+		ChatHud::Heard(server, self, mention, whisper);
+		if (!ChatHud::Working()) {
+			Hud::Notify(line);
 		}
 	}
 
@@ -421,7 +514,7 @@ namespace Online
 		const auto             now = Clock::now();
 		std::vector<ChatEntry> list;
 		for (const auto& entry : entries) {
-			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention, entry.action });
+			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention, entry.action, entry.channel, entry.to });
 		}
 		return list;
 	}

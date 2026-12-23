@@ -233,3 +233,19 @@ TEST("chat box: the cursor shows inside the line, the note under it, and a scrol
 	CHECK(far->lines.back().text == "line 0");
 	CHECK(ChatHudRules::BuildTyping({}, ChatHudRules::Typing{ "", "", "", 3 }, false)->lines.empty());
 }
+
+TEST("chat line: Tab on an empty line starts a whisper back, and the channel words are among the commands")
+{
+	ChatEdit::State line;
+	CHECK(ChatEdit::Key(line, ChatEdit::KEY_TAB, { "Nora" }, 160, 0));
+	CHECK(line.text == "/r ");
+	CHECK(line.cursor == 3);
+	CHECK(!ChatEdit::Key(line, ChatEdit::KEY_TAB, { "Nora" }, 160, 0));  // not empty now: Tab is for names, and none is started
+	CHECK(line.text == "/r ");
+	ChatEdit::State tiny;
+	CHECK(!ChatEdit::Key(tiny, ChatEdit::KEY_TAB, {}, 2, 0));  // no room for it
+	CHECK(tiny.text.empty());
+	for (const auto word : { "/p", "/c", "/t", "/w", "/r", "/g" }) {
+		CHECK(std::ranges::count(ChatEdit::COMMANDS, std::string_view{ word }) == 1);
+	}
+}

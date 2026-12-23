@@ -1093,6 +1093,11 @@ namespace Session
 					Online::ApplyChat(*msg);
 				}
 				break;
+			case MessageType::kChatTagged:  // Fallout 4 Online: a line on a channel (common/ChatChannels.h)
+				if (const auto msg = Protocol::DecodeChatTagged(a_data)) {
+					Online::ApplyTagged(*msg);
+				}
+				break;
 			case MessageType::kDailyReward:  // Fallout 4 Online: caps for today's first join (common/OnlineSocial.h)
 				if (const auto msg = Protocol::DecodeDailyReward(a_data)) {
 					Extras::OnDailyReward(msg->caps);

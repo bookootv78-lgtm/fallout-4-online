@@ -27,6 +27,7 @@
 #include "PvpRules.h"
 #include "OnlineServer.h"
 #include "OnlineSocial.h"
+#include "ChatChannels.h"
 #include "PartyInvite.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
@@ -1477,6 +1478,16 @@ void Server::Run()
 			text += std::format("{:016X}\n", id);
 		}
 		OnlineServer::WriteFile(options.adminsFile, text);
+	};
+	// The server's own word to everyone (the console's say, the daily restart's warnings): on the announcement
+	// channel, which the chat box shows in a color of its own.
+	const auto serverAnnounce = [&](std::string_view a_text) {
+		const auto packet = Protocol::Encode(Protocol::ChatTagged{ 0, static_cast<std::uint8_t>(ChatChannels::Channel::kAnnounce), 0, 0, std::string{ a_text.substr(0, Protocol::MAX_CHAT_LENGTH) } });
+		for (const auto& [key, player] : players) {
+			if (player.welcomed) {
+				send(key, packet, true);
+			}
+		}
 	};
 	// A line in chat from the server (shown as "Server: ..."): to one player, or everyone (a_key 0).
 	const auto serverSay = [&](ConnectionKey a_key, std::string_view a_text) {
@@ -5907,7 +5918,8 @@ void Server::Run()
 			if (text.size() > Protocol::MAX_CHAT_LENGTH) {
 				text.resize(Protocol::MAX_CHAT_LENGTH);
 			}
-			const auto packet = Protocol::Encode(Protocol::ChatLine{ 0, text }, Protocol::MessageType::kChatRelay);
+			const auto packet = reply.channel != 0 ? Protocol::Encode(Protocol::ChatTagged{ reply.from, reply.channel, reply.kind, reply.whisperTo, text })
+												   : Protocol::Encode(Protocol::ChatLine{ 0, text }, Protocol::MessageType::kChatRelay);
 			if (reply.to == 0) {
 				broadcast(packet, true, 0);
 			} else if (const auto key = keyOfPlayer(reply.to); key != 0) {
@@ -6224,10 +6236,12 @@ void Server::Run()
 				if (text.empty()) {
 					return { { a_caller.id, "[Clan] Type !c <text>." } };
 				}
+				constexpr auto CLAN_CHANNEL = static_cast<std::uint8_t>(ChatChannels::Channel::kClan);
+				// To each member who is on, as a line of the caller's on the clan channel (the chat box's Clan tab).
 				ChatCommands::Replies out;
 				for (const auto& [key, player] : players) {
 					if (player.welcomed && std::ranges::find(clan->members, player.helloId) != clan->members.end()) {
-						out.push_back({ player.id, std::format("[{}] {}: {}", clan->tag, OnlineServer::CleanName(a_caller.name), text) });
+						out.push_back({ player.id, text, CLAN_CHANNEL, a_caller.id });
 					}
 				}
 				return out;
@@ -6522,12 +6536,53 @@ void Server::Run()
 				}
 				return { { a_caller.id, line } };
 			});
+		// Fallout 4 Online: party chat, to the caller's party alone (the chat box's Party tab, "/p hello").
+		chatCommands.Add("p", "!p <text> (talk to your party)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+			const auto members = parties.MembersOf(a_caller.id);
+			if (members.empty()) {
+				return { { a_caller.id, "You aren't in a party. !party invite <n> asks a player (!players lists their numbers)." } };
+			}
+			if (a_args.empty()) {
+				return { { a_caller.id, "Type !p <text>." } };
+			}
+			ChatCommands::Replies out;
+			for (const auto member : members) {
+				out.push_back({ member, std::string{ a_args }, static_cast<std::uint8_t>(ChatChannels::Channel::kParty), a_caller.id });
+			}
+			return out;
+		});
 	}
+	// Fallout 4 Online: the trade channel, to everyone, in a tab of its own ("/t selling stimpaks").
+	chatCommands.Add("t", "!t <text> (buying and selling)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+		if (a_args.empty()) {
+			return { { a_caller.id, "Type !t <text>." } };
+		}
+		return { { 0, std::string{ a_args }, static_cast<std::uint8_t>(ChatChannels::Channel::kTrade), a_caller.id } };
+	});
+	// Fallout 4 Online: a whisper, to one player. Both games get the line: theirs to read it, the whisperer's to show
+	// what was said to whom. What is whispered is never logged.
+	chatCommands.Add("w", "!w <n> <text> (whisper to a player: !players lists their numbers)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+		const auto space = a_args.find(' ');
+		const auto id = OnlineServer::Number(a_args.substr(0, space));
+		const auto text = space == std::string_view::npos ? std::string_view{} : ChatCommands::Trim(a_args.substr(space + 1));
+		if (!id || text.empty()) {
+			return { { a_caller.id, "Type !w <n> <text> (!players lists the players' numbers)." } };
+		}
+		const auto target = playerById(*id);
+		if (!target || !target->welcomed || target->kicked) {
+			return { { a_caller.id, "No such player (!players lists their numbers)." } };
+		}
+		if (target->id == a_caller.id) {
+			return { { a_caller.id, "That's you." } };
+		}
+		const auto channel = static_cast<std::uint8_t>(ChatChannels::Channel::kWhisper);
+		return { { target->id, std::string{ text }, channel, a_caller.id, target->id }, { a_caller.id, std::string{ text }, channel, a_caller.id, target->id } };
+	});
 	chatCommands.Add("say", "!say <text>", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
 		if (a_args.empty()) {
 			return { { a_caller.id, "!say <text>" } };
 		}
-		return { { 0, std::string{ a_args } } };
+		return { { 0, std::string{ a_args }, static_cast<std::uint8_t>(ChatChannels::Channel::kAnnounce) } };
 	}, true);
 
 	const auto handleTrade = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -7580,7 +7635,7 @@ void Server::Run()
 			// Fallout 4 Online: a line in everyone's chat from the server (the daily restart's warnings say it this way).
 			auto text = a_line.substr(a_line.find("say") + 3);
 			text.remove_prefix((std::min)(text.size(), text.find_first_not_of(" \t")));
-			serverSay(0, text);
+			serverAnnounce(text);
 			log("server: console: said in chat");
 		} else if (command == "clock" && words.size() == 2 && words[1] == "auto") {
 			clockKeeper.reset();

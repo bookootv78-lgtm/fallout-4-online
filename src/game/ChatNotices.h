@@ -59,12 +59,14 @@ namespace ChatNotices
 		kNone,
 		kMessage,  // another player said something
 		kMention,  // and named us
+		kWhisper,  // or whispered to us
 	};
 
-	// The game's own menu sounds: a soft tick for a message, the menu's OK for a mention.
+	// The game's own menu sounds: a soft tick for a message, the menu's OK for a mention, its Cancel (a lower note)
+	// for a whisper.
 	[[nodiscard]] constexpr const char* SoundName(Sound a_sound)
 	{
-		return a_sound == Sound::kMention ? "UIMenuOK" : a_sound == Sound::kMessage ? "UIMenuFocus" : nullptr;
+		return a_sound == Sound::kWhisper ? "UIMenuCancel" : a_sound == Sound::kMention ? "UIMenuOK" : a_sound == Sound::kMessage ? "UIMenuFocus" : nullptr;
 	}
 
 	// Which lines are heard. Never our own or the server's, never with the sounds turned off, and never more often
@@ -74,17 +76,18 @@ namespace ChatNotices
 		Clock::time_point last{};
 		bool              any = false;
 
-		[[nodiscard]] Sound Pick(bool a_enabled, bool a_server, bool a_self, bool a_mention, Clock::time_point a_now)
+		// A whisper is heard as soon as a mention is, with its own sound.
+		[[nodiscard]] Sound Pick(bool a_enabled, bool a_server, bool a_self, bool a_mention, Clock::time_point a_now, bool a_whisper = false)
 		{
 			if (!a_enabled || a_server || a_self) {
 				return Sound::kNone;
 			}
-			if (any && a_now - last < (a_mention ? Clock::duration{ MENTION_GAP } : Clock::duration{ SOUND_GAP })) {
+			if (any && a_now - last < (a_mention || a_whisper ? Clock::duration{ MENTION_GAP } : Clock::duration{ SOUND_GAP })) {
 				return Sound::kNone;
 			}
 			any = true;
 			last = a_now;
-			return a_mention ? Sound::kMention : Sound::kMessage;
+			return a_whisper ? Sound::kWhisper : a_mention ? Sound::kMention : Sound::kMessage;
 		}
 	};
 }

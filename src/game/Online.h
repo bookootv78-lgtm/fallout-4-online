@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ChatChannels.h"
 #include "Protocol.h"
 
 // Fallout 4 Online additions on the game's side: text chat and trading with another player. The server runs the trades
@@ -13,6 +14,8 @@ namespace Online
 	// Sends a line to everyone in the session (our own comes back from the server like everyone's).
 	void SendChat(const std::string& a_text);
 	void ApplyChat(const Protocol::ChatLine& a_line);
+	// A line on a channel (kChatTagged): party, clan or trade talk, a whisper to us or our own come back, the server's word.
+	void ApplyTagged(const Protocol::ChatTagged& a_line);
 	// A line for our own chat box only, from the mod itself (a setting changed): never sent.
 	void Note(const std::string& a_text);
 	// The last lines, oldest first ("Name: text"), for the chat box.
@@ -28,7 +31,11 @@ namespace Online
 		bool          self = false;
 		bool          mention = false;  // another player's line that names us
 		bool          action = false;   // a "/me" line: text is what they did
+		ChatChannels::Channel channel = ChatChannels::Channel::kAll;  // party, clan, trade, a whisper, the server's word
+		std::string   to;               // our own whisper: whom it was to
 	};
+	// The channel a plain line goes to: the chat box's open tab (All: everyone, as ever).
+	void SetChannel(ChatChannels::Channel a_channel);
 	[[nodiscard]] std::vector<ChatEntry> ChatEntries();
 
 	// ---- trading ----

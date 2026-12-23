@@ -3,6 +3,7 @@
 
 #include "ServerFixture.h"
 
+#include "ChatChannels.h"
 #include "OnlineSocial.h"
 
 #include <chrono>
@@ -383,8 +384,12 @@ TEST("online social: in a running server, a clan's tag goes before its members' 
 	Clear(f, { 1, 2, 3 });
 	f.fake->Deliver(2, Chat("!c secret plan"));
 	Sync(f, 2);
-	CHECK(Has(Lines(Received(f, 1)), "[BOS] Bob: secret plan"));
-	CHECK(!Has(Lines(Received(f, 3)), "secret plan"));
+	// On the clan channel, as Bob's line: the chat box shows it in the Clan tab.
+	const auto clanTalk = Decoded(Received(f, 1), MT::kChatTagged, [](auto a_data) { return Protocol::DecodeChatTagged(a_data); });
+	CHECK((clanTalk == std::vector{ Protocol::ChatTagged{ bob, static_cast<std::uint8_t>(ChatChannels::Channel::kClan), 0, 0, "secret plan" } }));
+	const auto carol = Received(f, 3);  // not in the clan: nothing of it, on any channel
+	CHECK(Count(carol, MT::kChatTagged) == 0);
+	CHECK(!Has(Lines(carol), "secret plan"));
 }
 
 TEST("online social: patch notes skip blank and comment lines, and the first is said on join")
