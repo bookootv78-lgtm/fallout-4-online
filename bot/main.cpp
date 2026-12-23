@@ -17,6 +17,10 @@
 //                                 who asks, asks the bots named as friends into a party, and says a recorded line
 //                                 aloud only to someone near enough to hear: to anyone else it types it)
 //           [--start diamond-city]  (stands outside Diamond City's gate instead of --x --y --z)
+//           [--chat-answers 0]  (with --social: no greetings or answers of its own in the text chat; whoever writes
+//                                 --lines-file speaks for it. Party invitations are still answered.)
+//           [--events-file FILE]  (what the bot hears, a JSON object a line added to FILE: welcome, join, leave, chat, line,
+//                                 and every five seconds near: who is within earshot. For whoever writes --lines-file.)
 //           [--lines-file FILE]  (a bot player's own lines: each line added to FILE while the bot runs is said, a recorded
 //                                 line named by plugin or plain words to type: common/BotLines.h)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
@@ -161,6 +165,8 @@ int main(int argc, char* argv[])
 	int           linesSaid = 0;
 	std::string   linesFile;           // --lines-file: what is added to it is said (common/BotLines.h)
 	bool          social = false;      // --social (common/BotSocial.h)
+	std::string   eventsFile;          // --events-file: what the bot hears
+	bool          chatAnswers = true;  // --chat-answers 0: --social says nothing of its own in the text chat
 	std::string   opinionsFile;        // --opinions-file: who the bot dislikes
 	std::vector<std::string> friends;  // --friends: the other bots, asked into a party
 	Protocol::PlayerHit hitPlayer;    // tell this player an NPC hit them (playerId 0 = none)
@@ -343,6 +349,12 @@ int main(int argc, char* argv[])
 			const auto from = colon != std::string_view::npos ? value.find(':', colon + 1) : std::string_view::npos;
 			ok = colon != std::string_view::npos && flood != Flood::kNone && ParseNumber(value.substr(colon + 1, from == std::string_view::npos ? std::string_view::npos : from - colon - 1), floodCount) &&
 			     (from == std::string_view::npos || ParseNumber(value.substr(from + 1), floodFrom, 16));
+		} else if (key == "--chat-answers") {
+			chatAnswers = value != "0";
+			ok = value == "1" || value == "0";
+		} else if (key == "--events-file") {
+			eventsFile = std::string(value);
+			ok = !eventsFile.empty();
 		} else if (key == "--social") {
 			social = value == "1";
 			ok = value == "1" || value == "0";
@@ -453,6 +465,13 @@ int main(int argc, char* argv[])
 	std::map<std::uint32_t, Protocol::PlayerState> heard;
 	std::uint32_t                                  followId = 0;
 	BotFollow::Mover                               mover{ cell, cell ? 0 : worldspace, cx, cy, cz };
+	const auto heardEvent = [&](std::string_view a_type, std::uint32_t a_id, std::string_view a_who = {}, std::string_view a_text = {}) {
+		if (!eventsFile.empty()) {
+			if (std::ofstream out{ eventsFile, std::ios::binary | std::ios::app }) {
+				out << BotLines::Event(a_type, a_id, a_who, a_text) << '\n';
+			}
+		}
+	};
 	const auto sameName = [](std::string_view a_one, std::string_view a_other) {
 		return std::ranges::equal(a_one, a_other, [](const unsigned char a, const unsigned char b) { return std::tolower(a) == std::tolower(b); });
 	};
@@ -490,6 +509,7 @@ int main(int argc, char* argv[])
 							everWelcomed = true;
 							ourId = msg->playerId;
 							chat.ourName = name;
+							heardEvent("welcome", ourId, name);
 							welcomedAt = std::chrono::steady_clock::now();
 							if (shootWeapon) {
 								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
@@ -553,6 +573,9 @@ int main(int argc, char* argv[])
 							const auto from = names.find(msg->playerId);
 							const std::string fromName = from != names.end() ? from->second : std::string{};
 							std::cout << "chat: " << (msg->playerId ? fromName : std::string("server")) << ": " << msg->text << std::endl;
+							if (msg->playerId != ourId) {
+								heardEvent("chat", msg->playerId, msg->playerId ? fromName : std::string("server"), msg->text);
+							}
 							if (social) {
 								if (msg->playerId == 0) {
 									if (const auto inviter = BotSocial::InviterIn(msg->text)) {
@@ -562,6 +585,8 @@ int main(int argc, char* argv[])
 										}
 										chatWaiting.push_back(BotSocial::AnswerToInvite(opinions, *inviter));
 									}
+								} else if (!chatAnswers) {
+									// someone else speaks for it
 								} else if (auto answer = chat.Answer(msg->playerId, fromName, msg->text, ourId, std::chrono::steady_clock::now(), [&] {
 									std::vector<std::string> others;
 									for (const auto& [id, other] : names) {
@@ -592,9 +617,10 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
 							std::cout << "player joined: " << msg->playerId << " " << msg->name << std::endl;
 							names[msg->playerId] = msg->name;
+							heardEvent("join", msg->playerId, msg->name);
 							if (social && msg->playerId != ourId) {
 								// Whoever comes in after us is greeted (those here already were announced with our welcome).
-								if (welcomed && std::chrono::steady_clock::now() - welcomedAt > std::chrono::seconds(3)) {
+								if (chatAnswers && welcomed && std::chrono::steady_clock::now() - welcomedAt > std::chrono::seconds(3)) {
 									chatWaiting.push_back(std::format("hi {}", msg->name));
 								}
 								const bool isFriend = std::ranges::any_of(friends, [&](const std::string& a_friend) { return sameName(a_friend, msg->name); });
@@ -659,6 +685,9 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kLineSpoken:
 						if (const auto msg = Protocol::DecodeLine(data)) {
 							std::cout << "line: player " << msg->playerId << " speaker " << std::hex << msg->speaker << std::dec << " '" << msg->text << "'" << std::endl;
+							if (msg->speaker == 0 && msg->playerId != ourId) {
+								heardEvent("line", msg->playerId, names.contains(msg->playerId) ? names[msg->playerId] : std::string{}, msg->text);
+							}
 						}
 						break;
 					case Protocol::MessageType::kPinged:
@@ -718,7 +747,7 @@ int main(int argc, char* argv[])
 							}
 							playerStatesHeard += static_cast<std::uint32_t>(msg->players.size());
 							for (const auto& remote : msg->players) {
-								if ((!followName.empty() || social) && remote.state.IsFinite()) {
+								if ((!followName.empty() || social || !eventsFile.empty()) && remote.state.IsFinite()) {
 									heard[remote.playerId] = remote.state;
 								}
 							}
@@ -762,6 +791,7 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kPlayerLeft:
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
 							std::cout << "player left: " << msg->playerId << std::endl;
+							heardEvent("leave", msg->playerId, names.contains(msg->playerId) ? names[msg->playerId] : std::string{});
 							names.erase(msg->playerId);
 							heard.erase(msg->playerId);
 							if (followId == msg->playerId) {
@@ -913,13 +943,28 @@ int main(int argc, char* argv[])
 							while (!rest.empty()) {
 								const auto end = rest.find('\n');
 								if (const auto entry = BotLines::Parse(rest.substr(0, end))) {
-									linesWaiting.push_back(*entry);
+									if (entry->chat) {
+										chatWaiting.push_back(entry->text);
+									} else {
+										linesWaiting.push_back(*entry);
+									}
 								}
 								rest.remove_prefix(end + 1);
 							}
 						}
 					}
 				}
+			}
+			// --events-file: who is within earshot, every five seconds (their names, by a comma).
+			if (!eventsFile.empty() && welcomed && sequence % 150 == 20) {
+				const BotSocial::Where here{ mover.cell, mover.worldspace, mover.x, mover.y, mover.z };
+				std::string near;
+				for (const auto& [id, them] : heard) {
+					if (id != ourId && names.contains(id) && BotSocial::Hears(here, { them.cell, them.worldspace, them.x, them.y, them.z })) {
+						near += (near.empty() ? "" : ",") + names[id];
+					}
+				}
+				heardEvent("near", ourId, {}, near);
 			}
 			// One line every half second: the server takes one each quarter second from a player and drops what comes sooner.
 			if (!linesWaiting.empty() && sequence % 15 == 7) {

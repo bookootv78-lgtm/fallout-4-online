@@ -5,6 +5,7 @@
 
 #include <charconv>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,7 +21,8 @@
 //
 // the plugin the TOPIC_INFO is from and its form ID there (the top byte, the plugin's place in a load order, is left
 // out or ignored), the response number (1 and up), the plugin the voice type is from and its form ID there, and the
-// text. A line with only text ("|||||Hello" or just "Hello") is typed, not spoken. "#" starts a comment.
+// text. A line with only text ("|||||Hello" or just "Hello") is typed, not spoken. A line that starts "chat:" goes to
+// the text chat everyone reads, whoever is near. "#" starts a comment.
 namespace BotLines
 {
 	struct Entry
@@ -31,6 +33,7 @@ namespace BotLines
 		std::string   voicePlugin;
 		std::uint32_t voiceType = 0;
 		std::string   text;
+		bool          chat = false;  // "chat:": for the text chat, not said
 
 		bool operator==(const Entry&) const = default;
 	};
@@ -68,6 +71,12 @@ namespace BotLines
 		}
 		if (a_line.empty() || a_line.front() == '#') {
 			return std::nullopt;
+		}
+		if (a_line.starts_with("chat:")) {
+			Entry chat;
+			chat.chat = true;
+			chat.text = std::string(detail::Trim(a_line.substr(5)));
+			return chat.text.empty() ? std::nullopt : std::optional{ chat };
 		}
 		std::string_view part[6];
 		std::size_t      count = 0;
@@ -126,5 +135,43 @@ namespace BotLines
 			line.voiceType = *voice;
 		}
 		return line;
+	}
+
+	// ---- what the bot hears, for whoever decides what it says (bot/main.cpp --events-file) ---------------------------
+
+	// A string as JSON writes it.
+	[[nodiscard]] inline std::string Json(std::string_view a_text)
+	{
+		std::string out = "\"";
+		for (const char c : a_text) {
+			switch (c) {
+			case '"': out += "\\\""; break;
+			case '\\': out += "\\\\"; break;
+			case '\n': out += "\\n"; break;
+			case '\r': out += "\\r"; break;
+			case '\t': out += "\\t"; break;
+			default:
+				if (static_cast<unsigned char>(c) < 0x20) {
+					out += std::format("\\u{:04x}", static_cast<unsigned>(static_cast<unsigned char>(c)));
+				} else {
+					out += c;
+				}
+			}
+		}
+		out += '"';
+		return out;
+	}
+
+	// One event a line: {"t":"chat","id":3,"name":"Sam","text":"hi"}. a_name and a_text are left out when empty.
+	[[nodiscard]] inline std::string Event(std::string_view a_type, std::uint32_t a_id, std::string_view a_name = {}, std::string_view a_text = {})
+	{
+		std::string out = std::format("{{\"t\":{},\"id\":{}", Json(a_type), a_id);
+		if (!a_name.empty()) {
+			out += ",\"name\":" + Json(a_name);
+		}
+		if (!a_text.empty()) {
+			out += ",\"text\":" + Json(a_text);
+		}
+		return out + "}";
 	}
 }

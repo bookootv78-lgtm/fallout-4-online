@@ -70,3 +70,16 @@ TEST("bot lines: a line whose plugin the session lacks, or with no table yet, is
 	CHECK(typed.info == 0);
 	CHECK(typed.text == "just words");
 }
+
+TEST("bot lines: a line for the text chat, and events as JSON")
+{
+	const auto chat = BotLines::Parse("chat:  anyone near Diamond City? ");
+	REQUIRE(chat);
+	CHECK(chat->chat);
+	CHECK(chat->text == "anyone near Diamond City?");
+	CHECK(!BotLines::Parse("chat:   "));
+	CHECK(!BotLines::Parse("hello")->chat);
+	CHECK(BotLines::Event("chat", 3, "Sam", "he said \"hi\"\n") == "{\"t\":\"chat\",\"id\":3,\"name\":\"Sam\",\"text\":\"he said \\\"hi\\\"\\n\"}");
+	CHECK(BotLines::Event("welcome", 2) == "{\"t\":\"welcome\",\"id\":2}");
+	CHECK(BotLines::Json("a\\b\x01") == "\"a\\\\b\\u0001\"");
+}
