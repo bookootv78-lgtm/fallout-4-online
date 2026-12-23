@@ -257,6 +257,7 @@ namespace ChatHudRules
 		kWhisper,      // the name menu: start a whisper to that player
 		kReport,       // the name menu: tell the admins about that player
 		kDelete,       // the name menu, an admin's: take that player's lines out of everyone's chat
+		kHelp,         // the help panel: which page is the target's number
 	};
 
 	// A trade request that waits for our answer, shown over the talk.
@@ -322,6 +323,28 @@ namespace ChatHudRules
 		}
 		ask.buttons.push_back(::Text::Get("chat.menu_close"));
 		ask.clicks.push_back(Click::kClose);
+		return ask;
+	}
+
+	// "/help": what the chat box can do, a page for each part of it. Open, the box has a button for each page; idle, it
+	// says how to get to them.
+	inline constexpr std::size_t HELP_PAGES = 5;
+	[[nodiscard]] inline Ask HelpAsk(std::size_t a_page, bool a_typing, const std::string& a_chatKey)
+	{
+		constexpr std::array<const char*, HELP_PAGES> TEXTS{ "chat.help_typing", "chat.help_channels", "chat.help_players", "chat.help_look", "chat.help_server" };
+		constexpr std::array<const char*, HELP_PAGES> TABS{ "chat.help_tab_typing", "chat.help_tab_channels", "chat.help_tab_players", "chat.help_tab_look", "chat.help_tab_server" };
+		Ask ask;
+		ask.text = ::Text::Get(TEXTS[a_page < HELP_PAGES ? a_page : 0]);
+		if (a_typing) {
+			for (const auto* tab : TABS) {
+				ask.buttons.push_back(::Text::Get(tab));
+				ask.clicks.push_back(Click::kHelp);
+			}
+			ask.buttons.push_back(::Text::Get("chat.menu_close"));
+			ask.clicks.push_back(Click::kClose);
+		} else {
+			ask.hint = ::Text::Format("chat.help_hint", { { "key", a_chatKey } });
+		}
 		return ask;
 	}
 
@@ -675,7 +698,7 @@ namespace ChatHudRules
 				top += BUTTON_HEIGHT + BUTTON_ROW_GAP;
 			}
 			const auto click = a_clicks.empty() ? ASK_BUTTONS[i] : a_clicks[i];
-			targets.push_back({ at, top, at + width, top + BUTTON_HEIGHT, click, click == Click::kQuick || click == Click::kTab ? static_cast<std::uint32_t>(i) : a_player });
+			targets.push_back({ at, top, at + width, top + BUTTON_HEIGHT, click, click == Click::kQuick || click == Click::kTab || click == Click::kHelp ? static_cast<std::uint32_t>(i) : a_player });
 			at += width + BUTTON_GAP;
 		}
 		return targets;

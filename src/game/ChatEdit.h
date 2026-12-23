@@ -34,9 +34,10 @@ namespace ChatEdit
 	}
 
 	// The commands Tab finishes and the list under the line shows: the server's own ('!') and the game's ('/').
-	inline constexpr std::array<std::string_view, 49> COMMANDS{ "!help", "!me", "!top", "!events", "!players", "!pvp on", "!pvp off", "!wanted", "!party invite", "!party accept",
+	inline constexpr std::array<std::string_view, 58> COMMANDS{ "!help", "!me", "!top", "!events", "!players", "!pvp on", "!pvp off", "!wanted", "!party invite", "!party accept",
 		"!party leave", "!clan", "!c", "!mail", "!board", "!daily", "!season", "!news", "!karma", "!titles", "!emotes", "!shield", "!wave", "!dance", "!cheer", "!salute", "!laugh", "!bow",
-		"!shrug", "!thumbsup", "!facepalm", "!sit", "/stats", "/quests", "/bounty", "/roll", "/tips", "/chat", "/me", "/mute", "/unmute", "/ignore", "/unignore", "/p", "/c", "/t", "/w", "/r", "/g" };
+		"!shrug", "!thumbsup", "!facepalm", "!sit", "/stats", "/quests", "/bounty", "/roll", "/tips", "/chat", "/me", "/mute", "/unmute", "/ignore", "/unignore", "/p", "/c", "/t", "/w", "/r", "/g",
+		"!lfg", "!report", "/friend", "/unfriend", "/friends", "/item", "/loc", "/help", "/quest" };
 
 	inline constexpr std::string_view REPLY = "/r ";  // what Tab on an empty line types
 
