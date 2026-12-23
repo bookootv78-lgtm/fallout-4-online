@@ -1,6 +1,9 @@
 #include "game/PlayersHud.h"
 
 #include "Config.h"
+#include "game/ChatHudRules.h"
+#include "game/ChatSettings.h"
+#include "game/Equipment.h"
 #include "game/Hud.h"
 #include "game/Online.h"
 #include "game/Party.h"
@@ -27,6 +30,8 @@ namespace PlayersHud
 		std::mutex           textLock;
 		std::optional<Panel> latest;   // none = hidden
 		std::optional<Panel> written;  // what the HUD shows (HUD's update only)
+		PlayersHudRules::Beside latestBeside;   // where the chat box is: the list sits beside it (with latest)
+		PlayersHudRules::Beside writtenBeside;  // HUD's update only
 		Clock::time_point    built{};
 
 		std::optional<Panel> Build()
@@ -109,7 +114,7 @@ namespace PlayersHud
 
 		// The whole panel, built fresh: a dark plate with a red bar down its left edge, the header (title left, count
 		// right) over a thin rule, then a row per player, names left and levels in a column of their own at the right.
-		std::optional<GValue> MakePanel(Scaleform::GFx::Movie* a_movie, GValue& a_root, const Panel& a_panel)
+		std::optional<GValue> MakePanel(Scaleform::GFx::Movie* a_movie, GValue& a_root, const Panel& a_panel, const PlayersHudRules::Beside& a_beside)
 		{
 			using namespace PlayersHudRules;
 			GValue panel;
@@ -189,7 +194,7 @@ namespace PlayersHud
 			}
 
 			const auto frame = a_movie->GetVisibleFrameRect();
-			const auto placed = Place({ frame.x1, frame.y1, frame.x2, frame.y2 }, size);
+			const auto placed = PlaceBeside({ frame.x1, frame.y1, frame.x2, frame.y2 }, size, a_beside);
 			panel.SetMember("x", GValue(placed.x));
 			panel.SetMember("y", GValue(placed.y));
 			panel.SetMember("scaleX", GValue(placed.scale));
@@ -197,8 +202,14 @@ namespace PlayersHud
 			if (!a_root.Invoke("addChild", nullptr, &panel, 1)) {
 				return std::nullopt;
 			}
-			REX::INFO("PlayersHud: list drawn, {} rows, {:.0f} x {:.0f} at {:.0f}, {:.0f} (screen {:.0f}, {:.0f} to {:.0f}, {:.0f}), scale {:.2f}", a_panel.rows.size(), size.width,
-				size.height, placed.x, placed.y, static_cast<double>(frame.x1), static_cast<double>(frame.y1), static_cast<double>(frame.x2), static_cast<double>(frame.y2), placed.scale);
+			// Its measures a few times a run, never the names: the widest name as the HUD measured it and as it was
+			// given room for, since a list drawn with names cut off is found by those two.
+			static int logged = 0;
+			if (logged < 8) {
+				++logged;
+				REX::INFO("PlayersHud: list drawn, {} rows, {:.0f} x {:.0f} at {:.0f}, {:.0f} (screen {:.0f}, {:.0f} to {:.0f}, {:.0f}), scale {:.2f}, widest name field {:.0f}, level field {:.0f}", a_panel.rows.size(), size.width,
+					size.height, placed.x, placed.y, static_cast<double>(frame.x1), static_cast<double>(frame.y1), static_cast<double>(frame.x2), static_cast<double>(frame.y2), placed.scale, widths.name, widths.level);
+			}
 			return panel;
 		}
 	}
@@ -211,8 +222,19 @@ namespace PlayersHud
 		}
 		built = now;
 		auto panel = Build();
+		// Where the chat box is now (its corner and size are the player's, and it sits higher in power armor).
+		PlayersHudRules::Beside beside;
+		{
+			const auto look = ChatSettings::LookOf(Config::Get());
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			beside.right = look.corner == ChatHudRules::Corner::kTopRight || look.corner == ChatHudRules::Corner::kBottomRight;
+			beside.top = look.corner == ChatHudRules::Corner::kTopLeft || look.corner == ChatHudRules::Corner::kTopRight;
+			beside.chatWidth = ChatHudRules::Measure(look).width;
+			beside.edgeGap = beside.top ? PlayersHudRules::MARGIN_Y : player && Equipment::InPowerArmor(player) ? ChatHudRules::POWER_ARMOR_GAP : ChatHudRules::BOTTOM_GAP;
+		}
 		std::scoped_lock l{ textLock };
 		latest = std::move(panel);
+		latestBeside = beside;
 	}
 
 	void OnHudAdvance(RE::IMenu* a_hud)
@@ -220,10 +242,12 @@ namespace PlayersHud
 		if (!a_hud || Hud::LoadingScreenUp() || !Hud::IsSettled()) {
 			return;
 		}
-		std::optional<Panel> panel;
+		std::optional<Panel>    panel;
+		PlayersHudRules::Beside beside;
 		{
 			std::scoped_lock l{ textLock };
 			panel = latest;
+			beside = latestBeside;
 		}
 		const auto movie = a_hud->uiMovie.get();
 		GValue     root;
@@ -234,16 +258,18 @@ namespace PlayersHud
 		if (!shown) {
 			written.reset();  // a rebuilt HUD (after a load) has no panel: draw it again
 		}
-		if (panel == written) {
+		if (panel == written && beside == writtenBeside) {
 			return;
 		}
-		// A change (someone joined, left or leveled up): the old panel goes and a fresh one is drawn at its new size.
+		// A change (someone joined, left or leveled up, or the chat box moved): the old panel goes and a fresh one is
+		// drawn at its new size and place.
 		if (shown) {
 			root.Invoke("removeChild", nullptr, &*shown, 1);
 		}
 		written.reset();
-		if (!panel || MakePanel(movie, root, *panel)) {
+		if (!panel || MakePanel(movie, root, *panel, beside)) {
 			written = std::move(panel);
+			writtenBeside = beside;
 		}
 	}
 }
