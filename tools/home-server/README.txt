@@ -72,6 +72,11 @@ BOT PLAYERS: programs that join as players and stay with one (no game needed, al
   added to the second: plain words are typed in the text chat, and a recorded line of a voiced mod
   (tools/linecatalog.py lists a mod's) is said aloud to whoever is near. It takes a party invitation unless the
   third file says it dislikes who asks (name|-1 a line).
+- Shown as a mod's character: players see a bot player as a settler unless you vouch for another look. Put the NPC in
+  looks.txt in the server's folder, one a line as  Plugin.esp|00ABCD  (the mod's plugin and the NPC's form ID in it),
+  add --looks-file looks.txt to server-args.txt, restart, and give start-ai-player.cmd  Plugin.esp:00ABCD  (a colon
+  there, not the bar) as its sixth word. Only for a mod mod-rules.txt requires of everyone. The NPC's own scripts then run on the stand-in in
+  every player's game: try it with one character before the rest.
 - Never start F4MPBot.exe without --load-order-of (start-bot.cmd gives it): the server refuses it.
 
 Not on a dedicated server yet: shared settlement building and settlement attacks (everyone builds their own).

@@ -2222,6 +2222,34 @@ TEST("server bots: bots have places of their own, so a full house of people stil
 	CHECK(Contains(reject->reason, "Server is full"));
 }
 
+TEST("server looks: a game that joins is told the looks the keeper approved, as the session's plugins number them")
+{
+	const TempSessionFile looks;
+	{
+		std::ofstream out{ looks.path };
+		out << "# this server's characters\nLux.esp|01584B\nNotHere.esp|000801\n";
+	}
+	Server::Options options;
+	options.looksFile = looks.path.string();
+	{
+		Fixture f{ options };
+		auto    hello = Fixture::MakeHello("Alice", 0xA11CE);
+		hello.plugins = { "Fallout4.esm", "Lux.esp" };
+		REQUIRE(f.Join(1, hello));
+		const auto packet = f.fake->WaitFor(1, Type(MT::kApprovedLooks));
+		REQUIRE(packet);
+		const auto told = Protocol::DecodeApprovedLooks(*packet);
+		REQUIRE(told.has_value());
+		CHECK(told->looks == std::vector<std::uint32_t>{ 0x0101584B });  // the plugin the session has not is left out
+	}
+	// A server whose keeper named none says nothing.
+	Fixture f{ Server::Options{} };
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice", 0xA11CE)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob", 0xB0B)));
+	REQUIRE(f.fake->WaitFor(1, Type(MT::kPlayerJoined)));
+	CHECK(Count(Received(f, 1), MT::kApprovedLooks) == 0);
+}
+
 TEST("player places: people and bots are counted apart")
 {
 	CHECK(!PlayerPlaces::Full(false, 14, 5, 15, 5));

@@ -472,6 +472,7 @@ namespace Protocol
 		kReportPartyStage = 206,  // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
 		kPartyStage = 207,        // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
 		kPartyMembers = 208,      // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
+		kApprovedLooks = 209,     // Fallout 4 Online: the looks the server's keeper approves for stand-ins (ApprovedLooks; common/ApprovedLooks.h)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -6151,6 +6152,46 @@ namespace Protocol
 		}
 		for (std::uint8_t i = 0; i < count; ++i) {
 			msg.playerIds.push_back(r.U32());
+		}
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Fallout 4 Online: kApprovedLooks (common/ApprovedLooks.h). The NPCs a friend's stand-in may be placed from beside
+	// the two settlers, as the server's keeper approved them: sent to a game after its welcome, before it hears who is here.
+	inline constexpr std::size_t MAX_APPROVED_LOOKS = 32;
+
+	struct ApprovedLooks
+	{
+		std::vector<std::uint32_t> looks;  // NPC base form IDs
+
+		bool operator==(const ApprovedLooks&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ApprovedLooks& a_msg)
+	{
+		Writer     w{ MessageType::kApprovedLooks };
+		const auto count = (std::min)(a_msg.looks.size(), MAX_APPROVED_LOOKS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.looks[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<ApprovedLooks> DecodeApprovedLooks(std::span<const std::uint8_t> a_data)
+	{
+		Reader        r{ a_data };
+		ApprovedLooks msg;
+		r.U8();
+		const auto count = r.U8();
+		if (count > MAX_APPROVED_LOOKS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			msg.looks.push_back(r.U32());
 		}
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;

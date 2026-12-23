@@ -981,6 +981,11 @@ namespace Session
 					QuestSync::ApplyParty(*msg);
 				}
 				break;
+			case MessageType::kApprovedLooks:  // Fallout 4 Online: the looks this server approves for stand-ins
+				if (const auto msg = Protocol::DecodeApprovedLooks(a_data)) {
+					RemotePlayers::SetApprovedLooks(msg->looks);
+				}
+				break;
 			case MessageType::kPartyMembers:  // Fallout 4 Online
 				if (const auto msg = Protocol::DecodePartyMembers(a_data)) {
 					PlayersHud::SetParty(msg->playerIds);  // their rows in the players online list say so

@@ -5,6 +5,7 @@
 #include "TradeBook.h"
 
 #include "AddressAllowList.h"
+#include "ApprovedLooks.h"
 #include "BanList.h"
 #include "DropStore.h"
 #include "ModVersions.h"
@@ -1468,6 +1469,14 @@ void Server::Run()
 		}
 		log(std::format("server: {} bot player(s) known (each has a place of its own beside the {} for players; their level and score don't count)", bots.size(), options.maxPlayers));
 	}
+	// Fallout 4 Online: the looks the keeper approves for stand-ins (Options::looksFile).
+	std::vector<ApprovedLooks::Entry> approvedLooks;
+	if (!options.looksFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.looksFile)) {
+			approvedLooks = ApprovedLooks::Parse(*text);
+		}
+		log(std::format("server: {} look(s) approved for stand-ins beside the settlers ({})", approvedLooks.size(), options.looksFile));
+	}
 	const auto saveAdmins = [&] {
 		if (options.adminsFile.empty()) {
 			return;
@@ -2642,6 +2651,11 @@ void Server::Run()
 			}
 		}
 		send(a_player.key, Protocol::Encode(Protocol::Welcome{ a_player.id, sessionId, options.friendlyFire || options.pvp, options.sharedStory, options.rules.Clamped(), hostId }), true);
+		// Fallout 4 Online: the looks approved for stand-ins, before they hear who is here (a friend's look is judged
+		// when their stand-in is placed). Those the session's plugins can name; nothing sent where the keeper named none.
+		if (!approvedLooks.empty()) {
+			send(a_player.key, Protocol::Encode(Protocol::ApprovedLooks{ ApprovedLooks::InSession(approvedLooks, FormIds::Table::Of(sessionTable)) }), true);
+		}
 		// The level and legendary chance the session's NPCs are rolled at, before any of them (none with the rule "own").
 		{
 			const auto rules = options.rules.Clamped();

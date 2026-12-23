@@ -17,6 +17,9 @@
 //                                 who asks, asks the bots named as friends into a party, and says a recorded line
 //                                 aloud only to someone near enough to hear: to anyone else it types it)
 //           [--start diamond-city]  (stands outside Diamond City's gate instead of --x --y --z)
+//           [--look "Plugin.esp|00ABCD"]  (or Plugin.esp:00ABCD. Asks to be shown as that NPC of a mod, numbered by the load order the bot sends
+//                                 (--load-order-of, --plugins-file); a game shows it so only where the server's keeper
+//                                 approved the look: common/ApprovedLooks.h, the server's --looks-file)
 //           [--chat-answers 0]  (with --social: no greetings or answers of its own in the text chat; whoever writes
 //                                 --lines-file speaks for it. Party invitations are still answered.)
 //           [--events-file FILE]  (what the bot hears, a JSON object a line added to FILE: welcome, join, leave, chat, line,
@@ -50,6 +53,7 @@
 // Exit codes: 0 ok, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
 // before --seconds ran out.
 
+#include "ApprovedLooks.h"
 #include "BotFollow.h"
 #include "BotLines.h"
 #include "BotSocial.h"
@@ -132,6 +136,7 @@ int main(int argc, char* argv[])
 	std::uint32_t worldspace = 0x3C;  // Commonwealth
 	std::uint32_t contentHash = 0;
 	std::uint32_t appearance = 0;
+	std::string   look;  // --look: the NPC of a mod it asks to be shown as, "Plugin.esp|00ABCD"
 	float         cx = 0, cy = 0, cz = 0, radius = 300, walkSpeed = 150, pitch = 0;
 	int           seconds = 0;  // 0 = run until killed
 	bool          jump = false;  // jump once during each standing phase
@@ -233,6 +238,13 @@ int main(int argc, char* argv[])
 			ok = ParseNumber(value, worldspace, 16);
 		} else if (key == "--appearance") {
 			ok = ParseNumber(value, appearance, 16);
+		} else if (key == "--look") {
+			look = std::string(value);
+			// "Plugin.esp:00ABCD" too: a bar in a word is a pipe to the shell that starts us (start-ai-player.cmd).
+			if (const auto colon = look.rfind(':'); colon != std::string::npos && look.find('|') == std::string::npos) {
+				look[colon] = '|';
+			}
+			ok = ApprovedLooks::Parse(look).size() == 1;
 		} else if (key == "--content-hash") {
 			ok = ParseNumber(value, contentHash, 16);
 		} else if (key == "--x") {
@@ -482,6 +494,15 @@ int main(int argc, char* argv[])
 			switch (event.type) {
 			case ENET_EVENT_TYPE_CONNECT:
 				std::cout << "connected, sending hello\n";
+				if (!look.empty()) {
+					// The look by the load order we send: the server passes it on as the session numbers it.
+					const auto named = ApprovedLooks::InSession(ApprovedLooks::Parse(look), FormIds::Table::Of(plugins));
+					if (named.empty()) {
+						std::cout << "the load order we send has not the plugin of --look " << look << ": joining with no look of our own" << std::endl;
+					} else {
+						appearance = named.front();
+					}
+				}
 				sentHello = Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .appearance = appearance, .world = world, .identity = identity, .plugins = plugins };
 				Net::Send(peer, Protocol::Encode(sentHello), true);
 				break;
