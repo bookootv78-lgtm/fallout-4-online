@@ -958,13 +958,13 @@ int main(int argc, char* argv[])
 			// --events-file: who is within earshot, every five seconds (their names, by a comma).
 			if (!eventsFile.empty() && welcomed && sequence % 150 == 20) {
 				const BotSocial::Where here{ mover.cell, mover.worldspace, mover.x, mover.y, mover.z };
-				std::string near;
+				std::string inEarshot;
 				for (const auto& [id, them] : heard) {
 					if (id != ourId && names.contains(id) && BotSocial::Hears(here, { them.cell, them.worldspace, them.x, them.y, them.z })) {
-						near += (near.empty() ? "" : ",") + names[id];
+						inEarshot += (inEarshot.empty() ? "" : ",") + names[id];
 					}
 				}
-				heardEvent("near", ourId, {}, near);
+				heardEvent("near", ourId, {}, inEarshot);
 			}
 			// One line every half second: the server takes one each quarter second from a player and drops what comes sooner.
 			if (!linesWaiting.empty() && sequence % 15 == 7) {
