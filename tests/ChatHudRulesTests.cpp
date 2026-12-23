@@ -172,6 +172,15 @@ TEST("chat box: a trade request shows over the talk until answered, with buttons
 	CHECK(adminMenu.clicks[5] == ChatHudRules::Click::kReport);
 	CHECK(adminMenu.clicks[6] == ChatHudRules::Click::kDelete);
 	CHECK(adminMenu.clicks[7] == ChatHudRules::Click::kClose);
+	// Opened from a line that has a number, it can take out that line alone.
+	const auto lineMenu = ChatHudRules::MenuAsk("amy", 7, true, true);
+	CHECK((lineMenu.buttons == std::vector<std::string>{ "Trade", "Whisper", "Invite to party", "Mute", "Block trades", "Report", "Delete this line", "Delete lines", "Close" }));
+	CHECK(lineMenu.clicks[6] == ChatHudRules::Click::kDeleteLine);
+	CHECK(ChatHudRules::MenuAsk("amy", 7, false, true).buttons == menu.buttons);  // never a player's
+	// A name's target carries its line's number, and a click on it brings the number back.
+	const auto named = ChatHudRules::NameTarget(40.0, 30.0, 7, ChatHudRules::ROW_HEIGHT, 0xABCD);
+	CHECK(named.line == 0xABCD);
+	CHECK(ChatHudRules::HitTest({ named }, {}, { 0.0, 0.0, 1.0 }, (named.left + 1.0) / 1280.0, (named.top + 1.0) / 720.0).line == 0xABCD);
 	CHECK(menu.clicks.size() == menu.buttons.size());
 	CHECK(menu.clicks[1] == ChatHudRules::Click::kWhisper);
 	// (The rows are measured without Whisper: five buttons, two rows.)

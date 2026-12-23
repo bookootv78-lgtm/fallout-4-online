@@ -35,6 +35,7 @@ namespace Online
 		ChatChannels::Channel channel = ChatChannels::Channel::kAll;  // party, clan, trade, a whisper, the server's word
 		std::string   to;               // our own whisper: whom it was to
 		ChatBadges::Badge badge;        // what is known of who said it, as of now
+		std::uint32_t key = 0;          // the line's number (ChatModeration::LineKey): what an admin's delete names it by
 	};
 	// What shows beside a player's name: what the server says of them (kPlayerBadges), their level, and whether they
 	// are in our party.
@@ -42,6 +43,8 @@ namespace Online
 	// Another player is typing a line (kChatTypingRelay), and an admin took a player's lines out of chat (kChatRemove).
 	void ApplyTyping(const Protocol::ChatWho& a_who);
 	void ApplyRemove(const Protocol::ChatWho& a_who);
+	// ... or one line of theirs (kChatRemoveLine).
+	void ApplyRemoveLine(const Protocol::ChatLineGone& a_gone);
 	// Our player is typing a line for everyone: the server is told, now and then.
 	void Typing();
 	// The names of the other players typing a line now.

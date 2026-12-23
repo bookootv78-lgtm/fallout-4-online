@@ -1898,6 +1898,9 @@ namespace Sim
 		case MT::kChatRemove:
 			unless(Protocol::DecodeChatWho(a_data).has_value());
 			break;
+		case MT::kChatRemoveLine:  // Fallout 4 Online: one line an admin took out
+			unless(Protocol::DecodeChatLineGone(a_data).has_value());
+			break;
 		case MT::kPlayerBadges:  // Fallout 4 Online: what shows beside a player's name in chat
 			unless(Protocol::DecodePlayerBadges(a_data).has_value());
 			break;

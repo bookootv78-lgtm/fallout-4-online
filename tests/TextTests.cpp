@@ -986,6 +986,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "chat.help_tab_look", {}, "The box" },
 		{ "chat.help_tab_server", {}, "Server" },
 		{ "chat.menu_delete", {}, "Delete lines" },
+		{ "chat.menu_delete_line", {}, "Delete this line" },
 		{ "chat.typing_one", { { "player", "X" } }, "X is typing..." },
 		{ "chat.typing_two", { { "player", "X" }, { "other", "Y" } }, "X and Y are typing..." },
 		{ "chat.typing_many", {}, "Several players are typing..." },

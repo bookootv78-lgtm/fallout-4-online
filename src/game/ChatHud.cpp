@@ -80,6 +80,7 @@ namespace ChatHud
 		constexpr auto             HELP_SHOWN = std::chrono::seconds(30);
 		std::atomic<Menu>          menu{ Menu::kNone };
 		std::atomic<std::uint32_t> menuPlayer{ 0 };
+		std::atomic<std::uint32_t> menuLine{ 0 };  // the number of the line whose name opened it
 		std::atomic<ChatChannels::Channel> tab{ ChatChannels::Channel::kAll };  // the open tab: kept while the game runs
 		std::optional<std::string>         prefill;  // what a click wants typed ("/w amy "); main thread
 
@@ -324,7 +325,7 @@ namespace ChatHud
 			for (std::size_t i = 0; i < lines.size(); ++i) {
 				PutBlock(panel, lines[i], left - a_panel.lines[i].shift, layout.lineTops[i]);
 				if (nameWidths[i] > 0.0) {
-					targets.push_back(NameTarget(layout.lineTops[i], nameWidths[i], a_panel.lines[i].trade, measures.rowHeight));
+					targets.push_back(NameTarget(layout.lineTops[i], nameWidths[i], a_panel.lines[i].trade, measures.rowHeight, a_panel.lines[i].key));
 				}
 			}
 			if (input) {
@@ -496,6 +497,11 @@ namespace ChatHud
 		case ChatHudRules::Click::kDelete:
 			Online::SendChat(std::format("!del {}", hit.player));
 			break;
+		case ChatHudRules::Click::kDeleteLine:
+			if (const auto line = menuLine.load(); line != 0) {
+				Online::SendChat(std::format("!del {} {:08x}", hit.player, line));
+			}
+			break;
 		case ChatHudRules::Click::kClose:
 			break;
 		case ChatHudRules::Click::kTab:
@@ -564,6 +570,7 @@ namespace ChatHud
 		// On a name in the talk: that player's menu. Elsewhere on the box: the ready lines. Off it: an open menu goes.
 		const bool name = hit.click == ChatHudRules::Click::kTrade && menu.load() == Menu::kNone && hit.player != 0;
 		menuPlayer = name ? hit.player : 0;
+		menuLine = name ? hit.line : 0;
 		menu = name ? Menu::kName : onBox && menu.load() == Menu::kNone ? Menu::kQuick : Menu::kNone;
 		lookChanged = true;
 	}
@@ -643,7 +650,7 @@ namespace ChatHud
 			const auto look = ChatSettings::LookOf(settings, settings.chatHudColor ? HudColor(scene.powerArmor) : std::nullopt);
 			std::vector<ChatHudRules::Entry> entries;
 			for (auto& entry : Online::ChatEntries()) {
-				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{}, entry.mention, entry.action, entry.channel, std::move(entry.to), std::move(entry.badge) });
+				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{}, entry.mention, entry.action, entry.channel, std::move(entry.to), std::move(entry.badge), entry.key });
 			}
 			scene.unread = hidden ? ChatHudRules::Unread(entries, std::chrono::duration<double>(now - hiddenAt).count()) : 0;
 			const auto asked = Online::Asked();
@@ -651,7 +658,7 @@ namespace ChatHud
 			std::optional<ChatHudRules::Ask> over;
 			const auto                       chatKey = UiKeyNames::Display(settings.keyChat);
 			if (const auto open = menu.load(); open == Menu::kName && typed) {
-				over = ChatHudRules::MenuAsk(Online::PlayerName(menuPlayer), menuPlayer, Online::IsAdmin());
+				over = ChatHudRules::MenuAsk(Online::PlayerName(menuPlayer), menuPlayer, Online::IsAdmin(), menuLine != 0);
 			} else if (open == Menu::kQuick && typed) {
 				over = ChatHudRules::QuickAsk();
 			} else if (open == Menu::kHelp && (typed || now - helpAt < HELP_SHOWN)) {

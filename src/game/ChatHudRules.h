@@ -176,6 +176,7 @@ namespace ChatHudRules
 		ChatChannels::Channel channel = ChatChannels::Channel::kAll;
 		std::string   to;               // our own whisper: whom it was to
 		ChatBadges::Badge badge;        // what is known of who said it (never the server)
+		std::uint32_t key = 0;          // the line's number, for an admin's "delete this line" (0: none)
 	};
 
 	// The marks around a name, in the player's language.
@@ -230,6 +231,7 @@ namespace ChatHudRules
 		bool          mention = false;  // it names us: marked
 		std::uint32_t color = 0;        // the name's color (a channel's); 0: the box's own
 		bool          whole = false;    // the text is that color too (a whisper, the server's word)
+		std::uint32_t key = 0;          // the line's number: a right click on its name opens the menu for this line
 
 		// What comes before the name, and the whole line as the box shows it.
 		[[nodiscard]] std::string Before() const { return stamp.empty() ? std::string{} : stamp + " "; }
@@ -257,6 +259,7 @@ namespace ChatHudRules
 		kWhisper,      // the name menu: start a whisper to that player
 		kReport,       // the name menu: tell the admins about that player
 		kDelete,       // the name menu, an admin's: take that player's lines out of everyone's chat
+		kDeleteLine,   // ... or only the line whose name was clicked
 		kHelp,         // the help panel: which page is the target's number
 	};
 
@@ -276,7 +279,8 @@ namespace ChatHudRules
 
 	// The menu a right click on a player's name opens: over the talk, where a trade request shows.
 	// a_admin: our player is a server admin, whose menu can also take the player's lines out of everyone's chat.
-	[[nodiscard]] inline Ask MenuAsk(const std::string& a_name, std::uint32_t a_player, bool a_admin = false)
+	// a_line: the line whose name was clicked has a number, so the admin's menu can take out that line alone too.
+	[[nodiscard]] inline Ask MenuAsk(const std::string& a_name, std::uint32_t a_player, bool a_admin = false, bool a_line = false)
 	{
 		Ask ask;
 		ask.text = PlayersHudRules::Cut(a_name);
@@ -289,6 +293,9 @@ namespace ChatHudRules
 			ask.clicks.insert(ask.clicks.end() - 1, a_click);
 		};
 		add("chat.menu_report", Click::kReport);
+		if (a_admin && a_line) {
+			add("chat.menu_delete_line", Click::kDeleteLine);
+		}
 		if (a_admin) {
 			add("chat.menu_delete", Click::kDelete);
 		}
@@ -465,6 +472,7 @@ namespace ChatHudRules
 				line.stamp = Clean(entry->stamp).substr(0, 8);
 			}
 			line.mention = entry->mention && !entry->self && !entry->server;
+			line.key = line.trade != 0 ? entry->key : 0;
 			// A line fades out over the last of its time (never while the box is open) and slides in as it comes, both
 			// in a few steps: the box is drawn again only when a step changes.
 			if (!a_typed && entry->age > measures.showFor - FADE) {
@@ -671,13 +679,14 @@ namespace ChatHudRules
 		double        bottom = 0.0;
 		Click         click = Click::kNone;
 		std::uint32_t player = 0;  // kTrade: whom
+		std::uint32_t line = 0;    // a name in the talk: its line's number
 	};
 
 	// A name in the talk: its first row, as wide as the name (a little more, to be easy to hit).
-	[[nodiscard]] inline Target NameTarget(double a_lineTop, double a_nameWidth, std::uint32_t a_player, double a_rowHeight = ROW_HEIGHT)
+	[[nodiscard]] inline Target NameTarget(double a_lineTop, double a_nameWidth, std::uint32_t a_player, double a_rowHeight = ROW_HEIGHT, std::uint32_t a_line = 0)
 	{
 		const auto left = ACCENT + PAD_X;
-		return { left - 4.0, a_lineTop, left + a_nameWidth + 4.0, a_lineTop + a_rowHeight + 3.0, Click::kTrade, a_player };
+		return { left - 4.0, a_lineTop, left + a_nameWidth + 4.0, a_lineTop + a_rowHeight + 3.0, Click::kTrade, a_player, a_line };
 	}
 
 	// The request's buttons, left to right: where each starts and how wide it is, from the width of its text. One
@@ -717,6 +726,7 @@ namespace ChatHudRules
 	{
 		Click         click = Click::kNone;
 		std::uint32_t player = 0;
+		std::uint32_t line = 0;  // a name in the talk: its line's number
 	};
 
 	[[nodiscard]] inline Hit HitTest(const std::vector<Target>& a_targets, PlayersHudRules::Stage a_stage, const PlayersHudRules::Spot& a_spot, double a_u, double a_v)
@@ -731,7 +741,7 @@ namespace ChatHudRules
 		const auto y = (a_stage.top + a_v * (a_stage.bottom - a_stage.top) - a_spot.y) / a_spot.scale;
 		for (const auto& target : a_targets) {
 			if (x >= target.left && x < target.right && y >= target.top && y < target.bottom) {
-				return { target.click, target.player };
+				return { target.click, target.player, target.line };
 			}
 		}
 		return {};

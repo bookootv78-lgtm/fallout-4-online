@@ -6616,7 +6616,16 @@ void Server::Run()
 			return out;
 		}
 		if (a_what == "del") {
-			// Their lines go out of everyone's chat box (their own too).
+			// Their lines go out of everyone's chat box (their own too): all of them, or the one the admin's menu named.
+			const auto line = ChatModeration::DelLine(about->rest);
+			if (!line) {
+				return { { a_caller.id, "!del <n>: all their lines. One line is taken out from its name's menu in the chat box." } };
+			}
+			if (*line != 0) {
+				broadcast(Protocol::Encode(Protocol::ChatLineGone{ target->id, *line }), true, 0);
+				log(std::format("server: an admin (player {}) took one line of player {}'s out of chat", a_caller.id, target->id));
+				return { { a_caller.id, std::format("That line of {}'s is gone from everyone's chat.", name) } };
+			}
 			broadcast(Protocol::Encode(Protocol::ChatWho{ target->id }, Protocol::MessageType::kChatRemove), true, 0);
 			log(std::format("server: an admin (player {}) took player {}'s lines out of chat", a_caller.id, target->id));
 			return { { a_caller.id, std::format("{}'s lines are gone from everyone's chat.", name) } };

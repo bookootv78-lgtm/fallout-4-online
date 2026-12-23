@@ -14,6 +14,7 @@
 #include "Config.h"
 #include "PartyInvite.h"
 #include "ChatEvents.h"
+#include "ChatModeration.h"
 #include "Text.h"
 
 #include <map>
@@ -46,6 +47,7 @@ namespace Online
 			bool              action = false;
 			ChatChannels::Channel channel = ChatChannels::Channel::kAll;
 			std::string       to;
+			std::uint32_t     key = 0;  // ChatModeration::LineKey of the text as the server sent it
 		};
 		std::deque<Kept>                       entries;  // the same lines, for the chat box on the HUD
 		ChatChannels::Channel                  sendChannel = ChatChannels::Channel::kAll;  // the chat box's open tab
@@ -564,6 +566,19 @@ namespace Online
 		++serial;
 	}
 
+	void ApplyRemoveLine(const Protocol::ChatLineGone& a_gone)
+	{
+		for (std::size_t i = entries.size(); i-- > 0;) {
+			if (entries[i].player == a_gone.playerId && entries[i].key == a_gone.line) {
+				entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(i));
+				if (i < chat.size()) {
+					chat.erase(chat.begin() + static_cast<std::ptrdiff_t>(i));
+				}
+			}
+		}
+		++serial;
+	}
+
 	void Typing()
 	{
 		const auto now = Clock::now();
@@ -654,7 +669,7 @@ namespace Online
 		chat.push_back(line);
 		LogChat(label.substr(0, label.size() - 1), a_line.text);
 		const bool mention = friendNews || (!server && !self && !whisper && ChatNotices::Mentions(a_line.text, Session::OwnName()));
-		entries.push_back({ who, a_line.text, server, Clock::now(), a_line.playerId, mention, false, channel, to });
+		entries.push_back({ who, a_line.text, server, Clock::now(), a_line.playerId, mention, false, channel, to, ChatModeration::LineKey(a_line.text) });
 		while (chat.size() > CHAT_KEPT) {
 			chat.pop_front();
 			entries.pop_front();
@@ -707,7 +722,7 @@ namespace Online
 		LogChat(action ? "* " + who : who, text);
 		const bool mention = !server && !self && ChatNotices::Mentions(text, Session::OwnName());
 		entries.push_back({ who, text, server, Clock::now(), a_line.playerId, mention, action.has_value(),
-			news != ChatEvents::Kind::kNone ? ChatChannels::Channel::kEvent : ChatChannels::Channel::kAll });
+			news != ChatEvents::Kind::kNone ? ChatChannels::Channel::kEvent : ChatChannels::Channel::kAll, {}, ChatModeration::LineKey(a_line.text) });
 		while (chat.size() > CHAT_KEPT) {
 			chat.pop_front();
 			entries.pop_front();
@@ -743,7 +758,7 @@ namespace Online
 		const auto             now = Clock::now();
 		std::vector<ChatEntry> list;
 		for (const auto& entry : entries) {
-			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention, entry.action, entry.channel, entry.to, entry.player != 0 ? BadgeOf(entry.player) : ChatBadges::Badge{} });
+			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention, entry.action, entry.channel, entry.to, entry.player != 0 ? BadgeOf(entry.player) : ChatBadges::Badge{}, entry.key });
 		}
 		return list;
 	}
