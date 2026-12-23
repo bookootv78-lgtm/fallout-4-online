@@ -12,6 +12,8 @@
 //           [--marker REFHEX]  (reports discovering this map marker once welcomed)
 //           [--talk REFHEX]  (claims this NPC as if talking to it, every 2 s)
 //           [--say REFHEX]  (reports a line said by this NPC every 3 s; 0 = the bot itself)
+//           [--lines-file FILE]  (a bot player's own lines: each line added to FILE while the bot runs is said, a recorded
+//                                 line named by plugin or plain words to type: common/BotLines.h)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
 //           [--identity HEX]  (sent in Hello; the server gives the same identity the same player ID again)
 //           [--npc-slow 1]  (with --own: the NPC sends 10 states a second, like one far from every player, instead of 20)
@@ -40,11 +42,13 @@
 // before --seconds ran out.
 
 #include "BotFollow.h"
+#include "BotLines.h"
 #include "JoinProof.h"
 #include "Net.h"
 #include "Protocol.h"
 #include "SessionFile.h"
 
+#include <deque>
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -148,6 +152,7 @@ int main(int argc, char* argv[])
 	std::uint32_t talkRef = 0;        // keeps trying to take this NPC over as if talking to it (every 2 s)
 	std::optional<std::uint32_t> sayRef;  // reports a line said by this NPC (0 = the bot) every 3 s
 	int           linesSaid = 0;
+	std::string   linesFile;           // --lines-file: what is added to it is said (common/BotLines.h)
 	Protocol::PlayerHit hitPlayer;    // tell this player an NPC hit them (playerId 0 = none)
 	bool          hitSent = false;    // ... once they are in the game
 	std::uint32_t actorStatesSeen = 0;
@@ -179,6 +184,10 @@ int main(int argc, char* argv[])
 	int           worldStates = 0;
 	std::string   followName;          // --follow: the player to stay with ("any": the first one heard)
 	bool          placed = false;      // --x or --y given: with --follow, the bot starts there and not beside them
+	FormIds::Table  sessionTable;      // the session's plugin table (kPluginTable): --lines-file numbers its forms by it
+	bool            linesStarted = false;
+	std::streamoff  linesRead = 0;     // how much of --lines-file has been read
+	std::deque<BotLines::Entry> linesWaiting;  // read and not yet said
 	std::uint16_t statusLevel = 7;
 	std::uint64_t character = 0;       // PlayerStatus::character
 	std::vector<std::string> plugins;  // Hello::plugins (--plugins-file)
@@ -319,6 +328,9 @@ int main(int argc, char* argv[])
 			const auto from = colon != std::string_view::npos ? value.find(':', colon + 1) : std::string_view::npos;
 			ok = colon != std::string_view::npos && flood != Flood::kNone && ParseNumber(value.substr(colon + 1, from == std::string_view::npos ? std::string_view::npos : from - colon - 1), floodCount) &&
 			     (from == std::string_view::npos || ParseNumber(value.substr(from + 1), floodFrom, 16));
+		} else if (key == "--lines-file") {
+			linesFile = std::string(value);
+			ok = !linesFile.empty();
 		} else if (key == "--follow") {
 			followName = value;
 			ok = !followName.empty();
@@ -490,6 +502,13 @@ int main(int argc, char* argv[])
 								std::cout << "reporting " << std::hex << foundDeadRef << std::dec << " found dead\n";
 								Net::Send(peer, Protocol::Encode(Protocol::ActorDeath{ .refId = foundDeadRef, .foundDead = true }, Protocol::MessageType::kReportDeath), true);
 							}
+						}
+						break;
+					case Protocol::MessageType::kPluginTable:
+						// The session's numbering of every form: --lines-file names its lines' forms by it.
+						if (const auto msg = Protocol::DecodePluginTable(data)) {
+							sessionTable = FormIds::Table::Of(msg->plugins);
+							std::cout << "plugin table: " << sessionTable.Size() << " plugins" << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kReject:
@@ -791,6 +810,41 @@ int main(int argc, char* argv[])
 			}
 			if (shootWeapon) {
 				state.flags |= Protocol::kWeaponDrawn;
+			}
+			// --lines-file: what was added since the last look, a whole line at a time (one being written is left for the next).
+			if (!linesFile.empty() && sequence % 6 == 3) {
+				if (std::ifstream file{ linesFile, std::ios::binary }) {
+					file.seekg(0, std::ios::end);
+					const auto size = static_cast<std::streamoff>(file.tellg());
+					if (!linesStarted || size < linesRead) {
+						// The first look, or a file written anew: only what comes after this is said.
+						linesStarted = true;
+						linesRead = size;
+					} else if (size > linesRead) {
+						std::string added(static_cast<std::size_t>(size - linesRead), '\0');
+						file.seekg(linesRead);
+						file.read(added.data(), static_cast<std::streamsize>(added.size()));
+						const auto whole = added.rfind('\n');
+						if (file && whole != std::string::npos) {
+							linesRead += static_cast<std::streamoff>(whole + 1);
+							std::string_view rest{ added.data(), whole + 1 };
+							while (!rest.empty()) {
+								const auto end = rest.find('\n');
+								if (const auto entry = BotLines::Parse(rest.substr(0, end))) {
+									linesWaiting.push_back(*entry);
+								}
+								rest.remove_prefix(end + 1);
+							}
+						}
+					}
+				}
+			}
+			// One line every half second: the server takes one each quarter second from a player and drops what comes sooner.
+			if (!linesWaiting.empty() && sequence % 15 == 7) {
+				const auto line = BotLines::ToLine(linesWaiting.front(), sessionTable);
+				linesWaiting.pop_front();
+				Net::Send(peer, Protocol::Encode(line, Protocol::MessageType::kReportLine), true);
+				std::cout << "said: " << (line.info ? "recorded" : "typed") << " '" << line.text << "'" << std::endl;
 			}
 			if (sayRef && sequence % 90 == 5) {
 				const auto text = std::format("Test line {} - can you hear me?", ++linesSaid);
