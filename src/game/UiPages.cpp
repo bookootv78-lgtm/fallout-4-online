@@ -41,6 +41,7 @@ __declspec(dllimport) int __stdcall CloseClipboard();
 __declspec(dllimport) void* __stdcall GetClipboardData(unsigned int a_format);
 __declspec(dllimport) void* __stdcall GlobalLock(void* a_memory);
 __declspec(dllimport) int __stdcall GlobalUnlock(void* a_memory);
+__declspec(dllimport) short __stdcall GetAsyncKeyState(int a_key);  // Shift held with the chat key
 __declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int a_page, unsigned long a_flags, const wchar_t* a_wide, int a_wideLength, char* a_out, int a_outLength, const char* a_default, int* a_usedDefault);
 }
 
@@ -1904,7 +1905,8 @@ namespace UiPages
 			return;
 		}
 		// Shift + the chat key: the talk hides, or shows again.
-		if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 && ChatHud::Working() && Session::GetStatus().link == Session::Status::Link::kJoined) {
+		constexpr int SHIFT_KEY = 0x10;  // VK_SHIFT, as Windows names it
+		if ((GetAsyncKeyState(SHIFT_KEY) & 0x8000) != 0 && ChatHud::Working() && Session::GetStatus().link == Session::Status::Link::kJoined) {
 			ChatHud::ToggleHidden();
 			return;
 		}
