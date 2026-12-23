@@ -6,6 +6,7 @@ on a PC that has the game, and prints a small table: the place `coc DiamondCityO
 every player: src/game/AltStart.cpp), and places around it joined by straight walks that stay on the game's navmesh.
 
     python marketwalk.py "C:\\...\\Fallout 4\\Data\\Fallout4.esm" [--out market-walk.json]
+    python marketwalk.py --header market-walk.json > common/MarketWalkTable.h     (needs no game: the table as C++)
 
 Nothing of the game's data is copied but those few coordinates. Read only: the master file is never written.
 """
@@ -328,10 +329,47 @@ def build(master):
     }
 
 
+def header(table):
+    lines = [
+        "#pragma once",
+        "",
+        '#include "MarketWalk.h"',
+        "",
+        "#include <array>",
+        "",
+        "// Made by tools/marketwalk.py from the game's master file (Fallout4.esm): do not edit by hand.",
+        "// The start: " + table["start_from"] + ", cell DiamondCityOrigin (" + table["cell"] + "). The places and walks lie on the",
+        "// navmesh of worldspace " + table["world"] + ": " + str(table["triangles_reached"]) + " of its " + str(table["triangles"]) + " triangles are one ground with the start.",
+        "namespace MarketWalk",
+        "{",
+        "\tinline constexpr std::array<Place, %d> DIAMOND_CITY_PLACES{ {" % len(table["nodes"]),
+    ]
+    for n in table["nodes"]:
+        lines.append("\t\t{ %d.0f, %d.0f, %d.0f }," % tuple(n))
+    lines += ["\t} };", "", "\tinline constexpr std::array<Walk, %d> DIAMOND_CITY_WALKS{ {" % len(table["edges"])]
+    for at in range(0, len(table["edges"]), 10):
+        lines.append("\t\t" + " ".join("{ %d, %d }," % tuple(e) for e in table["edges"][at:at + 10]))
+    lines += [
+        "\t} };",
+        "",
+        "\t[[nodiscard]] inline const Table& DiamondCity()",
+        "\t{",
+        "\t\tstatic const Table table{ 0x%s, %sf, DIAMOND_CITY_PLACES, DIAMOND_CITY_WALKS };" % (table["world"], repr(round(float(table["start_heading"]), 4))),
+        "\t\treturn table;",
+        "\t}",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
         return 2
+    if argv[1] == "--header":
+        with open(argv[2], encoding="ascii") as f:
+            sys.stdout.write(header(json.load(f)))
+        return 0
     table = build(read_master(argv[1]))
     text = json.dumps(table, separators=(",", ":"))
     if "--out" in argv:

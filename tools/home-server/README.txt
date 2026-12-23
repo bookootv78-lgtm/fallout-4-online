@@ -68,8 +68,9 @@ BOT PLAYERS: programs that join as players and stay with one (no game needed, al
   a place of its own beside --max-players, which counts people only. Close its window to make it leave.
 - An AI player is a bot player whose words a program decides:
       start-ai-player.cmd Darlene B0700000000000A1 heard.jsonl says.txt [dislikes.txt]
-  It stands outside Diamond City, writes what it hears to the first file (a JSON object a line), and says each line
-  added to the second: plain words are typed in the text chat, and a recorded line of a voiced mod
+  It starts where every player starts, in Diamond City's market, and strolls around it (it never leaves). If the
+  program says nothing 8 seconds after a player greets or names it, it answers by itself. It writes what it hears
+  to the first file (a JSON object a line), and says each line added to the second: plain words are typed in the text chat, and a recorded line of a voiced mod
   (tools/linecatalog.py lists a mod's) is said aloud to whoever is near. It takes a party invitation unless the
   third file says it dislikes who asks (name|-1 a line).
 - Shown as a mod's character: players see a bot player as a settler unless you vouch for another look. Put the NPC in
