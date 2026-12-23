@@ -2,8 +2,7 @@
 
 Fallout 4 Online is a fork of F4Multiplayer by Jolley71717 (GPL-3.0).
 
-Upstream: https://github.com/Jolley71717/F4Multiplayer, merged up to commit 345b2b476d (version 0.32.0, released
-2026-12-16). The fork first branched from commit 754ae482697b25498eea232753e0e80939e02270 (version 0.29.9).
+Upstream: https://github.com/Jolley71717/F4Multiplayer, merged up to tag v0.34.1 (version 0.34.1). The fork first branched from commit 754ae482697b25498eea232753e0e80939e02270 (version 0.29.9).
 
 **This is a modified version.** Fallout 4 Online changed the files listed below, starting with v0.2.0. Everything
 else is the upstream source as of the commit it was last merged up to. All of the original LICENSE (GPL-3.0), EXCEPTIONS and credit files
@@ -127,3 +126,13 @@ resolved in src/game/MapShare.cpp (a friend's discovery still never opens fast t
 src/game/Party.cpp, src/game/UiSettingsRows.h, src/net/Session.cpp and tests/SessionRulesTests.cpp. Fallout 4
 Online's own message types in common/Protocol.h moved to 236 and up, since 0.32.0 uses 203 and 204. The protocol
 version is now 0.32.0, which does not join 0.31 or older.
+
+## Upstream F4Multiplayer 0.34.1 merged (after Fallout 4 Online v0.4.9)
+
+F4Multiplayer 0.32.1, 0.33.0, 0.34.0 and 0.34.1, by Jolley71717 and F4Multiplayer's contributors (GPL-3.0), were
+merged in: the voice chat settings page, mic test and talk icon (contributed to F4Multiplayer by one of its players);
+shared Automatron robots, Contraptions Workshop machines, power armor entry and frames; built switches, generators,
+doors and artillery that work for everyone; quest fixes for players frozen or killed by another player's quest
+scene; and many sync fixes. Every fork feature is kept. Conflicts were resolved in src/net/Session.cpp,
+tests/ProtocolSamples.h and tests/UiSettingsRowsTests.cpp. The protocol version is now 0.34.1, which joins 0.34.0
+but not 0.33 or older.

@@ -18,8 +18,8 @@ end
 
 -- set project constants
 set_project("F4Multiplayer")
-set_version("0.32.0")
-add_defines('F4MP_VERSION="0.32.0"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
+set_version("0.34.1")
+add_defines('F4MP_VERSION="0.34.1"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -177,6 +177,21 @@ target("F4Multiplayer")
     add_rules("utils.bin2c", { extensions = { ".ini" } })
     add_files("dist/F4Multiplayer.ini")
     add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32", "advapi32")  -- advapi32: GetUserNameW (BugReport.cpp)
+    -- Windows version resource: ours (src/F4Multiplayer.rc.in) in place of the one CommonLib's plugin rule adds, which
+    -- writes the version with ".0" added to set_version's. The rule's on_config has run by now: drop its .rc, add ours.
+    on_config(function (target)
+        local function without(name, values)
+            local kept = {}
+            for _, value in ipairs(table.wrap(values)) do
+                if path.filename(value) ~= name then table.insert(kept, value) end
+            end
+            return kept
+        end
+        target:set("configfiles", table.unpack(without("commonlib-plugin.rc.in", target:get("configfiles"))))
+        target:set("files", table.unpack(without("commonlib-plugin.rc", target:get("files"))))
+        target:add("configfiles", path.join(os.projectdir(), "src/F4Multiplayer.rc.in"))
+        target:add("files", path.join(target:configdir(), "F4Multiplayer.rc"))
+    end)
     if tracy then
         add_deps("TracyClient")
         add_defines("F4MP_TRACY")
@@ -190,6 +205,13 @@ target("F4MPServer")
     analyze()
     werror()
     add_files("server/**.cpp")
+    -- Windows version resource (server/F4MPServer.rc.in): the same product name and version as the plugin's
+    if is_plat("windows") then
+        add_rules("win.sdk.resource")
+        set_configdir("$(builddir)/config/F4MPServer")
+        add_configfiles("server/F4MPServer.rc.in")
+        add_files("$(builddir)/config/F4MPServer/F4MPServer.rc")
+    end
 
 -- fake player for testing without a second copy of the game
 target("F4MPBot")

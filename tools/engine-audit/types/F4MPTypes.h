@@ -328,4 +328,89 @@ namespace RE
 	static_assert(offsetof(CombatController_F4MP, group) == 0x40);
 	static_assert(offsetof(CombatController_F4MP, attacker) == 0x68);
 	static_assert(sizeof(CombatController_F4MP) == 0x190);
+
+	// Overlays BSScript::ObjectTypeInfo::NamedStateInfo, a script type's named state: CommonLibF4 cuts the offset of its
+	// functions to 9 bits, and the game's lookup (+20EEDE0, ID 2314534; +20EEC90, ID 2314533) takes the whole rest of the
+	// word. Plugin: src/game/BaseScripts.cpp.
+	struct NamedStateInfo_F4MP
+	{
+		void*         name;                  // 00 BSFixedString (+20F45E0, ID 2314582: the states are sorted by it, case ignored)
+		std::uint32_t functionCount: 9;      // 08
+		std::uint32_t functionOffset: 23;    // 08:09 bytes from this state to its functions (an IFunction* each)
+		std::uint32_t pad0C;                 // 0C
+	};
+	static_assert(offsetof(NamedStateInfo_F4MP, pad0C) == 0x0C);
+	static_assert(sizeof(NamedStateInfo_F4MP) == 0x10);
+
+	// ActorCause, the counted structure that names who a projectile or an explosion is for (Projectile::actorCause +1A0,
+	// Explosion::actorCause +5A0; a reference's own through ExtraActorCause, read by TESObjectREFR's GetActorCause, slot
+	// 102, +562C60, ID 2202634). No RTTI, and CommonLibF4 only declares the class, so the entry has a name of ours.
+	// Projectile::Launch (+E421E0, ID 2236958) gives the projectile its shooter's, or makes one of an actor shooter with
+	// none. Plugin: src/game/InertShot.h (ActorCauseLayout).
+	struct ActorCause_F4MP
+	{
+		std::uint32_t actor;     // 00 the actor's handle: its constructor (+6F7DB0, ID 2209667) writes the actor's, or the null handle
+		float         at[3];     // 04 the actor's data.location (actor +D0) when made (+6F7DB0)
+		std::uint32_t serial;    // 10 the next value of a global counter (+6F7DB0)
+		std::uint32_t refCount;  // 14 the count: its release (+6F7F80, ID 2209669) takes one off and frees it at none
+	};
+	static_assert(offsetof(ActorCause_F4MP, actor) == 0x00);
+	static_assert(offsetof(ActorCause_F4MP, at) == 0x04);
+	static_assert(offsetof(ActorCause_F4MP, serial) == 0x10);
+	static_assert(offsetof(ActorCause_F4MP, refCount) == 0x14);
+	// The size: Projectile::Launch allocates 0x18 bytes for the one it makes (+E421E0).
+	static_assert(sizeof(ActorCause_F4MP) == 0x18);
+
+	// MovementPlannerAgentWarp (RTTI, vtables +2570CF8 and its IMovementSetWarp part +2570CB8 at 0x20): an actor's warp after
+	// failed paths. 200 bytes: allocated so by its factory (+DD58B0, ID 2234673). Equipment.cpp's NoPathFailureWarp sets
+	// noFailureWarp through the IMovementSetWarp part (+0xA1 from it). For reading only.
+	struct MovementPlannerAgentWarp_F4MP
+	{
+		std::byte      pad00[0x20];    // 00
+		std::uintptr_t setWarpVtable;  // 20 IMovementSetWarp: the part the controller's interface query hands out (+DD5DC0, ID 2234681 registers it)
+		std::byte      pad28[0x68];    // 28
+		Actor*         actor;          // 90 set from the controller's actor handle as the agent is attached (+DD5E30, ID 2234683)
+		std::byte      pad98[0x29];    // 98
+		bool           noFailureWarp;  // C1 the actor has NoPathFailureWarping_DO's keyword (+DD5E30); read by the failure count (+DD68B0, ID 2234690)
+		std::byte      padC2[0x06];    // C2
+	};
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, setWarpVtable) == 0x20);
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, actor) == 0x90);
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, noFailureWarp) == 0xC1);
+	static_assert(sizeof(MovementPlannerAgentWarp_F4MP) == 0xC8);
+
+	// Bits of Projectile::flags (0x260, a plain std::uint64_t in CommonLibF4). Only the two the HUD's mine and grenade
+	// warning tests (+9C51C0, ID 2220413). Plugin: src/game/TrapRules.h (MINE_TURNED_OFF, MINE_KILLED).
+	enum ProjectileFlags_F4MP : std::uint64_t
+	{
+		kProjectileTurnedOff = 0x200,      // set by TurnOff (vtable slot 0xD7, +E471F0, ID 2237010); cleared by +E45860 (ID 2236984)
+		kProjectileKilled = 0x2000000,     // set by the kill (+E43740, ID 2236961), which returns at once when it is set already
+	};
+	static_assert(sizeof(ProjectileFlags_F4MP) == 8);
+
+	// Overlays BSInputEnableManager, what is on and off for the player's input. CommonLibF4's class names the same fields, but
+	// compiles with everything from +110 to +12F 4 bytes too low (an empty singleton base, then members that need only
+	// 4-byte alignment). Plugin: src/game/InputLayersLayout.h.
+	struct BSInputEnableManager_F4MP
+	{
+		std::byte     pad000[0x110];     // 000
+		std::uint32_t cacheLockOwner;    // 110 the masks' lock: a thread id (+1668C20, ID 2268248, takes it and tests the masks)
+		std::uint32_t cacheLockCount;    // 114
+		std::uint32_t cachedUserEvents;  // 118 the layers in use ANDed together (+166AB60, ID 2268269)
+		std::uint32_t cachedOtherEvents;  // 11C the same (+166AB60)
+		std::uint32_t forcedUserEvents;  // 120 set and cleared by +1668E20 (ID 2268250); wins over the layers (+1668C20)
+		std::uint32_t forcedOtherEvents;  // 124 set and cleared by +1668F20 (ID 2268251)
+		std::uint32_t layerLockOwner;    // 128 the layers' lock (+166A510, ID 2268262), taken before the masks' (+166AFE0, ID 2268274)
+		std::uint32_t layerLockCount;    // 12C
+		std::byte     pad130[0x50];      // 130 the layers' masks, their holders (+148), their names (+160): right in CommonLibF4
+	};
+	static_assert(offsetof(BSInputEnableManager_F4MP, cacheLockOwner) == 0x110);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cacheLockCount) == 0x114);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cachedUserEvents) == 0x118);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cachedOtherEvents) == 0x11C);
+	static_assert(offsetof(BSInputEnableManager_F4MP, forcedUserEvents) == 0x120);
+	static_assert(offsetof(BSInputEnableManager_F4MP, forcedOtherEvents) == 0x124);
+	static_assert(offsetof(BSInputEnableManager_F4MP, layerLockOwner) == 0x128);
+	static_assert(offsetof(BSInputEnableManager_F4MP, layerLockCount) == 0x12C);
+	static_assert(sizeof(BSInputEnableManager_F4MP) == 0x180);
 }

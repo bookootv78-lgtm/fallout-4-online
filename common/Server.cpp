@@ -14,6 +14,7 @@
 #include "JoinProof.h"
 #include "WelcomeGate.h"
 #include "NpcHealths.h"
+#include "TakeoverWord.h"
 #include "Name.h"
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
@@ -409,6 +410,7 @@ namespace
 		// answered closed and their moves at storage another game keeps refused.
 		std::uint32_t              worldAsked = 0;
 		bool                       storageSettled = true;
+		std::uint32_t              containersHeard = 0;  // their kReportContainer messages read since their last hello (Protocol::BuiltContents::heard)
 		// A hello that came when their budget had no world state for it (a game rejoining over and over):
 		// handled when it refills, so each hello's welcome (who runs which NPC, what's built) is paid for too.
 		std::vector<std::uint8_t>  waitingHello;
@@ -765,7 +767,8 @@ void Server::Run()
 	// again from the table when a session is read.
 	std::set<WorkshopStore::Key>                          builtHolders;
 	// What the session has in each of those pieces (common/BuiltStock.h): the most another player's take at a copy of one
-	// can be. Made again from the table when a session is read.
+	// can be, and what a piece machines moved things in holds. Made again from the table when a session is read, and from
+	// the file's own record of the latter.
 	BuiltStock                                            builtStock;
 	std::uint32_t                                         builtHoldersRefused = 0;     // moves at a built piece not numbered, refused (takeContainerChange)
 	std::uint32_t                                         builtHoldersUnanswered = 0;  // ...past the refusals' budget: not answered
@@ -822,6 +825,10 @@ void Server::Run()
 		bool                   granted = false;
 	};
 	std::unordered_map<std::uint32_t, Loan> loans;
+	// The pieces on each frame a game made and shares as a spawn (Protocol::FrameKit, 0.33.0), by spawn id: its owner's latest
+	// word, told to a joiner after the spawn. One whose spawn is gone is dropped as a joiner is welcomed and as a kit comes.
+	// Not saved, as spawns are not.
+	std::unordered_map<std::uint32_t, Protocol::FrameKit> frameKits;
 	std::unordered_map<std::uint32_t, Protocol::NpcEquipment> npcEquipment;  // each run NPC's gear (and its own mods and frame), from its owner
 	// The build each robot has in the session (its own mods: the first runner's, SessionBuilds.h), kept through releases and
 	// leaves, gone when it dies, never saved.
@@ -829,6 +836,8 @@ void Server::Run()
 	bool                buildsFullLogged = false;
 	std::unordered_set<std::uint64_t> buildsRefusedSaid;  // (NPC, player) whose different build was said once
 	NpcHealths::Book npcHealths;  // the health of each run NPC hurt here, from its runner: sent to a joiner and after a load
+	// The game each NPC was just taken over from: its report for a moment after goes to the new runner alone (TakeoverWord).
+	TakeoverWord::Book takeoverWords;
 	// What each NPC was rolled as (a leveled one's templates, a spawn's factions), from the first game to run it in its
 	// life here: the session's roll, which the others make theirs. playerId is that game's player. A later runner whose
 	// game still has its own roll (it could not make the session's) does not replace it, so nobody's NPC changes again
@@ -1011,6 +1020,10 @@ void Server::Run()
 				} else {
 					builtHolders.insert({ change.change.builder, change.change.container });
 				}
+			}
+			for (const auto& contents : saved->builtContents) {
+				builtStock.Restore(contents);  // (over what the numbered changes there add up to)
+				builtHolders.insert({ contents.builder, contents.refId });
 			}
 			for (std::size_t i = 0; i < saved->pickedUp.size(); ++i) {
 				pickedUp.emplace(saved->pickedUp[i], i < saved->pickers.size() ? saved->pickers[i] : 0);
@@ -1275,6 +1288,11 @@ void Server::Run()
 			snapshot.rollLives.push_back({ ref, lives });
 		}
 		std::ranges::sort(snapshot.rollLives, {}, &Protocol::RollLife::refId);
+		for (const auto& piece : builtStock.Summed()) {
+			for (auto& contents : builtStock.Packets(piece, piece.first, static_cast<std::uint32_t>(containerChanges.size()))) {
+				snapshot.builtContents.push_back(std::move(contents));
+			}
+		}
 		snapshot.npcLevel = sessionLevel;
 		snapshot.legendaryMult = sessionLegendary;
 		snapshot.plugins = sessionTable;
@@ -1324,12 +1342,14 @@ void Server::Run()
 		spawns.clear();
 		spawnOrder.clear();
 		loans.clear();
+		frameKits.clear();
 		npcEquipment.clear();
 		npcSpots.clear();
 		npcBuilds.Clear();
 		buildsFullLogged = false;
 		buildsRefusedSaid.clear();
 		npcHealths.Clear();
+		takeoverWords.Clear();
 		npcIdentities.clear();
 		vendorOwn.clear();
 		rollsFullLogged = false;
@@ -1679,10 +1699,13 @@ void Server::Run()
 	};
 	// A numbered change as a_to's game is told it: a built holder's key as WorkshopStore::BuilderFor names it to them (their
 	// own piece in the world they play as their own player id). Anything else as it is.
+	const auto builderFor = [&](const WorkshopStore::Key& a_key, const Player& a_to) {
+		return workshop.BuilderFor(a_key, a_to.id, a_to.characterKnown ? drops.CharacterOf(a_to.id) : 0);
+	};
 	const auto containerChangeFor = [&](const Protocol::IndexedContainerChange& a_change, const Player& a_to) {
 		auto out = a_change;
 		if (Protocol::IsBuiltHolder(out.change)) {
-			out.change.builder = workshop.BuilderFor({ out.change.builder, out.change.container }, a_to.id, a_to.characterKnown ? drops.CharacterOf(a_to.id) : 0);
+			out.change.builder = builderFor({ out.change.builder, out.change.container }, a_to);
 		}
 		return out;
 	};
@@ -1814,6 +1837,17 @@ void Server::Run()
 			send(a_to, Protocol::Encode(world), true);
 			offset += Protocol::WORLD_STATE_CHUNK;
 		} while (offset < longest);
+		// What the pieces machines moved things in hold: the changes above don't add up to it (BuiltStock). To their builder's
+		// game too, which finds out whether its own piece holds less (LootSync's Overtold).
+		if (receiver != players.end()) {
+			for (const auto& piece : builtStock.Summed()) {
+				if (const auto builder = builderFor(piece, receiver->second); builder != Protocol::BUILT_ELSEWHERE) {
+					for (const auto& contents : builtStock.Packets(piece, builder, static_cast<std::uint32_t>(containerChanges.size()), receiver->second.containersHeard)) {
+						send(a_to, Protocol::Encode(contents), true);
+					}
+				}
+			}
+		}
 		// Wrecks as they are, with nobody named: the receiver sets none of them off.
 		Protocol::Destructions wrecks;
 		for (const auto& [id, destruction] : destructions) {
@@ -2882,6 +2916,13 @@ void Server::Run()
 		for (const auto* spawn : held) {
 			send(a_player.key, Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true);
 		}
+		// ... and the pieces on the frames among them (0.33.0), after their spawns, so the newcomer's copies show the suits.
+		std::erase_if(frameKits, [&](const auto& a_entry) { return !spawns.contains(a_entry.first); });
+		for (const auto& [ref, kit] : frameKits) {
+			if (kit.playerId != a_player.id) {
+				send(a_player.key, Protocol::Encode(kit, Protocol::MessageType::kFrameKit), true);
+			}
+		}
 		// ... and the frames of those lent out now: the newcomer hides its copy of each while its borrower wears it.
 		for (const auto& [ref, loan] : loans) {
 			if (loan.granted) {
@@ -3086,6 +3127,8 @@ void Server::Run()
 	std::size_t       droppedDeaths = 0;  // since the last line about them
 	Clock::time_point staleHealthLogged{};
 	std::size_t       staleHealthDropped = 0;  // health reports from a game that no longer runs the NPC, since the last line
+	Clock::time_point  takeoverWordLogged{};
+	std::size_t        takeoverWordsSent = 0;  // old runners' reports sent to the new runner, since the last line
 	Clock::time_point deadHealthLogged{};
 	std::size_t       deadHealthDropped = 0;  // health and damage reports for an NPC the session has dead, since the last line
 	Clock::time_point deadHitLogged{};
@@ -3728,9 +3771,23 @@ void Server::Run()
 		// any other game is from before it learnt who runs the NPC now: a takeover by a friend's hit, granted while the
 		// game that had run it sent its last report. Passed on, it set the new runner's NPC back to that older health,
 		// undoing the very hit that took it over (and the runner then shared that as where it stood): the hit healed.
+		// Except the word of the game a takeover took it from, for a moment after (TakeoverWord): what it dealt since its
+		// last report reached nobody else, so it goes to the new runner alone, whose game only takes off what it says the
+		// NPC lost beyond its own reading (src/game/HandOverWord.h). Not kept for joiners, nor passed on to anyone else.
 		if (!spawn && owner != actorOwners.end() && owner->second.playerId != a_player.id) {
+			const auto now = Clock::now();
+			if (const auto key = takeoverWords.Forward(health->refId, a_player.id, owner->second.playerId, now) ? keyOfPlayer(owner->second.playerId) : 0; key != 0) {
+				++takeoverWordsSent;
+				if (now - takeoverWordLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+					takeoverWordLogged = now;
+					log(std::format("server: health of {:08X} from player {}, who ran it until it was taken over, sent to player {} alone ({:.3f}; {} since the last such line)",
+						health->refId, a_player.id, owner->second.playerId, health->health, std::exchange(takeoverWordsSent, 0)));
+				}
+				send(key, Protocol::Encode(*health, a_out), true);
+				return;
+			}
 			++staleHealthDropped;
-			if (const auto now = Clock::now(); now - staleHealthLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+			if (now - staleHealthLogged >= DROPPED_DEATH_LOG_INTERVAL) {
 				staleHealthLogged = now;
 				log(std::format("server: health of {:08X} from player {} not passed on: player {} runs it ({} since the last such line)", health->refId, a_player.id,
 					owner->second.playerId, std::exchange(staleHealthDropped, 0)));
@@ -3817,6 +3874,35 @@ void Server::Run()
 		}
 		routedDamage.erase(routed);
 		answerDamage(answer->playerId, out);
+	};
+
+	// Changes at the sender's own built containers that are never numbered (BuiltStock::Sum), their builders the session's
+	// keys: what each piece then has goes to every game but the sender's, which made them.
+	const auto sumBuilt = [&](const Player& a_player, std::span<const Protocol::ContainerChange> a_changes) {
+		std::map<WorkshopStore::Key, std::map<std::uint32_t, std::int32_t>> now;  // (an item changed twice: the last count)
+		for (const auto& change : a_changes) {
+			if (const auto has = builtStock.Sum(change)) {
+				now[{ change.builder, change.container }][change.item] = *has;
+			}
+		}
+		for (const auto& [piece, items] : now) {
+			builtHolders.insert(piece);  // a scrap of the piece empties it (builtGone)
+			touched();
+			Protocol::BuiltContents contents{ 0, piece.second, static_cast<std::uint32_t>(containerChanges.size()), false, 0, {} };
+			for (const auto& [item, count] : items) {
+				contents.items.push_back({ item, count });
+			}
+			for (const auto& [key, other] : players) {
+				if (other.id == a_player.id || !other.welcomed || other.worldStateOwed || !other.waitingHello.empty()) {
+					continue;  // (one owed the world state gets all of it with that)
+				}
+				contents.builder = builderFor(piece, other);
+				contents.heard = other.containersHeard;
+				if (contents.builder != Protocol::BUILT_ELSEWHERE) {
+					send(key, Protocol::Encode(contents), true);
+				}
+			}
+		}
 	};
 
 	// Container changes are numbered and echoed to their sender too, so every player knows exactly
@@ -3975,10 +4061,17 @@ void Server::Run()
 		default:
 			break;
 		}
-		if (!allowed || containerChanges.size() >= maxWorldEntries) {
-			if (checked || built) {
+		// The builder's own move at their own piece past the session's table or their share of it: it is made in the piece, and
+		// their game never needs it told back, so it is summed as a machine's is. A friend can't take what they took.
+		const auto notNumbered = [&] {
+			if (built && sent->builder == a_player.id) {
+				sumBuilt(a_player, std::span{ &*change, 1 });
+			} else if (checked || built) {
 				refuse(Protocol::StorageReason::kCantHold);
 			}
+		};
+		if (containerChanges.size() >= maxWorldEntries) {
+			notNumbered();
 			return;
 		}
 		// Their share of the session's table, by player ID (saved with the session) and by budget (this run).
@@ -3987,15 +4080,11 @@ void Server::Run()
 			if (!std::exchange(budgetOf(a_player).shareLogged[kContainers], true)) {
 				log(std::format("server: player {} has made {} container changes this session, their share; no more of theirs are kept", a_player.id, containersAuthored[a_player.id]));
 			}
-			if (checked || built) {
-				refuse(Protocol::StorageReason::kCantHold);
-			}
+			notNumbered();
 			return;
 		}
 		if (!withinShare(a_player, kContainers)) {
-			if (checked || built) {
-				refuse(Protocol::StorageReason::kCantHold);
-			}
+			notNumbered();
 			return;
 		}
 		++containersAuthored[a_player.id];
@@ -4027,6 +4116,28 @@ void Server::Run()
 
 	const auto handleContainer = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		takeContainerChange(a_player, a_player.welcomed ? Protocol::DecodeContainerChange(a_data) : std::nullopt, false);
+	};
+
+	// What the sender's machines moved in containers of their own (Protocol::MachineMoves). Never refused: past the event
+	// budget what came out is counted all the same (or a friend could take it again), and what went in is let go.
+	const auto handleMachineMoves = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed) {
+			return;
+		}
+		const bool allowed = allowEvent(a_player);
+		const auto moves = Protocol::DecodeMachineMoves(a_data);
+		if (!moves) {
+			return;
+		}
+		std::vector<Protocol::ContainerChange> changes;
+		for (const auto& move : moves->moves) {
+			Protocol::ContainerChange change{ move.refId, move.item, move.count, a_player.id };
+			change.builder = builtHolderKey(a_player, change);
+			if (change.builder != 0 && (allowed || change.count < 0)) {  // (0: the session keeps no such piece)
+				changes.push_back(change);
+			}
+		}
+		sumBuilt(a_player, changes);
 	};
 
 	// A built piece the session's loot named (builtHolders) leaves the session's building, whichever way: its builder's
@@ -4387,8 +4498,10 @@ void Server::Run()
 		}
 	};
 
+	// Not counted against the event budget, as a drop's reports aren't: the picker's game has the item already, so a report
+	// dropped here leaves it lying in everyone else's world too. A flood is held by the share and the table's own limit.
 	const auto handlePickup = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if (!allowEvent(a_player)) {
+		if (!a_player.welcomed) {
 			return;
 		}
 		auto pickup = Protocol::DecodeRefPickedUp(a_data);
@@ -4630,6 +4743,7 @@ void Server::Run()
 				if (it != actorOwners.end()) {
 					npcEquipment.erase(claim.refId);  // the old runner's gear report; the new one reports its own
 					noteRan(it->second.playerId, claim.refId, now);
+					takeoverWords.Granted(claim.refId, it->second.playerId, a_player.id, now);  // its last word goes to the new runner
 				}
 				actorOwners[claim.refId] = { a_player.id, reason, now };
 				changed.push_back({ claim.refId, a_player.id });
@@ -5397,6 +5511,14 @@ void Server::Run()
 			send(a_player.key, Protocol::Encode(answer), true);
 		} else if (companionBook.Dismiss(report->refId, a_player.id, changes)) {
 			log(std::format("server: player {} let {:08X} go", a_player.id, report->refId));
+			// Its game may run it still, but no longer as a companion. It is a plain runner now, so the next recruit's companion
+			// claim takes it over even when that claim comes before the recruit's report, and a friend's talk or hit may take it
+			// over as any NPC's. Kept as a companion's, it refused such an early claim, and NpcClaims::COMPANION_BACKOFF then held the
+			// new owner's game back from its companion for 15 s (the host's took Nick only after 5 s and more on the rig).
+			if (const auto ran = actorOwners.find(report->refId); ran != actorOwners.end() && ran->second.playerId == a_player.id &&
+				ran->second.reason == Protocol::ClaimReason::kCompanion) {
+				ran->second.reason = Protocol::ClaimReason::kUnowned;
+			}
 		}
 		tellCompanions(changes, report->recruited ? a_player.key : 0);  // a recruit's reporter had its answer; a dismissal's hears it free with everyone
 	};
@@ -5626,9 +5748,31 @@ void Server::Run()
 		}
 		spawns[spawn->refId] = *spawn;
 		spawnOrder[spawn->refId] = ++spawnsGranted;
+		frameKits.erase(spawn->refId);  // a kit an ended spawn under this id left is not this one's
 		actorOwners[spawn->refId] = { a_player.id, Protocol::ClaimReason::kUnowned, now };
 		broadcast(Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true, a_player.key);
 		sendOwners({ { spawn->refId, a_player.id } }, 0);
+	};
+
+	// The pieces on a frame the player's game made and shares as a spawn (Protocol::FrameKit, 0.33.0, src/game/FrameKit.h).
+	// Only the spawn's owner's word counts. It is kept with the spawn, for a joiner, and passed on to the others, reliably.
+	// A kit for a spawn that is not theirs (one that ended a moment ago, or anyone else's) is dropped.
+	const auto handleFrameKit = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto kit = Protocol::DecodeFrameKit(a_data);
+		if (!kit) {
+			return;
+		}
+		kit->playerId = a_player.id;
+		const auto spawn = spawns.find(kit->spawnId);
+		if (spawn == spawns.end() || spawn->second.playerId != a_player.id) {
+			return;
+		}
+		std::erase_if(frameKits, [&](const auto& a_entry) { return !spawns.contains(a_entry.first); });
+		frameKits[kit->spawnId] = *kit;
+		broadcast(Protocol::Encode(*kit, Protocol::MessageType::kFrameKit), true, a_player.key);
 	};
 
 	// A friend asks to borrow a frame another game shares as a spawn (src/game/FrameLoan.h). Passed on to the frame's owner
@@ -6039,6 +6183,22 @@ void Server::Run()
 		if (levelled) {
 			updateSessionLevel(0);
 		}
+	};
+
+	// A player's game starts a load (Protocol::Loading): passed on to the others as theirs, reliably, and kept nowhere. The
+	// kind and the state's number are the sender's own business (a wrong one holds only that sender's NPCs still, for
+	// LoadingNotice::LIMIT at most): not checked against the states this server has had, since the last state before the
+	// load can still be on its way here when the notice comes (states are unreliable, the notice is not).
+	const auto handleLoading = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto loading = Protocol::DecodeLoading(a_data);
+		if (!loading) {
+			return;
+		}
+		loading->playerId = a_player.id;
+		broadcast(Protocol::Encode(*loading, Protocol::MessageType::kPlayerLoading), true, a_player.key);
 	};
 
 	// The session's clock is the host's: the host's own game, else the player here longest.
@@ -6802,7 +6962,52 @@ void Server::Run()
 			return;
 		}
 		activation->playerId = a_player.id;
-		broadcast(Protocol::Encode(*activation, Protocol::MessageType::kActivation), true, a_player.key);
+		if (!Protocol::IsRuntimeRef(activation->refId)) {
+			broadcast(Protocol::Encode(*activation, Protocol::MessageType::kActivation), true, a_player.key);
+			return;
+		}
+		// A press on a copy of someone's built piece (src/game/BuiltUse.h), named by the key the session keeps the piece
+		// under: to the builder's game alone, which presses its own piece. Never one of the sender's own (their game uses
+		// it itself), one the session doesn't keep as built, or one of another world of the builder's (WorkshopStore::
+		// BuilderFor names it so to them: their game has nothing of it).
+		const auto key = activation->builder;
+		if (key == Protocol::BUILT_ELSEWHERE || WorkshopStore::PlayerOf(key) == a_player.id || !workshop.Built().contains({ key, activation->refId })) {
+			return;
+		}
+		Player* const builder = playerById(WorkshopStore::PlayerOf(key));
+		if (!builder || !builder->welcomed) {
+			return;
+		}
+		activation->builder = workshop.BuilderFor({ key, activation->refId }, builder->id, builder->characterKnown ? drops.CharacterOf(builder->id) : 0);
+		if (activation->builder != builder->id) {
+			return;
+		}
+		send(builder->key, Protocol::Encode(*activation, Protocol::MessageType::kActivation), true);
+	};
+
+	// The open state of a player's own switches and built doors: passed on as theirs, and not kept (their game sends all of
+	// them again when someone joins, and now and then). Their copies in each other game are set so (src/game/BuiltUse.h).
+	const auto handleBuiltStates = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto states = Protocol::DecodeBuiltStates(a_data);
+		if (!states) {
+			return;
+		}
+		relayOwnPieces(a_player, *states, Protocol::MessageType::kBuiltStates);
+	};
+
+	// The animation a player's own built machines were last given: passed on as theirs, and not kept, as their states are.
+	const auto handleBuiltAnims = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto anims = Protocol::DecodeBuiltAnims(a_data);
+		if (!anims) {
+			return;
+		}
+		relayOwnPieces(a_player, *anims, Protocol::MessageType::kBuiltAnims);
 	};
 
 	// A loose object in the player's hands (ObjectMovers: the first grab wins). Refused, they are told who holds it, so
@@ -7930,6 +8135,7 @@ void Server::Run()
 		}
 		switch (type) {
 		case MessageType::kHello:
+			a_player.containersHeard = 0;
 			// Waiting for the host's answer: their hello is kept, and says no more.
 			if (a_player.awaiting) {
 				break;
@@ -7975,6 +8181,7 @@ void Server::Run()
 			handleDamageAnswer(a_player, a_data);
 			break;
 		case MessageType::kReportContainer:
+			++a_player.containersHeard;
 			handleContainer(a_player, a_data);
 			break;
 		case MessageType::kReportStorage:
@@ -8058,6 +8265,15 @@ void Server::Run()
 		case MessageType::kReportWorkshopPower:
 			handleWorkshopPower(a_player, a_data);
 			break;
+		case MessageType::kReportBuiltStates:
+			handleBuiltStates(a_player, a_data);
+			break;
+		case MessageType::kReportMachineMoves:
+			handleMachineMoves(a_player, a_data);
+			break;
+		case MessageType::kReportBuiltAnims:
+			handleBuiltAnims(a_player, a_data);
+			break;
 		case MessageType::kReportWorkshopDamage:
 			handleWorkshopDamage(a_player, a_data);
 			break;
@@ -8106,6 +8322,9 @@ void Server::Run()
 		case MessageType::kReportStatus:
 			handleStatus(a_player, a_data);
 			break;
+		case MessageType::kReportLoading:
+			handleLoading(a_player, a_data);
+			break;
 		case MessageType::kReportTime:
 			handleTime(a_player, a_data);
 			break;
@@ -8147,6 +8366,9 @@ void Server::Run()
 			break;
 		case MessageType::kLendFrame:
 			handleLend(a_player, a_data);
+			break;
+		case MessageType::kReportFrameKit:
+			handleFrameKit(a_player, a_data);
 			break;
 		case MessageType::kReturnFrame:
 			handleReturn(a_player, a_data);

@@ -41,6 +41,9 @@ namespace StageRules
 	// spells, the objective that tracks them): never set from a friend's, as a payment isn't. The same bit as kPays (the
 	// byte has no free one across the open changes); its own name so the rows say what they are, and OWN_STAGES (below)
 	// names each one, so a row with the bit can be told for what it is (IsOwn; WhySkipped's log line).
+	// And what harms the player who chose it: the submarine's warhead set off on the player (MS02 7) and Tinker Tom's
+	// injection (DialogueRailroad 250). tools/questscan.ps1 -Harms lists every stage that places something on the player,
+	// kills or hurts them or casts on them, for a look at each new game version.
 	inline constexpr std::uint8_t kOwn = kPays;
 
 	// The game files the rules are for (where a quest's form comes from). The values are tools/questscan.cs's indexes
@@ -295,7 +298,8 @@ namespace StageRules
 		{ 0, 0x0229EE, 855, kMoves | kBridge, 1 },  // the ending's slides
 		{ 0, 0x0229F6, 0, kMoves, 20 },  // MS01
 		{ 0, 0x0229F6, 1050, 0, 50 },
-		{ 0, 0x0229F7, 17, kMoves, 0 },  // MS02: MS02Script.Freeze takes the controls
+		{ 0, 0x0229F7, 7, kOwn, 0 },  // MS02, each player's own: its script places the submarine's nuclear blast on the player (EXPL 0019C0D7: damage 100000, radius 19000, through walls)
+		{ 0, 0x0229F7, 17, kOwn, 0 },  // MS02Script.Freeze takes the controls with that blast, and nothing in the game ever calls its UnFreeze
 		{ 0, 0x0229FC, 0, kDebug, 0 },  // MS07: a developer's quickstart (MoveTo TestMQ201PlayerMarker)
 		{ 0, 0x0229FC, 50, 0, 10 },
 		{ 0, 0x0229FC, 99, 0, 30 },
@@ -421,12 +425,13 @@ namespace StageRules
 		{ 0, 0x0537FF, 0, kMoves | kBridge, 60 },  // BoS202
 		{ 0, 0x0537FF, 1, kMoves | kDebug, 40 },  // BoS202: MoveTo BoS202IntStart [a quickstart]
 		{ 0, 0x0537FF, 2, kMoves | kDebug, 40 },  // MoveTo BoS202PilotStartMarker [a quickstart]
-		{ 0, 0x0537FF, 30, kMoves, 0 },
+		{ 0, 0x0537FF, 30, kOwn, 0 },  // each player's own: the vertibird's passenger made a ghost, without fast travel, until their own flight ends
 		{ 0, 0x0537FF, 50, kMoves, 0 },
 		{ 0, 0x055BE4, 0, kDebug, 0 },  // MinVsInst [a quickstart]
 		{ 0, 0x055BE4, 1, kDebug, 0 },  // [a quickstart]
 		{ 0, 0x055BE4, 1500, 0, 10 },  // MinVsInst
 		{ 0, 0x05BC93, 1, kDebug, 0 },  // [a quickstart]
+		{ 0, 0x05BC93, 250, kOwn, 0 },  // DialogueRailroad, each player's own: Tinker Tom's injection takes nine tenths of the player's health
 		{ 0, 0x05DDAB, 0, kMoves | kDebug, 20 },  // BoS100: MoveTo BoS00Start [a quickstart]
 		{ 0, 0x05DEE4, 0, kStory, 0 },  // Min01
 		{ 0, 0x05DEE4, 1, kStory, 0 },
@@ -784,7 +789,9 @@ namespace StageRules
 		// dead) gives the five rescued settlers of the first two the "come live at my settlement" line and watches for
 		// one of them joining a settlement (REDialogueRescued, RegisterForWorkshopAddActor): the owner's settlers, copies
 		// in a friend's game, which must never become the friend's (kEach, no acts; its 200, which counts the job, comes
-		// from the owner's). The 200 of each is plain: CompleteRadiantQuest counts the job once in every game.
+		// from the owner's). The Brotherhood's assault's 40 sets its 200 and sends the owner's vertibird home
+		// (REVertibirdLandAirport): the owner's too. The 200 of each is plain: CompleteRadiantQuest counts the job once in
+		// every game.
 		{ 2, 0x003E8A, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault01
 		{ 2, 0x003E8F, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene01
 		{ 2, 0x003E90, 20, kEach, 0 },  // DLC01MQPostQuestRadiantTravel01
@@ -792,6 +799,7 @@ namespace StageRules
 		{ 2, 0x00AF4C, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault04_Inst
 		{ 2, 0x00AF4D, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault02
 		{ 2, 0x00AF50, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault03_Min
+		{ 2, 0x00AF51, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault05_BOS
 		{ 2, 0x00D5FC, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene02
 		{ 3, 0x000801, 0, kMoves | kDebug, 20 },  // DLC04MQ01: MoveTo DLC04MQ01StartRef [a quickstart]
 		{ 3, 0x000801, 1, kMoves | kDebug, 0 },  // MoveTo DLC04MQ01Gauntlet_QuickstartColaCarsEntrance (by DLC04MQ01Gauntlet 5) [a quickstart]
@@ -1065,6 +1073,51 @@ namespace StageRules
 		{ 0, 0x0B26BD, 1400, 0x0B1752, 1200 },  // MQ206BoS
 		{ 0, 0x0B26BE, 1400, 0x0B1752, 1200 },  // MQ206Min
 	};
+
+	// Stages outside LOCKS whose script takes the player's controls (their movement) or makes them a ghost, each with the
+	// later stage of its quest whose script gives the same back. The giving stage is never skipped nor offered where the
+	// taking one is done, live or caught up (Situation::gives). None of the five moves the player, though four are kMoves rows: two move
+	// other people (MS07c 230, DLC03MQ03 220) and two only give back (MS17 175, BoS202 50).
+	// The controls are given back by the game itself when no friend's stage will (HeldControls.h). `scene`: the scene that
+	// sets the giving stage as it ends, left to while it plays here (0: none). Written by tools/questscan.ps1 -HoldRows,
+	// which also names every such stage that nothing gives back; what else takes the controls is named there with what
+	// gives them back (LOCKS, the memories of SOLO, the player's own rides and arrivals). Sorted by file, quest and stage.
+	struct HoldRow
+	{
+		std::uint8_t  file;
+		std::uint32_t quest;
+		std::uint16_t takes;
+		std::uint16_t gives;
+		bool          controls;  // the movement; false: a ghost, which a player doesn't notice and no clock ends
+		std::uint32_t scene;
+	};
+	inline constexpr HoldRow HOLDS[] = {
+		{ 0, 0x0229FE, 220, 230, true, 0x000000 },  // MS07c: the controls
+		{ 0, 0x022A08, 150, 175, true, 0x03705C },  // MS17: the controls
+		{ 0, 0x022A0A, 60, 70, true, 0x02AB29 },  // MS19: the controls
+		{ 0, 0x0537FF, 30, 50, false, 0x000000 },  // BoS202: a ghost
+		{ 1, 0x001B41, 210, 220, true, 0x028F14 },  // DLC03MQ03: the controls
+	};
+
+	// The row whose taking stage this is (its index in HOLDS), or whose giving stage.
+	[[nodiscard]] constexpr std::optional<std::size_t> HoldTaking(File a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		for (std::size_t i = 0; i < std::size(HOLDS); ++i) {
+			if (HOLDS[i].file == static_cast<std::uint8_t>(a_file) && HOLDS[i].quest == a_quest && HOLDS[i].takes == a_stage) {
+				return i;
+			}
+		}
+		return std::nullopt;
+	}
+	[[nodiscard]] constexpr const HoldRow* HoldGiving(File a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		for (const auto& row : HOLDS) {
+			if (row.file == static_cast<std::uint8_t>(a_file) && row.quest == a_quest && row.gives == a_stage) {
+				return &row;
+			}
+		}
+		return nullptr;
+	}
 
 	// A memory is the lounger's player's alone. Dangerous Minds' way into Kellogg's memory: MQ202 160 sits the player in
 	// the memory lounger and takes their controls (MQ202EnableLayer), 170 sets 200, whose scene (MQ202_010_MemoryLounger)
@@ -1438,6 +1491,10 @@ namespace StageRules
 		std::uint16_t stage;
 	};
 	inline constexpr OwnStage OWN_STAGES[] = {
+		{ 0, 0x0229F7, 7 },  // MS02: a nuclear blast placed on the player, the submarine's warhead set off by their own choice
+		{ 0, 0x0229F7, 17 },  // the controls taken with that blast, which nothing in the game gives back
+		{ 0, 0x0537FF, 30 },  // BoS202: the vertibird's passenger made a ghost, without fast travel, until their own flight ends
+		{ 0, 0x05BC93, 250 },  // DialogueRailroad: nine tenths of the player's health taken, their own injection
 		{ 3, 0x00CBD0, 20 }, { 3, 0x00CBD0, 21 }, { 3, 0x00CBD0, 22 }, { 3, 0x00CBD0, 23 }, { 3, 0x00CBD0, 24 }, { 3, 0x00CBD0, 25 }, { 3, 0x00CBD0, 26 }, { 3, 0x00CBD0, 27 },  // DLC04DialogueHubologists: the rads cast on the player in the extraction chair
 		{ 3, 0x00CBD0, 40 }, { 3, 0x00CBD0, 41 },  // the donation's objective shown
 		{ 3, 0x00CBD0, 50 }, { 3, 0x00CBD0, 51 }, { 3, 0x00CBD0, 52 }, { 3, 0x00CBD0, 53 }, { 3, 0x00CBD0, 54 }, { 3, 0x00CBD0, 55 }, { 3, 0x00CBD0, 56 }, { 3, 0x00CBD0, 57 },  // the rank's global and its bonus spell (50 the robes too), the objective completed
@@ -1452,6 +1509,13 @@ namespace StageRules
 			}
 		}
 		return false;
+	}
+
+	// Whether a row is a payment, something handed in that QuestRewards may share with the friends (their games mark such a
+	// stage done). An own stage has the same bit and is none: marked done in a friend's game, their own choice would be gone.
+	[[nodiscard]] constexpr bool IsPayment(const Rule& a_rule)
+	{
+		return (a_rule.flags & kPays) != 0 && !IsOwn(static_cast<File>(a_rule.file), a_rule.quest, a_rule.stage);
 	}
 
 	// Why a stage Judge skipped is not set, for the log ("QuestSync: not setting <quest> stage <n>: <this>"). A payment
@@ -7904,7 +7968,7 @@ namespace StageRules
 	// finished quest (a catch-up still can, as MQ202's 320 comes before MQ204's 15 there: LEFT_SHOWN). Not a GOES_BACK row: those are tools/questscan.ps1 -GoesBack's, each a higher stage whose script sets
 	// the lower one, with the stage that follows between the two; here 10 sets nothing of the kind and the stage taken is
 	// the lower one itself.
-	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the four with a 30): their 20 (the job handed out: objective
+	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the five with a 30): their 20 (the job handed out: objective
 	// 100 shown, DLC01PlayerOnRadiant 1) comes from the giver, their 30 (the assault begun) from REScript's range check as the
 	// player comes near the box. A friend's game that starts the owner's run with its player near the box sets its own 30 at
 	// once, before the owner's 20 is set there, and the 20 would be passed as behind 30: no objective, the global left at 0 in
@@ -7933,6 +7997,7 @@ namespace StageRules
 		{ 2, 0x00AF4C, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault04_Inst
 		{ 2, 0x00AF4D, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault02
 		{ 2, 0x00AF50, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault03_Min
+		{ 2, 0x00AF51, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault05_BOS
 	};
 
 	// Whether a_stage is one that play sets after a higher stage done in this game (SETS_AFTER), and the row's last stage
@@ -10017,6 +10082,7 @@ namespace StageRules
 		bool                           factionNear = false;   // a kHostile stage: one of the faction it turns on the player is near (HostileHold)
 		bool                           held = false;          // caught-up stages wait now (the player is fighting; capped, QuestSync's MAX_COMBAT_HOLD)
 		bool                           releaseComing = true;  // a stage that takes the controls away: the one that gives them back is coming too
+		bool                           gives = false;         // it gives back what a stage done here took from the player (HOLDS)
 		bool                           opening = false;       // this game is still in the opening (Story::InOpening)
 		bool                           friendInOpening = false;  // a friend's is (their status): it holds nothing here
 		std::optional<Clock::duration> warned;                // since the player was told a stage would move them
@@ -10091,6 +10157,10 @@ namespace StageRules
 		}
 		if (!a_now.releaseComing) {
 			return Verdict::kQuestWaits;
+		}
+		// What gives the player back what a stage took here: never skipped, offered or held for a fight they can't join.
+		if (a_now.gives) {
+			return Verdict::kSet;
 		}
 		const bool offerOpen = a_now.offered && *a_now.offered < OFFER_FOR;
 		if ((a_now.live || offerOpen) && (!(flags & kMoves) || a_now.nearFriend)) {
