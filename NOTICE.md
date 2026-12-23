@@ -146,3 +146,10 @@ Changed: src/game/Online.cpp (the friends list, kept in F4Multiplayer_friends.tx
 
 New: src/game/ChatBubbleRules.h, src/game/ChatBubbles.* (what a player said, over their head), src/game/ChatWheelRules.h, src/game/ChatWheel.* (eight ready lines in a ring, opened by a right click on the chat box or by a controller's two buttons), tests/ChatBubbleRulesTests.cpp, tests/ChatWheelRulesTests.cpp.
 Changed: common/Protocol.h (kChatRemoveLine 241: an admin took one line out of chat), common/ChatModeration.h (a line's number, !del <n> <line>), common/ChatEvents.h and common/Server.cpp (the kill of a legendary enemy is news; !del of one line), common/FormTranslate.h, src/net/Session.cpp, src/game/Online.* (a shown item's weight and value; a shared place's distance and direction; one line taken out), src/game/ChatFriends.h, src/game/ChatHud.cpp, src/game/ChatHudRules.h (Delete this line; eight ready lines), src/game/ChatSettings.h (/chat bubbles), src/Config.h, src/ConfigRead.h, src/game/UiSettingsRows.h, src/main.cpp, src/game/Compass.cpp, dist/F4Multiplayer.ini (bChatBubbles, iPadChatButtons), the language files.
+## Changes after Fallout 4 Online v0.4.8: bot players
+
+New: common/BotFollow.h and tests/BotFollowTests.cpp (a bot player stays with a player), tools/home-server/start-bot.cmd.
+Changed: bot/main.cpp (--follow, --level, --character, --plugins-file, --load-order-of), common/Server.h and
+common/Server.cpp (Options::botsFile: a bot's level stays out of the session's NPC level and legendary chance, and a
+bot is not on the leaderboard or in an event's score), server/main.cpp (--bots-file), tests/ServerSessionTests.cpp,
+tools/home-server/README.txt and tools/home-server/install-server.ps1.

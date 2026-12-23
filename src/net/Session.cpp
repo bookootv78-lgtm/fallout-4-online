@@ -81,6 +81,7 @@
 #include "game/WorldClock.h"
 #include "game/NpcSync.h"
 #include "game/Perf.h"
+#include "game/PlayersHud.h"
 #include "game/OpenMenus.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
@@ -980,6 +981,11 @@ namespace Session
 			case MessageType::kPartyStage:  // Fallout 4 Online: a party member's story quest stage
 				if (const auto msg = Protocol::DecodeQuestStage(a_data)) {
 					QuestSync::ApplyParty(*msg);
+				}
+				break;
+			case MessageType::kApprovedLooks:  // Fallout 4 Online: the looks this server approves for stand-ins
+				if (const auto msg = Protocol::DecodeApprovedLooks(a_data)) {
+					RemotePlayers::SetApprovedLooks(msg->looks);
 				}
 				break;
 			case MessageType::kPartyMembers:  // Fallout 4 Online

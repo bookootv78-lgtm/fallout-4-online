@@ -58,4 +58,26 @@ Logs: C:\F4MPServer\server.log. World: C:\F4MPServer\session.dat (back it up now
 Updating: when a new Fallout 4 Online version comes out, run install-server.ps1 again with the new F4MPServer.exe.
 Every player must use the same version (major.minor) as the server.
 
+BOT PLAYERS: programs that join as players and stay with one (no game needed, almost no CPU or memory).
+- bots.txt in the server's folder names them: one line each, 16 letters and digits of your choosing from 0-9 and A-F
+  (e.g. B0700000000000A1). Add --bots-file bots.txt to server-args.txt; the next restart reads it. A bot's level and
+  score then don't count: enemies stay at the players' level, and bots are not on the leaderboard.
+- Start one on the server PC:  start-bot.cmd Buddy B0700000000000A1     (name, then its line from bots.txt)
+  It joins, waits for a player, and follows the first one it hears: walks when near, runs when far, goes through
+  doors after them. It moves in straight lines (it can't see walls) and doesn't fight yet. Each line of bots.txt has
+  a place of its own beside --max-players, which counts people only. Close its window to make it leave.
+- An AI player is a bot player whose words a program decides:
+      start-ai-player.cmd Darlene B0700000000000A1 heard.jsonl says.txt [dislikes.txt]
+  It starts where every player starts, in Diamond City's market, and strolls around it (it never leaves). If the
+  program says nothing 8 seconds after a player greets or names it, it answers by itself. It writes what it hears
+  to the first file (a JSON object a line), and says each line added to the second: plain words are typed in the text chat, and a recorded line of a voiced mod
+  (tools/linecatalog.py lists a mod's) is said aloud to whoever is near. It takes a party invitation unless the
+  third file says it dislikes who asks (name|-1 a line).
+- Shown as a mod's character: players see a bot player as a settler unless you vouch for another look. Put the NPC in
+  looks.txt in the server's folder, one a line as  Plugin.esp|00ABCD  (the mod's plugin and the NPC's form ID in it),
+  add --looks-file looks.txt to server-args.txt, restart, and give start-ai-player.cmd  Plugin.esp:00ABCD  (a colon
+  there, not the bar) as its sixth word. Only for a mod mod-rules.txt requires of everyone. The NPC's own scripts then run on the stand-in in
+  every player's game: try it with one character before the rest.
+- Never start F4MPBot.exe without --load-order-of (start-bot.cmd gives it): the server refuses it.
+
 Not on a dedicated server yet: shared settlement building and settlement attacks (everyone builds their own).
