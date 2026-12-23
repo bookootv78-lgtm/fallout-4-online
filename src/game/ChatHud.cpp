@@ -2,8 +2,11 @@
 
 #include "Config.h"
 #include "game/ChatHudRules.h"
+#include "game/ChatSettings.h"
+#include "game/Equipment.h"
 #include "game/Hud.h"
 #include "game/Online.h"
+#include "game/OpenMenus.h"
 #include "game/UiKeyNames.h"
 #include "net/Session.h"
 
@@ -18,13 +21,10 @@ namespace ChatHud
 		using ChatHudRules::Panel;
 
 		constexpr const char*   PANEL_NAME = "f4mpChatBox";
-		// The players list's colors (PlayersHud), so the two panels look like one set.
-		constexpr std::uint32_t RED = 0xFF3B3B;
-		constexpr std::uint32_t RED_SOFT = 0xFF8F8F;
+		// With the players list's red (ChatHudRules::RED) the two panels look like one set; bChatHudColor takes the HUD's.
 		constexpr std::uint32_t WHITE = 0xF2F2F2;
+		constexpr std::uint32_t GREY = 0xA8A8A8;  // a line's time
 		constexpr std::uint32_t BACK = 0x0A0A0A;
-		constexpr double        BACK_ALPHA = 0.55;
-		constexpr double        BACK_ALPHA_TYPING = 0.78;  // darker while typing: the line being typed must read on any ground
 		constexpr int           FAILURES_TO_GIVE_UP = 5;
 
 		std::mutex                 textLock;
@@ -35,6 +35,9 @@ namespace ChatHud
 		std::uint32_t              builtSerial = 0;
 		Clock::time_point          built{};
 		std::atomic<int>           failures{ 0 };  // draws the HUD refused, in a row
+		bool                       hidden = false;      // the player hid the talk; main thread
+		bool                       animating = false;   // a line is fading or sliding: looked at more often; main thread
+		bool                       lookChanged = false; // main thread
 
 		bool Draw(GValue& a_graphics, const char* a_method, std::initializer_list<GValue> a_args)
 		{
@@ -57,9 +60,12 @@ namespace ChatHud
 			std::vector<ChatHudRules::Target> targets;
 			PlayersHudRules::Stage            stage;
 			PlayersHudRules::Spot             spot;
+			double                            width = 0.0;
+			double                            height = 0.0;
 		};
 		std::mutex drawnLock;
 		Drawn      drawn;
+		bool       dragging = false;  // the box was pressed where nothing is to click; main thread
 
 		void SetDrawn(Drawn a_drawn)
 		{
@@ -76,7 +82,7 @@ namespace ChatHud
 			double height = 0.0;
 		};
 
-		std::optional<Block> MakeBlock(Scaleform::GFx::Movie* a_movie, const std::string& a_text, std::uint32_t a_color, bool a_wrap = true)
+		std::optional<Block> MakeBlock(Scaleform::GFx::Movie* a_movie, const ChatHudRules::Measures& a_measures, const std::string& a_text, std::uint32_t a_color, bool a_wrap = true)
 		{
 			GValue field;
 			a_movie->CreateObject(&field, "flash.text.TextField");
@@ -86,14 +92,14 @@ namespace ChatHud
 				return std::nullopt;
 			}
 			format.SetMember("font", GValue("$MAIN_Font_Bold"));
-			format.SetMember("size", GValue(ChatHudRules::TEXT_SIZE));
+			format.SetMember("size", GValue(a_measures.textSize));
 			format.SetMember("color", GValue(a_color));
 			field.SetMember("defaultTextFormat", format);
 			field.SetMember("embedFonts", GValue(true));
 			field.SetMember("multiline", GValue(a_wrap));
 			field.SetMember("wordWrap", GValue(a_wrap));
 			if (a_wrap) {
-				field.SetMember("width", GValue(ChatHudRules::TEXT_WIDTH));
+				field.SetMember("width", GValue(a_measures.textWidth));
 			}
 			field.SetMember("autoSize", GValue("left"));
 			field.SetMember("selectable", GValue(false));
@@ -108,20 +114,28 @@ namespace ChatHud
 			if (field.GetMember("textWidth", &measured) && measured.IsNumber()) {
 				textWidth = measured.GetNumber();
 			}
-			return Block{ field, a_wrap ? ChatHudRules::TEXT_WIDTH : PlayersHudRules::FieldWidth(textWidth, a_text, ChatHudRules::TEXT_SIZE), ChatHudRules::FieldHeight(textHeight, a_text) };
+			return Block{ field, a_wrap ? a_measures.textWidth : PlayersHudRules::FieldWidth(textWidth, a_text, a_measures.textSize), ChatHudRules::FieldHeight(textHeight, a_text, a_measures) };
 		}
 
-		// A line's name gets its color. A HUD that won't do it leaves it in the text's own: still read.
-		void ColorName(Scaleform::GFx::Movie* a_movie, GValue& a_field, const ChatHudRules::Line& a_line)
+		// Part of a field's text gets a color of its own. A HUD that won't do it leaves it in the text's own: still read.
+		void ColorPart(Scaleform::GFx::Movie* a_movie, GValue& a_field, std::uint32_t a_color, std::size_t a_from, std::size_t a_to)
 		{
 			GValue format;
 			a_movie->CreateObject(&format, "flash.text.TextFormat");
-			if (!format.IsObject()) {
+			if (!format.IsObject() || a_to <= a_from) {
 				return;
 			}
-			format.SetMember("color", GValue(a_line.server ? RED_SOFT : RED));
-			const std::array<GValue, 3> args{ format, GValue(0.0), GValue(static_cast<double>(ChatHudRules::Utf16Length(a_line.name))) };
+			format.SetMember("color", GValue(a_color));
+			const std::array<GValue, 3> args{ format, GValue(static_cast<double>(a_from)), GValue(static_cast<double>(a_to)) };
 			a_field.Invoke("setTextFormat", nullptr, args.data(), args.size());
+		}
+
+		// A line's time in grey and its name in the box's color.
+		void ColorLine(Scaleform::GFx::Movie* a_movie, GValue& a_field, const ChatHudRules::Line& a_line, std::uint32_t a_accent)
+		{
+			const auto before = ChatHudRules::Utf16Length(a_line.Before());
+			ColorPart(a_movie, a_field, GREY, 0, before);
+			ColorPart(a_movie, a_field, a_line.server ? ChatHudRules::Soften(a_accent) : a_accent, before, before + ChatHudRules::Utf16Length(a_line.name));
 		}
 
 		// The field's final place and size: fixed, so nothing the HUD does later can clip the text.
@@ -158,6 +172,12 @@ namespace ChatHud
 			panel.SetMember("name", GValue(PANEL_NAME));
 			panel.SetMember("mouseEnabled", GValue(false));
 			panel.SetMember("mouseChildren", GValue(false));
+			const auto          measures = Measure(a_panel.look);
+			const std::uint32_t RED = a_panel.look.accent;  // the box's color: red, or the HUD's own
+			const std::uint32_t RED_SOFT = Soften(RED);
+			const auto          MakeBlock = [&](Scaleform::GFx::Movie* a_into, const std::string& a_text, std::uint32_t a_color, bool a_wrap = true) {
+				return ChatHud::MakeBlock(a_into, measures, a_text, a_color, a_wrap);
+			};
 
 			std::optional<Block> ask;
 			std::optional<Block> askHint;
@@ -188,12 +208,16 @@ namespace ChatHud
 				if (!block) {
 					return false;
 				}
-				ColorName(a_movie, block->field, line);
-				// How wide the name is, for a click on it: measured in a field of its own, never shown.
+				ColorLine(a_movie, block->field, line, RED);
+				if (line.alpha < 1.0) {
+					block->field.SetMember("alpha", GValue(line.alpha));
+				}
+				// How wide the name is (with the time before it), for a click on it: measured in a field of its own, never shown.
 				double nameWidth = 0.0;
 				if (line.trade != 0 && a_panel.typing) {
-					const auto name = MakeBlock(a_movie, line.name, WHITE, false);
-					nameWidth = name ? name->width : PlayersHudRules::FieldWidth(std::nullopt, line.name, TEXT_SIZE);
+					const auto shown = line.Before() + line.name;
+					const auto name = MakeBlock(a_movie, shown, WHITE, false);
+					nameWidth = name ? name->width : PlayersHudRules::FieldWidth(std::nullopt, shown, measures.textSize);
 				}
 				nameWidths.push_back(nameWidth);
 				lineHeights.push_back(block->height);
@@ -215,8 +239,12 @@ namespace ChatHud
 			auto       targets = ButtonTargets(layout.buttonsTop, buttonWidths);
 
 			const auto left = ACCENT + PAD_X;
-			Rect(graphics, BACK, a_panel.typing || a_panel.ask ? BACK_ALPHA_TYPING : BACK_ALPHA, 0.0, 0.0, layout.width, layout.height);
-			Rect(graphics, RED, 0.95, 0.0, 0.0, ACCENT, layout.height);
+			if (a_panel.plate > 0.0) {
+				Rect(graphics, BACK, a_panel.plate, 0.0, 0.0, layout.width, layout.height);
+			}
+			if (!a_panel.bare) {
+				Rect(graphics, RED, 0.95, 0.0, 0.0, ACCENT, layout.height);
+			}
 			if (layout.askRule) {
 				Rect(graphics, RED, 0.45, left, layout.askRuleTop, layout.width - ACCENT - PAD_X * 2.0, 1.0);
 			}
@@ -239,9 +267,9 @@ namespace ChatHud
 				PutBlock(panel, *askHint, left, layout.buttonsTop);
 			}
 			for (std::size_t i = 0; i < lines.size(); ++i) {
-				PutBlock(panel, lines[i], left, layout.lineTops[i]);
+				PutBlock(panel, lines[i], left - a_panel.lines[i].shift, layout.lineTops[i]);
 				if (nameWidths[i] > 0.0) {
-					targets.push_back(NameTarget(layout.lineTops[i], nameWidths[i], a_panel.lines[i].trade));
+					targets.push_back(NameTarget(layout.lineTops[i], nameWidths[i], a_panel.lines[i].trade, measures.rowHeight));
 				}
 			}
 			if (input) {
@@ -258,10 +286,13 @@ namespace ChatHud
 			panel.SetMember("y", GValue(placed.y));
 			panel.SetMember("scaleX", GValue(placed.scale));
 			panel.SetMember("scaleY", GValue(placed.scale));
+			if (a_panel.alpha < 1.0) {
+				panel.SetMember("alpha", GValue(a_panel.alpha));
+			}
 			if (!a_root.Invoke("addChild", nullptr, &panel, 1)) {
 				return false;
 			}
-			SetDrawn({ std::move(targets), stage, placed });
+			SetDrawn({ std::move(targets), stage, placed, layout.width, layout.height });
 			// Never what was said or typed: only the box's measures.
 			static int logged = 0;
 			if (logged < 5) {
@@ -276,6 +307,80 @@ namespace ChatHud
 		{
 			return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count() / 500 % 2 == 0;
 		}
+
+		// The game's HUD color, or the power armor HUD's: the player's own choice in the game's display settings.
+		// None where the game's settings can't be found (the box stays red).
+		std::optional<std::uint32_t> HudColor(bool a_powerArmor)
+		{
+			const auto prefs = RE::INIPrefSettingCollection::GetSingleton();
+			const auto find = [&](const char* a_name) {
+				const auto inPrefs = prefs ? prefs->GetSetting(a_name) : nullptr;
+				return inPrefs ? inPrefs : RE::GetINISetting(a_name);
+			};
+			std::uint32_t color = 0;
+			if (a_powerArmor) {
+				for (const auto name : { "fPAEffectColorR:Pipboy", "fPAEffectColorG:Pipboy", "fPAEffectColorB:Pipboy" }) {
+					const auto setting = find(name);
+					if (!setting || setting->GetType() != RE::Setting::SETTING_TYPE::kFloat) {
+						return std::nullopt;
+					}
+					color = color << 8 | static_cast<std::uint32_t>(std::clamp(setting->GetFloat(), 0.0F, 1.0F) * 255.0F);
+				}
+				return color;
+			}
+			for (const auto name : { "iHUDColorR:Interface", "iHUDColorG:Interface", "iHUDColorB:Interface" }) {
+				const auto setting = find(name);
+				if (!setting || setting->GetType() != RE::Setting::SETTING_TYPE::kInt) {
+					return std::nullopt;
+				}
+				color = color << 8 | static_cast<std::uint32_t>(std::clamp(setting->GetInt(), 0, 255));
+			}
+			return color;
+		}
+
+		// When a line came, by the player's own clock: "14:05".
+		std::string Stamp(double a_age)
+		{
+			const auto at = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now() - std::chrono::seconds{ std::llround(a_age) });
+			std::tm    local{};
+			if (localtime_s(&local, &at) != 0) {
+				return {};
+			}
+			return std::format("{:02}:{:02}", local.tm_hour, local.tm_min);
+		}
+
+		// A setting changed: kept in the ini for next time, and the box drawn again.
+		void Keep(const std::pair<std::string, std::string>& a_write)
+		{
+			Config::Write(a_write.first, a_write.second);
+			lookChanged = true;
+		}
+	}
+
+	bool Command(const std::string& a_line)
+	{
+		const auto result = ChatSettings::Command(a_line, Config::Mutable());
+		if (!result.handled) {
+			return false;
+		}
+		for (const auto& write : result.writes) {
+			Keep(write);
+		}
+		if (result.hide) {
+			hidden = *result.hide;
+			lookChanged = true;
+		}
+		if (!result.say.empty()) {
+			Online::Note(result.say);
+		}
+		return true;
+	}
+
+	void ToggleHidden()
+	{
+		hidden = !hidden;
+		lookChanged = true;
+		Online::Note(Text::Get(hidden ? "chat.hidden" : "chat.shown"));
 	}
 
 	bool Working()
@@ -309,15 +414,37 @@ namespace ChatHud
 				Online::BlockTrades(asked->second);
 			}
 			break;
-		case ChatHudRules::Click::kNone:
+		case ChatHudRules::Click::kNone: {
+			// On the box but on nothing to click: the start of a drag to another corner (Release).
+			std::scoped_lock l{ drawnLock };
+			dragging = ChatHudRules::OnBox(drawn.stage, drawn.spot, drawn.width, drawn.height, a_u, a_v);
 			return false;
+		}
 		}
 		RE::UIUtils::PlayMenuSound("UIMenuOK");
 		return false;
 	}
 
+	void Release(double a_u, double a_v)
+	{
+		if (!std::exchange(dragging, false) || !(a_u >= 0.0 && a_u <= 1.0 && a_v >= 0.0 && a_v <= 1.0)) {
+			return;
+		}
+		// Let go in another quarter of the screen: the box moves to that corner, and stays there.
+		const auto corner = ChatHudRules::CornerAt(a_u, a_v);
+		auto&      settings = Config::Mutable();
+		if (static_cast<std::uint8_t>(corner) != settings.chatCorner) {
+			settings.chatCorner = static_cast<std::uint8_t>(corner);
+			Keep(ChatSettings::CornerWrite(corner));
+			RE::UIUtils::PlayMenuSound("UIMenuOK");
+		}
+	}
+
 	void SetTyping(const std::optional<ChatHudRules::Typing>& a_typed)
 	{
+		if (!a_typed) {
+			dragging = false;
+		}
 		if (typed != a_typed) {
 			typed = a_typed;
 			typedChanged = true;
@@ -326,22 +453,35 @@ namespace ChatHud
 
 	void Frame()
 	{
-		// At once for a new line or a key typed, else four times a second: lines run out of time and the cursor blinks.
+		// At once for a new line, a key typed or a setting changed, else four times a second: lines run out of time and
+		// the cursor blinks. Twenty times a second while a line fades out or slides in.
 		const auto now = Clock::now();
 		const auto serial = Online::Serial();
-		if (!std::exchange(typedChanged, false) && serial == builtSerial && now - built < 250ms) {
+		const bool changed = std::exchange(typedChanged, false) | std::exchange(lookChanged, false);
+		if (!changed && serial == builtSerial && now - built < (animating ? 50ms : 250ms)) {
 			return;
 		}
 		built = now;
 		builtSerial = serial;
 		std::optional<Panel> panel;
 		if (Working() && Session::GetStatus().link == Session::Status::Link::kJoined) {
+			const auto&            settings = Config::Get();
+			const auto             player = RE::PlayerCharacter::GetSingleton();
+			ChatHudRules::Scene    scene;
+			scene.combat = player && player->IsInCombat();
+			scene.powerArmor = player && Equipment::InPowerArmor(player);
+			scene.busy = OpenMenus::AnyOpen({ OpenMenus::Menu::kDialogue, OpenMenus::Menu::kVats, OpenMenus::Menu::kFader });
+			scene.hidden = hidden;
+			const auto look = ChatSettings::LookOf(settings, settings.chatHudColor ? HudColor(scene.powerArmor) : std::nullopt);
 			std::vector<ChatHudRules::Entry> entries;
 			for (auto& entry : Online::ChatEntries()) {
-				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self });
+				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{} });
 			}
 			const auto asked = Online::Asked();
-			panel = ChatHudRules::BuildTyping(entries, typed, Cursor(), asked ? Online::PlayerName(asked->second) : std::string{}, UiKeyNames::Display(Config::Get().keyChat));
+			panel = ChatHudRules::BuildTyping(entries, typed, Cursor(), asked ? Online::PlayerName(asked->second) : std::string{}, UiKeyNames::Display(settings.keyChat), look, scene);
+			animating = panel && ChatHudRules::Animating(entries, typed.has_value(), look);
+		} else {
+			animating = false;
 		}
 		std::scoped_lock l{ textLock };
 		latest = std::move(panel);

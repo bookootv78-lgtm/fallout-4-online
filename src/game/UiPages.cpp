@@ -1903,6 +1903,11 @@ namespace UiPages
 		if (UiPanel::Showing()) {
 			return;
 		}
+		// Shift + the chat key: the talk hides, or shows again.
+		if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 && ChatHud::Working() && Session::GetStatus().link == Session::Status::Link::kJoined) {
+			ChatHud::ToggleHidden();
+			return;
+		}
 		chatOnOpen = true;
 		// The chat box at the bottom left, as in any online game: typed there, with the game going on behind it. The
 		// menu's dialog only where that box can't be had (not in a session, or a HUD that won't draw it).
@@ -1921,6 +1926,13 @@ namespace UiPages
 			// A trade accepted: the box closes and the trade's page opens, once the unseen menu has gone.
 			CloseChatBox();
 			tradeOpenAt = Clock::now() + 400ms;
+		}
+	}
+
+	void ChatRelease(double a_u, double a_v)
+	{
+		if (InChatBox()) {
+			ChatHud::Release(a_u, a_v);
 		}
 	}
 

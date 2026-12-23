@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Name.h"
@@ -38,6 +39,79 @@ namespace ChatHudRules
 	inline constexpr double ROW_HEIGHT = PlayersHudRules::ROW_HEIGHT;
 	inline constexpr double RULE_GAP = 6.0;             // the talk, a thin rule, the line being typed
 	inline constexpr double TEXT_WIDTH = WIDTH - ACCENT - PAD_X * 2.0;
+	inline constexpr double POWER_ARMOR_GAP = 190.0;    // in power armor: clear of the frame's dashboard
+	inline constexpr double FADE = 2.0;                 // seconds a line takes to fade out at the end of its time
+	inline constexpr double SLIDE = 0.25;               // and to slide in as it comes
+	inline constexpr double SLIDE_DISTANCE = 18.0;
+	inline constexpr std::size_t COMPACT_LINES = 3;
+	inline constexpr std::uint32_t RED = 0xFF3B3B;      // the players list's red (PlayersHud)
+
+	// Which corner of the screen the box sits in.
+	enum class Corner : std::uint8_t
+	{
+		kBottomLeft,
+		kTopLeft,
+		kTopRight,
+		kBottomRight,
+	};
+
+	// How the player wants the box (the ini's iChat... and bChat... keys, set in game with /chat).
+	struct Look
+	{
+		std::uint8_t  size = 1;      // 0 small, 1 normal, 2 large: how wide the box is and how many lines it holds
+		std::uint8_t  text = 1;      // 0 small, 1 normal, 2 large letters
+		std::uint8_t  opacity = 55;  // the dark plate behind the talk, percent
+		std::uint16_t seconds = 20;  // how long a line stays up when nobody is typing
+		Corner        corner = Corner::kBottomLeft;
+		bool          timestamps = false;
+		bool          compact = false;  // idle: the last few lines on a faint plate
+		std::uint32_t accent = RED;     // the bar's and the names' color (the HUD's own with bChatHudColor)
+
+		bool operator==(const Look&) const = default;
+	};
+
+	// What the player is doing, as far as the box minds.
+	struct Scene
+	{
+		bool combat = false;      // fighting: an idle box dims
+		bool powerArmor = false;  // in a frame: the box sits higher
+		bool busy = false;        // talking to someone, in VATS, the screen faded: an idle box hides
+		bool hidden = false;      // the player hid the talk (Shift + the chat key)
+	};
+
+	// The box's measures for a look.
+	struct Measures
+	{
+		double      width = WIDTH;
+		double      textSize = TEXT_SIZE;
+		double      rowHeight = ROW_HEIGHT;
+		double      textWidth = TEXT_WIDTH;
+		std::size_t idleLines = IDLE_LINES;
+		std::size_t typingLines = TYPING_LINES;
+		std::size_t maxRows = MAX_ROWS;
+		double      showFor = SHOW_FOR;
+	};
+
+	[[nodiscard]] constexpr Measures Measure(const Look& a_look)
+	{
+		Measures m;
+		m.width = a_look.size == 0 ? 320.0 : a_look.size == 1 ? WIDTH : 520.0;
+		m.idleLines = a_look.size == 0 ? 4 : a_look.size == 1 ? IDLE_LINES : 8;
+		m.typingLines = a_look.size == 0 ? 7 : a_look.size == 1 ? TYPING_LINES : 14;
+		m.maxRows = a_look.size == 0 ? 8 : a_look.size == 1 ? MAX_ROWS : 16;
+		m.textSize = a_look.text == 0 ? 13.0 : a_look.text == 1 ? TEXT_SIZE : 18.0;
+		m.rowHeight = a_look.text == 0 ? 17.0 : a_look.text == 1 ? ROW_HEIGHT : 23.0;
+		m.textWidth = m.width - ACCENT - PAD_X * 2.0;
+		m.showFor = static_cast<double>(std::clamp<std::uint16_t>(a_look.seconds, 5, 120));
+		return m;
+	}
+
+	// A color mixed toward white, for the box's quieter texts (the server's name, hints).
+	[[nodiscard]] constexpr std::uint32_t Soften(std::uint32_t a_color)
+	{
+		const auto mix = [](std::uint32_t a_part) { return a_part + (0xFF - a_part) * 45 / 100; };
+		return mix(a_color >> 16 & 0xFF) << 16 | mix(a_color >> 8 & 0xFF) << 8 | mix(a_color & 0xFF);
+	}
 
 	// One chat line as Online keeps it.
 	struct Entry
@@ -48,6 +122,7 @@ namespace ChatHudRules
 		double        age = 0.0;  // seconds since it came
 		std::uint32_t player = 0;  // who said it: 0 for the server
 		bool          self = false;
+		std::string   stamp;       // when it came, as the player's clock had it ("14:05"); shown with timestamps on
 	};
 
 	// A text as the box shows it: no control characters (a line break in a line would pass for a second line).
@@ -70,10 +145,10 @@ namespace ChatHudRules
 	}
 
 	// About how many rows a line takes once the HUD has wrapped it to the box's width.
-	[[nodiscard]] inline std::size_t EstimateRows(std::string_view a_line)
+	[[nodiscard]] inline std::size_t EstimateRows(std::string_view a_line, const Measures& a_measures = {})
 	{
-		const auto width = PlayersHudRules::EstimateWidth(a_line, TEXT_SIZE);
-		return static_cast<std::size_t>((std::max)(1.0, std::ceil(width / TEXT_WIDTH)));
+		const auto width = PlayersHudRules::EstimateWidth(a_line, a_measures.textSize);
+		return static_cast<std::size_t>((std::max)(1.0, std::ceil(width / a_measures.textWidth)));
 	}
 
 	// One line of the talk as the box shows it: "name: text", the name colored (its first `name` UTF-16 units).
@@ -83,8 +158,13 @@ namespace ChatHudRules
 		std::string   text;
 		bool          server = false;
 		std::uint32_t trade = 0;   // another player's line: a click on the name asks them to trade (0: not one to click)
+		std::string   stamp;       // "14:05", before the name (timestamps on)
+		double        alpha = 1.0; // fading out at the end of its time, in tenths
+		double        shift = 0.0; // sliding in from the left as it comes
 
-		[[nodiscard]] std::string Whole() const { return name + " " + text; }
+		// What comes before the name, and the whole line as the box shows it.
+		[[nodiscard]] std::string Before() const { return stamp.empty() ? std::string{} : stamp + " "; }
+		[[nodiscard]] std::string Whole() const { return Before() + name + " " + text; }
 
 		bool operator==(const Line&) const = default;
 	};
@@ -118,6 +198,11 @@ namespace ChatHudRules
 		bool               typing = false;
 		std::string        input;  // "Say: hello_" (typing only)
 		std::string        hint;   // "Enter sends - Esc closes" (typing, nothing typed yet)
+		Look               look;
+		double             plate = 0.55;  // how dark the plate behind it all is
+		double             alpha = 1.0;   // the whole box: dimmed in a fight
+		bool               bare = false;  // compact and idle: no bar down the side
+		bool               powerArmor = false;
 
 		bool operator==(const Panel&) const = default;
 	};
@@ -137,22 +222,40 @@ namespace ChatHudRules
 	// The box for these lines (oldest first), or none when there is nothing to show: nobody is typing, nobody asks
 	// for a trade and every line has had its time. a_typed is the line being typed, or none when the chat key hasn't
 	// opened the box. a_asking is the player whose trade request waits ("" for none); a_chatKey names the chat key.
+	// a_look is how the player wants the box, a_scene what they are doing: an idle box hides while they talk to
+	// someone, dims in a fight, and shows no talk once they hid it.
 	[[nodiscard]] inline std::optional<Panel> BuildTyping(const std::vector<Entry>& a_entries, const std::optional<Typing>& a_typed, bool a_cursor, const std::string& a_asking = {},
-		const std::string& a_chatKey = {})
+		const std::string& a_chatKey = {}, const Look& a_look = {}, const Scene& a_scene = {})
 	{
+		if (a_scene.busy && !a_typed) {
+			return std::nullopt;
+		}
+		const auto measures = Measure(a_look);
+		const bool idle = !a_typed && a_asking.empty();
 		// Newest first, until the box is full.
 		std::vector<Line> lines;
 		std::size_t       rows = 0;
-		const auto        most = a_typed ? TYPING_LINES : IDLE_LINES;
+		const auto        most = a_typed ? measures.typingLines : a_scene.hidden ? 0 : a_look.compact && idle ? (std::min)(COMPACT_LINES, measures.idleLines) : measures.idleLines;
 		// Scrolled back (Page Up, typing only): the newest lines are passed over, the oldest always left in sight.
 		const auto skip = a_typed && !a_entries.empty() ? (std::min)(a_typed->scroll, a_entries.size() - 1) : std::size_t{ 0 };
 		for (auto entry = a_entries.rbegin() + static_cast<std::ptrdiff_t>(skip); entry != a_entries.rend() && lines.size() < most; ++entry) {
-			if (!a_typed && entry->age >= SHOW_FOR) {
+			if (!a_typed && entry->age >= measures.showFor) {
 				break;  // older ones came before it
 			}
 			Line line{ PlayersHudRules::Cut(entry->who) + ":", Clean(entry->text), entry->server, entry->server || entry->self ? 0 : entry->player };
-			const auto takes = EstimateRows(line.Whole());
-			if (!lines.empty() && rows + takes > MAX_ROWS) {
+			if (a_look.timestamps) {
+				line.stamp = Clean(entry->stamp).substr(0, 8);
+			}
+			// A line fades out over the last of its time (never while the box is open) and slides in as it comes, both
+			// in a few steps: the box is drawn again only when a step changes.
+			if (!a_typed && entry->age > measures.showFor - FADE) {
+				line.alpha = (std::max)(1.0, std::ceil((measures.showFor - entry->age) / FADE * 10.0)) / 10.0;
+			}
+			if (entry->age >= 0.0 && entry->age < SLIDE) {
+				line.shift = std::ceil((1.0 - entry->age / SLIDE) * 4.0) / 4.0 * SLIDE_DISTANCE;
+			}
+			const auto takes = EstimateRows(line.Whole(), measures);
+			if (!lines.empty() && rows + takes > measures.maxRows) {
 				break;
 			}
 			rows += takes;
@@ -163,6 +266,13 @@ namespace ChatHudRules
 		}
 		Panel panel;
 		panel.lines.assign(lines.rbegin(), lines.rend());
+		panel.look = a_look;
+		panel.powerArmor = a_scene.powerArmor;
+		// Darker while typing or asked: the line being typed must read on any ground. Compact and idle, a faint plate.
+		const auto plate = static_cast<double>((std::min<std::uint8_t>)(a_look.opacity, 100)) / 100.0;
+		panel.bare = a_look.compact && idle;
+		panel.plate = !idle ? (std::max)(plate, 0.78) : panel.bare ? (std::min)(plate, 0.25) : plate;
+		panel.alpha = idle && a_scene.combat ? 0.5 : 1.0;
 		if (!a_asking.empty()) {
 			Ask ask;
 			ask.text = ::Text::Format("chat.trade_ask", { { "player", PlayersHudRules::Cut(a_asking) } });
@@ -190,6 +300,13 @@ namespace ChatHudRules
 		return panel;
 	}
 
+	// Whether the box is in the middle of a fade or a slide: it is looked at more often then.
+	[[nodiscard]] inline bool Animating(const std::vector<Entry>& a_entries, bool a_typing, const Look& a_look = {})
+	{
+		const auto showFor = Measure(a_look).showFor;
+		return std::ranges::any_of(a_entries, [&](const Entry& a_entry) { return a_entry.age < SLIDE + 0.1 || (!a_typing && a_entry.age > showFor - FADE && a_entry.age < showFor); });
+	}
+
 	// The same for a line with its cursor at the end and nothing more to say about it.
 	[[nodiscard]] inline std::optional<Panel> Build(const std::vector<Entry>& a_entries, const std::optional<std::string>& a_typed, bool a_cursor, const std::string& a_asking = {},
 		const std::string& a_chatKey = {})
@@ -198,24 +315,24 @@ namespace ChatHudRules
 	}
 
 	// How tall a wrapped text is when the HUD can't say.
-	[[nodiscard]] inline double EstimateHeight(std::string_view a_text)
+	[[nodiscard]] inline double EstimateHeight(std::string_view a_text, const Measures& a_measures = {})
 	{
 		std::size_t rows = 0;
 		for (std::size_t at = 0; at <= a_text.size();) {
 			const auto end = (std::min)(a_text.find('\n', at), a_text.size());
-			rows += EstimateRows(a_text.substr(at, end - at));
+			rows += EstimateRows(a_text.substr(at, end - at), a_measures);
 			at = end + 1;
 		}
-		return static_cast<double>(rows) * ROW_HEIGHT;
+		return static_cast<double>(rows) * a_measures.rowHeight;
 	}
 
 	// The height a text field takes: what the HUD measured plus the gutter, or the estimate when it measured nothing.
-	[[nodiscard]] inline double FieldHeight(std::optional<double> a_measured, std::string_view a_text)
+	[[nodiscard]] inline double FieldHeight(std::optional<double> a_measured, std::string_view a_text, const Measures& a_measures = {})
 	{
 		if (a_text.empty()) {
 			return 0.0;
 		}
-		const auto text = a_measured && *a_measured > 0.0 ? *a_measured : EstimateHeight(a_text);
+		const auto text = a_measured && *a_measured > 0.0 ? *a_measured : EstimateHeight(a_text, a_measures);
 		return text + PlayersHudRules::GUTTER + 2.0;
 	}
 
@@ -238,6 +355,8 @@ namespace ChatHudRules
 		bool                rule = false;
 		double              inputTop = 0.0;  // the line being typed, and the hint under it
 		double              hintTop = 0.0;
+		Corner              corner = Corner::kBottomLeft;
+		bool                powerArmor = false;
 	};
 
 	// a_askHeight is the request's text, a_askRow its buttons or hint (both 0 with no request); a_lines the height of
@@ -245,7 +364,11 @@ namespace ChatHudRules
 	[[nodiscard]] inline Layout LayOut(const Panel& a_panel, double a_askHeight, double a_askRow, const std::vector<double>& a_lines, double a_inputHeight, double a_hintHeight)
 	{
 		Layout layout;
-		auto   at = PAD_Y;
+		layout.width = Measure(a_panel.look).width;
+		layout.corner = a_panel.look.corner;
+		layout.powerArmor = a_panel.powerArmor;
+		const auto pad = a_panel.bare ? PAD_Y / 2.0 : PAD_Y;
+		auto       at = pad;
 		const bool below = !a_lines.empty() || a_panel.typing;
 		if (a_panel.ask) {
 			layout.askTop = at;
@@ -273,7 +396,7 @@ namespace ChatHudRules
 			layout.hintTop = at;
 			at += a_hintHeight;
 		}
-		layout.height = at + PAD_Y;
+		layout.height = at + pad;
 		return layout;
 	}
 
@@ -289,10 +412,10 @@ namespace ChatHudRules
 	};
 
 	// A name in the talk: its first row, as wide as the name (a little more, to be easy to hit).
-	[[nodiscard]] inline Target NameTarget(double a_lineTop, double a_nameWidth, std::uint32_t a_player)
+	[[nodiscard]] inline Target NameTarget(double a_lineTop, double a_nameWidth, std::uint32_t a_player, double a_rowHeight = ROW_HEIGHT)
 	{
 		const auto left = ACCENT + PAD_X;
-		return { left - 4.0, a_lineTop, left + a_nameWidth + 4.0, a_lineTop + ROW_HEIGHT + 3.0, Click::kTrade, a_player };
+		return { left - 4.0, a_lineTop, left + a_nameWidth + 4.0, a_lineTop + a_rowHeight + 3.0, Click::kTrade, a_player };
 	}
 
 	// The request's buttons, left to right: where each starts and how wide it is, from the width of its text.
@@ -334,22 +457,53 @@ namespace ChatHudRules
 		return {};
 	}
 
-	// The box's top-left corner: a margin in from the screen's left edge, its bottom a fixed gap over the screen's
-	// bottom so it grows upwards and stays clear of the health bar. A box too tall for the room between that and the
-	// players list is drawn smaller, down to half size. A stage that makes no sense is taken as the whole 16:9 stage.
+	// Where on the screen a point is, as the box's own units from its top-left corner; none off the screen.
+	[[nodiscard]] inline std::optional<std::pair<double, double>> InBox(PlayersHudRules::Stage a_stage, const PlayersHudRules::Spot& a_spot, double a_u, double a_v)
+	{
+		if (!(a_stage.right - a_stage.left >= 100.0) || !(a_stage.bottom - a_stage.top >= 100.0)) {
+			a_stage = {};
+		}
+		if (!(a_spot.scale > 0.0) || !(a_u >= 0.0 && a_u <= 1.0 && a_v >= 0.0 && a_v <= 1.0)) {
+			return std::nullopt;
+		}
+		return std::pair{ (a_stage.left + a_u * (a_stage.right - a_stage.left) - a_spot.x) / a_spot.scale, (a_stage.top + a_v * (a_stage.bottom - a_stage.top) - a_spot.y) / a_spot.scale };
+	}
+
+	// Whether a point on the screen is on the box (a_width by a_height in its own units): where a drag of it starts.
+	[[nodiscard]] inline bool OnBox(PlayersHudRules::Stage a_stage, const PlayersHudRules::Spot& a_spot, double a_width, double a_height, double a_u, double a_v)
+	{
+		const auto at = InBox(a_stage, a_spot, a_u, a_v);
+		return at && at->first >= 0.0 && at->first < a_width && at->second >= 0.0 && at->second < a_height;
+	}
+
+	// The corner a point on the screen is nearest: where a dragged box is let go.
+	[[nodiscard]] constexpr Corner CornerAt(double a_u, double a_v)
+	{
+		return a_u < 0.5 ? (a_v < 0.5 ? Corner::kTopLeft : Corner::kBottomLeft) : (a_v < 0.5 ? Corner::kTopRight : Corner::kBottomRight);
+	}
+
+	// The box's top-left corner on the stage. In a bottom corner its bottom is a fixed gap over the screen's bottom,
+	// so it grows upwards and stays clear of the health bar (higher in power armor, over the frame's dashboard); in a
+	// top corner it hangs down, at the left from under the players list. On the right it ends a margin in from the
+	// screen's right edge. A box too tall for its room is drawn smaller, down to half size. A stage that makes no
+	// sense is taken as the whole 16:9 stage.
 	[[nodiscard]] inline PlayersHudRules::Spot Place(PlayersHudRules::Stage a_stage, const Layout& a_layout)
 	{
 		if (!(a_stage.right - a_stage.left >= 100.0) || !(a_stage.bottom - a_stage.top >= 100.0)) {
 			a_stage = {};
 		}
 		PlayersHudRules::Spot spot;
+		const bool            top = a_layout.corner == Corner::kTopLeft || a_layout.corner == Corner::kTopRight;
+		const bool            right = a_layout.corner == Corner::kTopRight || a_layout.corner == Corner::kBottomRight;
+		const auto            bottomGap = a_layout.powerArmor ? POWER_ARMOR_GAP : BOTTOM_GAP;
+		const auto            topGap = a_layout.corner == Corner::kTopRight ? PlayersHudRules::MARGIN_Y : TOP_GAP;
 		const auto            roomX = a_stage.right - a_stage.left - MARGIN_X * 2.0;
-		const auto            roomY = a_stage.bottom - a_stage.top - BOTTOM_GAP - TOP_GAP;
+		const auto            roomY = a_stage.bottom - a_stage.top - bottomGap - topGap;
 		if (a_layout.width > 0.0 && a_layout.height > 0.0) {
 			spot.scale = std::clamp((std::min)(roomX / a_layout.width, roomY / a_layout.height), 0.5, 1.0);
 		}
-		spot.x = a_stage.left + MARGIN_X;
-		spot.y = a_stage.bottom - BOTTOM_GAP - a_layout.height * spot.scale;
+		spot.x = right ? a_stage.right - MARGIN_X - a_layout.width * spot.scale : a_stage.left + MARGIN_X;
+		spot.y = top ? a_stage.top + topGap : a_stage.bottom - bottomGap - a_layout.height * spot.scale;
 		return spot;
 	}
 }

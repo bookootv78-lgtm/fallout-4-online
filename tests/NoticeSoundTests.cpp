@@ -111,8 +111,9 @@ TEST("notice sound: the plugin plays a menu sound only on its own menu's presses
 	// repeating sounds: count it in ClickWatch (src/game/ClickRates.h) and add it here.
 	// WorkshopSync.cpp's one is the workshop's store sound when the host's game answers that it stored the piece a friend's
 	// Store asked for (the press was the friend's, the sound waits for the answer): one an answer, counted as storeSounds.
-	// ChatHud.cpp's one is a click on the chat box (a name, a trade request's button): a press, like the menu's.
-	const std::map<std::string, int> allowed{ { "src/game/ChatHud.cpp", 1 }, { "src/game/UiMainMenuEntry.cpp", 1 }, { "src/game/UiPanel.cpp", 4 }, { "src/game/WorkshopSync.cpp", 1 } };
+	// ChatHud.cpp's are a click on the chat box (a name, a trade request's button) and the box let go in another corner
+	// after a drag: presses, like the menu's.
+	const std::map<std::string, int> allowed{ { "src/game/ChatHud.cpp", 2 }, { "src/game/UiMainMenuEntry.cpp", 1 }, { "src/game/UiPanel.cpp", 4 }, { "src/game/WorkshopSync.cpp", 1 } };
 	const auto                       root = SourceTree::Root();
 	REQUIRE(root);
 	for (const auto& [file, code] : SourceTree::PluginCode(*root)) {

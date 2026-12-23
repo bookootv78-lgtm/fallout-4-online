@@ -34,9 +34,9 @@ namespace ChatEdit
 	}
 
 	// The commands Tab finishes and the list under the line shows: the server's own ('!') and the game's ('/').
-	inline constexpr std::array<std::string_view, 37> COMMANDS{ "!help", "!me", "!top", "!events", "!players", "!pvp on", "!pvp off", "!wanted", "!party invite", "!party accept",
+	inline constexpr std::array<std::string_view, 38> COMMANDS{ "!help", "!me", "!top", "!events", "!players", "!pvp on", "!pvp off", "!wanted", "!party invite", "!party accept",
 		"!party leave", "!clan", "!c", "!mail", "!board", "!daily", "!season", "!news", "!karma", "!titles", "!emotes", "!shield", "!wave", "!dance", "!cheer", "!salute", "!laugh", "!bow",
-		"!shrug", "!thumbsup", "!facepalm", "!sit", "/stats", "/quests", "/bounty", "/roll", "/tips" };
+		"!shrug", "!thumbsup", "!facepalm", "!sit", "/stats", "/quests", "/bounty", "/roll", "/tips", "/chat" };
 
 	struct State
 	{
