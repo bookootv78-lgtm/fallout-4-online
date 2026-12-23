@@ -117,3 +117,20 @@ TEST("chat box: the help panel has a page for each part, buttons for the pages w
 	REQUIRE(panel->ask);
 	CHECK(panel->ask->text.starts_with("Channels:"));
 }
+
+TEST("chat friends: a quest line says the quest and what it asks for, without the game's own marks")
+{
+	using ChatFriends::QuestLine;
+	CHECK(QuestLine("The First Step", "Talk to Sturges") == "[Quest] The First Step: Talk to Sturges");
+	CHECK(QuestLine("Out of Time", "Follow <Alias=Dogmeat> to the garage") == "[Quest] Out of Time: Follow  to the garage");
+	CHECK(QuestLine("Out of Time", "") == "[Quest] Out of Time");
+	CHECK(QuestLine("Out of Time", "<Alias=Dogmeat>") == "[Quest] Out of Time");
+	CHECK(QuestLine("Out of Time", "  Go home  ") == "[Quest] Out of Time: Go home");
+	const std::vector<std::string> quests{ "Out of Time", "The First Step", "When Freedom Calls" };
+	using ChatFriends::FindQuest;
+	CHECK((FindQuest(quests, "") == std::optional<std::size_t>{ 0 }));
+	CHECK((FindQuest(quests, "first") == std::optional<std::size_t>{ 1 }));
+	CHECK((FindQuest(quests, "FREEDOM") == std::optional<std::size_t>{ 2 }));
+	CHECK(!FindQuest(quests, "railroad"));
+	CHECK(!FindQuest({}, ""));
+}

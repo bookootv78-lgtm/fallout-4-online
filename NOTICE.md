@@ -139,5 +139,5 @@ Changed: common/Protocol.h (kChatRemove 238: an admin took a player's lines out 
 
 ## Changes in Fallout 4 Online: a friends list, a help panel, and lines that show an item or a place
 
-New: src/game/ChatFriends.h (/friend, /unfriend, /friends, /item, /loc, /help; which news line is a friend coming or going), tests/ChatFriendsTests.cpp.
-Changed: src/game/Online.cpp (the friends list, kept in F4Multiplayer_friends.txt beside the ini; a friend's join or leave is always shown), src/game/ChatHud.*, src/game/ChatHudRules.h (the help panel over the talk).
+New: src/game/ChatFriends.h (/friend, /unfriend, /friends, /item, /loc, /quest, /help; which news line is a friend coming or going), tests/ChatFriendsTests.cpp.
+Changed: src/game/Online.cpp (the friends list, kept in F4Multiplayer_friends.txt beside the ini; a friend's join or leave is always shown), src/game/ChatHud.*, src/game/ChatHudRules.h (the help panel over the talk), src/game/Extras.cpp (/quest), src/game/ChatEdit.h.

@@ -155,6 +155,40 @@ namespace ChatFriends
 		return a_count > 1 ? std::format("[Item] {} x{}", a_name, a_count) : std::format("[Item] {}", a_name);
 	}
 
+	// A quest and what it asks for now: "[Quest] The First Step: Talk to Sturges". The game's own marks in an
+	// objective ("<Alias=Dog>") are left out: no game shows them filled in from another's quest.
+	[[nodiscard]] inline std::string QuestLine(std::string_view a_quest, std::string_view a_objective)
+	{
+		std::string objective;
+		bool        mark = false;
+		for (const char c : a_objective) {
+			if (c == '<') {
+				mark = true;
+			} else if (c == '>') {
+				mark = false;
+			} else if (!mark) {
+				objective.push_back(c);
+			}
+		}
+		objective = ChatSocial::Trim(objective);
+		return objective.empty() ? std::format("[Quest] {}", a_quest) : std::format("[Quest] {}: {}", a_quest, objective);
+	}
+
+	// Which of the quests "/quest <what>" means: the first when nothing is asked for, else the first whose name holds
+	// it (whatever its capitals). None when none does, or there are no quests.
+	[[nodiscard]] inline std::optional<std::size_t> FindQuest(const std::vector<std::string>& a_names, std::string_view a_what)
+	{
+		const auto what = ChatSocial::Key(a_what);
+		for (std::size_t i = 0; i < a_names.size(); ++i) {
+			auto name = std::string{ a_names[i] };
+			std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c); });
+			if (what.empty() || name.find(what) != std::string::npos) {
+				return i;
+			}
+		}
+		return std::nullopt;
+	}
+
 	[[nodiscard]] inline std::string LocationLine(std::string_view a_place)
 	{
 		return std::format("[Location] I'm at {}.", a_place);

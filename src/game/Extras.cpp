@@ -1,3 +1,4 @@
+#include "game/ChatFriends.h"
 #include "game/Extras.h"
 
 #include "Config.h"
@@ -223,6 +224,40 @@ namespace Extras
 			Post("[Quests] " + text);
 		}
 
+		// "/quest", "/quest first step": one of our active quests and what it asks for now, said in chat.
+		void PostQuest(const std::string& a_what)
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			if (!data) {
+				return;
+			}
+			std::vector<std::string> names;
+			std::vector<std::string> asks;
+			for (const auto quest : data->GetFormArray<RE::TESQuest>()) {
+				if (!quest || !(quest->data.flags & 1)) {
+					continue;  // not running
+				}
+				const auto shown = std::ranges::find_if(quest->objectives, [](const RE::BGSQuestObjective* a_objective) {
+					return a_objective && (a_objective->state & 1) && !(a_objective->state & 2);  // displayed, not done
+				});
+				const auto name = std::string{ RE::TESFullName::GetFullName(*quest) };
+				if (shown == quest->objectives.end() || name.empty() || std::ranges::find(names, name) != names.end()) {
+					continue;
+				}
+				const char* text = (*shown)->displayText.c_str();
+				names.push_back(name);
+				asks.emplace_back(text ? text : "");
+				if (names.size() >= 40) {
+					break;
+				}
+			}
+			if (const auto found = ChatFriends::FindQuest(names, a_what)) {
+				Post(ChatFriends::QuestLine(names[*found], asks[*found]));
+			} else {
+				Hud::Notify(Text::Get("chat.quest_none"));
+			}
+		}
+
 		void PostStats()
 		{
 			LoadWeekly();
@@ -362,6 +397,9 @@ namespace Extras
 			PostStats();
 		} else if (word == "quests") {
 			PostQuests();
+		} else if (word == "quest") {
+			const auto space = a_text.find(' ');
+			PostQuest(space == std::string::npos ? std::string{} : a_text.substr(space + 1));
 		} else if (word == "bounty") {
 			PostBounty();
 		} else if (word == "need" || word == "greed" || word == "roll") {
