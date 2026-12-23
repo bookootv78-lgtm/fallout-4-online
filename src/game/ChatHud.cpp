@@ -248,7 +248,7 @@ namespace ChatHud
 			if (!a_panel.badge.empty()) {
 				badge = MakeBlock(a_movie, a_panel.badge, RED_SOFT);
 			}
-			const std::vector<Click> noClicks;
+			const std::vector<ChatHudRules::Click> noClicks;  // spelled out: Click alone is this file's own function
 			const auto&              clicks = a_panel.ask ? a_panel.ask->clicks : noClicks;
 			const auto               askRow = !buttons.empty() ? ButtonsHeight(buttonWidths, clicks, measures.width) : askHint ? askHint->height : 0.0;
 			const auto layout = LayOut(a_panel, ask ? ask->height : 0.0, askRow, lineHeights, input ? input->height : 0.0, hint ? hint->height : 0.0, badge ? badge->height : 0.0);
