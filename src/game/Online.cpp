@@ -12,6 +12,7 @@
 #include "net/Session.h"
 #include "Config.h"
 #include "PartyInvite.h"
+#include "ChatEvents.h"
 #include "Text.h"
 
 #include <map>
@@ -129,8 +130,21 @@ namespace Online
 			out << ChatSocial::LogLine(std::format("{:04}-{:02}-{:02} {:02}:{:02}", local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min), a_who, a_text);
 		}
 
+		// When our player last typed a command for the server ("!daily"): its answer is shown whatever kinds of news
+		// they left out.
+		Clock::time_point askedAt{};
+
+		// Whether a line of world news of this kind is left out (/chat events ... off).
+		bool LeftOut(ChatEvents::Kind a_kind)
+		{
+			return ChatEvents::Hidden(Config::Get().chatEventsOff, a_kind) && Clock::now() - askedAt > std::chrono::seconds(3);
+		}
+
 		void Send(const std::string& a_text)
 		{
+			if (a_text.starts_with('!')) {
+				askedAt = Clock::now();
+			}
 			outgoing.push_back(Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kChat));
 		}
 
@@ -456,6 +470,9 @@ namespace Online
 		}
 		const bool server = a_line.playerId == 0;
 		const bool self = !server && a_line.playerId == localId;
+		if (channel == ChatChannels::Channel::kEvent && LeftOut(ChatEvents::FromWire(a_line.kind))) {
+			return;  // a kind of world news our player turned off
+		}
 		const auto name = server ? std::string{} : RemotePlayers::NameOf(a_line.playerId);
 		if (!server && !self && Quiet().Hides(name)) {
 			return;  // muted or ignored: on any channel
@@ -495,6 +512,12 @@ namespace Online
 		}
 		const bool server = a_line.playerId == 0;
 		const bool self = !server && a_line.playerId == localId;
+		// World news the server writes as its own talk ("[Event] ...", "[Daily] ..."): on the event channel, and left
+		// out when our player turned its kind off.
+		const auto news = server ? ChatEvents::KindOfLine(a_line.text) : ChatEvents::Kind::kNone;
+		if (news != ChatEvents::Kind::kNone && LeftOut(news)) {
+			return;
+		}
 		// A party invite: the chat box shows it with its buttons instead of the server's line (which says what to type).
 		if (const auto inviter = server ? PartyInvite::InviterOf(a_line.text) : std::nullopt) {
 			if (Quiet().Hides(*inviter)) {
@@ -521,7 +544,8 @@ namespace Online
 		chat.push_back(line);
 		LogChat(action ? "* " + who : who, text);
 		const bool mention = !server && !self && ChatNotices::Mentions(text, Session::OwnName());
-		entries.push_back({ who, text, server, Clock::now(), a_line.playerId, mention, action.has_value() });
+		entries.push_back({ who, text, server, Clock::now(), a_line.playerId, mention, action.has_value(),
+			news != ChatEvents::Kind::kNone ? ChatChannels::Channel::kEvent : ChatChannels::Channel::kAll });
 		while (chat.size() > CHAT_KEPT) {
 			chat.pop_front();
 			entries.pop_front();

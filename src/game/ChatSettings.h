@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "ChatEvents.h"
 #include "Config.h"
 #include "Text.h"
 #include "game/ChatHudRules.h"
@@ -160,7 +161,26 @@ namespace ChatSettings
 			result.writes.emplace_back(std::string{ a_key }, a_value);
 			result.say = ::Text::Format("chat.set_done", { { "setting", std::string{ setting } }, { "value", std::string{ value } } });
 		};
-		if (setting == "hide" || setting == "show") {
+		if (setting == "events") {
+			// "/chat events deaths off": a kind of world news left out of chat, or all of them. Alone, it says which are.
+			const auto which = value;
+			const auto on = words.size() > 3 ? detail::Switch(words[3]) : std::nullopt;
+			const auto kind = ChatEvents::KindOfWord(which);
+			if (on && (kind || which == "all")) {
+				const auto bits = kind ? ChatEvents::Bit(*kind) : ChatEvents::AllBits();
+				a_settings.chatEventsOff = *on ? (a_settings.chatEventsOff & ~bits) : (a_settings.chatEventsOff | bits);
+				result.writes.emplace_back("iChatEventsOff", std::to_string(a_settings.chatEventsOff & ChatEvents::AllBits()));
+				result.say = ::Text::Format("chat.set_done", { { "setting", std::string{ which } }, { "value", std::string{ words[3] } } });
+			} else {
+				std::string off;
+				for (const auto& entry : ChatEvents::WORDS) {
+					if (ChatEvents::Hidden(a_settings.chatEventsOff, entry.kind)) {
+						off += (off.empty() ? "" : " ") + std::string{ entry.word };
+					}
+				}
+				result.say = ::Text::Format("chat.events_usage", { { "off", off.empty() ? std::string{ "-" } : off } });
+			}
+		} else if (setting == "hide" || setting == "show") {
 			result.hide = setting == "hide";
 			result.say = ::Text::Get(*result.hide ? "chat.hidden" : "chat.shown");
 		} else if (const auto step = detail::Step(value); step && (setting == "box" || setting == "size" || setting == "text")) {

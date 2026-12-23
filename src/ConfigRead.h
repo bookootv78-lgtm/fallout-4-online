@@ -376,6 +376,8 @@ namespace Config
 				a_settings.chatDetails = detail::ParseBool(value);
 			} else if (key == "bChatNameTint") {
 				a_settings.chatNameTint = detail::ParseBool(value);
+			} else if (key == "iChatEventsOff") {
+				detail::ParseInt(value, a_settings.chatEventsOff);
 			} else if (key == "bAutoStart") {
 				a_settings.autoStart = detail::ParseBool(value);
 			} else if (key == "bOnlineOnly") {

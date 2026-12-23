@@ -29,6 +29,7 @@
 #include "OnlineSocial.h"
 #include "ChatBadges.h"
 #include "ChatChannels.h"
+#include "ChatEvents.h"
 #include "PartyInvite.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
@@ -403,6 +404,7 @@ namespace
 		std::vector<Clock::time_point> chatTimes;
 		bool                           muted = false;
 		bool                           lfg = false;  // Fallout 4 Online: looking for a group (!lfg), shown beside their name
+		Clock::time_point              downSaidAt{};  // Fallout 4 Online: when chat was last told they went down (ChatEvents)
 		Protocol::PlayerBadges         badgesSent;  // what the others were last told shows beside their name (tickBadges); nothing until told
 		Clock::time_point              shieldToldAt{};  // a hit on a shielded player was refused and they were told (OnlineExtras::Shield)
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
@@ -1492,6 +1494,29 @@ void Server::Run()
 			}
 		}
 	};
+	// Fallout 4 Online: the world's news in chat (common/ChatEvents.h): a line of a kind on the event channel, to every
+	// game but a_but's (0: every game). A game leaves out the kinds its player turned off.
+	const auto serverEvent = [&](ChatEvents::Kind a_kind, std::string_view a_text, ConnectionKey a_but = 0) {
+		const auto packet = Protocol::Encode(Protocol::ChatTagged{ 0, static_cast<std::uint8_t>(ChatChannels::Channel::kEvent), static_cast<std::uint8_t>(a_kind), 0,
+			std::string{ a_text.substr(0, Protocol::MAX_CHAT_LENGTH) } });
+		for (const auto& [key, player] : players) {
+			if (player.welcomed && key != a_but) {
+				send(key, packet, true);
+			}
+		}
+	};
+	// A restart on its way (the console's "restart <minutes>"): when, and the seconds left at the last look, so each
+	// warning is said once. The restart itself is whoever typed it's to do: the server only warns.
+	std::optional<Clock::time_point> restartAt;
+	long long                        restartLeft = 0;
+	// Who led each of the leaderboard's lists at the last look (0: nobody yet), so a new first place is news. Nothing
+	// is said at the first look after a start.
+	std::array<std::uint64_t, OnlineExtras::STAT_NAMES.size()> boardLeaders{};
+	bool                                                       boardLeadersKnown = false;
+	// The season on at the last look (none: not looked yet).
+	std::optional<const OnlineSocial::Season*> seasonSeen;
+	// The host's game has said what settlements it owns at least once: one more after that is a settlement taken.
+	bool settlementsHeard = false;
 	// A line in chat from the server (shown as "Server: ..."): to one player, or everyone (a_key 0).
 	const auto serverSay = [&](ConnectionKey a_key, std::string_view a_text) {
 		auto text = std::string{ a_text.substr(0, Protocol::MAX_CHAT_LENGTH) };
@@ -2320,6 +2345,9 @@ void Server::Run()
 			return;
 		}
 		leaderboard.Kill(it->second.helloId, it->second.name);
+		if (const auto* score = leaderboard.Find(it->second.helloId); score && ChatEvents::KillMilestone(score->kills)) {
+			serverEvent(ChatEvents::Kind::kKill, ChatEvents::Kills(OnlineServer::CleanName(it->second.name), score->kills));
+		}
 		serverEvents.Kill(it->second.helloId, it->second.name);
 		boardAdd(it->second, OnlineSocial::Job::kKills);
 		if (serverEvents.Live()) {
@@ -2330,6 +2358,7 @@ void Server::Run()
 	const auto extrasJoined = [&](const Player& a_player) {
 		const bool first = !leaderboard.Known(a_player.helloId);
 		leaderboard.Joined(a_player.helloId, a_player.name);
+		serverEvent(ChatEvents::Kind::kJoin, ChatEvents::Joined(OnlineServer::CleanName(a_player.name), welcomedCount()), a_player.key);
 		if (options.spawnShield) {
 			shield.Start(a_player.id, Clock::now(), first);
 			const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(first ? OnlineExtras::Shield::FIRST_JOIN : OnlineExtras::Shield::REJOIN).count();
@@ -2382,6 +2411,7 @@ void Server::Run()
 				member->second.lastSeen = Clock::now();
 			}
 			log(std::format("server: player {} left", a_player.id));
+			serverEvent(ChatEvents::Kind::kJoin, ChatEvents::Left(OnlineServer::CleanName(a_player.name), welcomedCount() - 1), a_player.key);
 			logEvent("leave", a_player.name, welcomedCount() - 1);
 			pvp.Left(a_player.id);
 			tellParty(parties.Leave(a_player.id));  // Fallout 4 Online
@@ -5391,8 +5421,14 @@ void Server::Run()
 			return;
 		}
 		const auto report = Protocol::DecodeHostSettlements(a_data);
+		const auto ownedBefore = hostSettlements.Owned().size();
+		const bool heardBefore = settlementsHeard;
 		if (!report || !hostSettlements.Take(*report)) {
 			return;
+		}
+		settlementsHeard = true;
+		if (heardBefore && hostSettlements.Owned().size() > ownedBefore) {
+			serverEvent(ChatEvents::Kind::kSettlement, ChatEvents::Settlement(hostSettlements.Owned().size()));
 		}
 		log(std::format("server: the host's game owns {} settlement{} (Local Leader {})", hostSettlements.Owned().size(), hostSettlements.Owned().size() == 1 ? "" : "s",
 			hostSettlements.LocalLeader().value_or(0)));
@@ -5848,11 +5884,22 @@ void Server::Run()
 		// The session's NPC level and legendary chance follow the players' levels and difficulties: looked at again only
 		// when this status brings a new one (a status comes several times a second from each player).
 		const bool levelled = !a_player.status || a_player.status->level != status->level || a_player.status->legendaryMult != status->legendaryMult;
+		// Fallout 4 Online: a level gained here is news (not the first status, and not a level that was 0 before it).
+		if (a_player.status && a_player.status->level != 0 && status->level > a_player.status->level) {
+			serverEvent(ChatEvents::Kind::kLevel, ChatEvents::Levelled(OnlineServer::CleanName(a_player.name), status->level));
+		}
+		// And so is a player going down: said once, then not again for half a minute (a down and the death after it
+		// are one fall).
+		const bool  wasDown = a_player.status && (a_player.status->downed || a_player.status->health == 0);
+		const bool  nowDown = status->downed || status->health == 0;
+		const bool  fell = a_player.status && !wasDown && nowDown && !status->opening && Clock::now() - a_player.downSaidAt >= std::chrono::seconds(30);
+		std::string felledBy;
 		// Fallout 4 Online (Options::pvp): a player knocked down by another: wanted, or a wanted player brought down.
 		if (options.pvp && status->downed && !(a_player.status && a_player.status->downed)) {
 			if (const auto down = pvp.Downed(a_player.id, Clock::now())) {
 				const auto attacker = playerById(down->attacker);
 				const auto who = attacker ? OnlineServer::CleanName(attacker->name) : std::string{ "Someone" };
+				felledBy = attacker ? who : std::string{};
 				if (down->madeWanted) {
 					log(std::format("server: player {} downed player {}, who never fought back: wanted", down->attacker, a_player.id));
 					serverSay(0, std::format("{} is WANTED for attacking {}, who wasn't fighting back. Players with PvP on can hit them at full damage.", who,
@@ -5861,6 +5908,10 @@ void Server::Run()
 					serverSay(0, std::format("{} brought down the wanted player {}.", who, OnlineServer::CleanName(a_player.name)));
 				}
 			}
+		}
+		if (fell) {
+			a_player.downSaidAt = Clock::now();
+			serverEvent(ChatEvents::Kind::kDeath, ChatEvents::Down(OnlineServer::CleanName(a_player.name), felledBy));
 		}
 		a_player.status = *status;
 		if (status->downed) {
@@ -6383,6 +6434,42 @@ void Server::Run()
 		extrasSecond = a_now;
 		const auto wall = wallNow();
 		sendServerLines(serverEvents.Tick(wall, [&](std::uint64_t a_identity, const std::string& a_name) { leaderboard.EventWin(a_identity, a_name); }));
+		// The leaderboard's first places: a new name at the top of a list is news.
+		for (std::size_t i = 0; i < OnlineExtras::STAT_NAMES.size(); ++i) {
+			const auto top = leaderboard.Top(OnlineExtras::STAT_NAMES[i].second, 1);
+			const auto leader = top.empty() ? std::uint64_t{ 0 } : top.front().identity;
+			if (boardLeadersKnown && leader != 0 && leader != boardLeaders[i]) {
+				serverEvent(ChatEvents::Kind::kBoard, ChatEvents::Leads(OnlineServer::CleanName(top.front().name), ChatEvents::BoardName(i)));
+			}
+			boardLeaders[i] = leader;
+		}
+		boardLeadersKnown = true;
+		// A season event starting or ending while the server runs.
+		if (!options.dailyFile.empty()) {
+			const auto* season = std::apply(OnlineSocial::SeasonOn, localDate());
+			if (seasonSeen && *seasonSeen != season) {
+				if (*seasonSeen) {
+					serverEvent(ChatEvents::Kind::kSeason, ChatEvents::SeasonOver((*seasonSeen)->name));
+				}
+				if (season) {
+					serverEvent(ChatEvents::Kind::kSeason, ChatEvents::SeasonStarted(season->name, season->line));
+				}
+			}
+			seasonSeen = season;
+		}
+		// A restart's warnings.
+		if (restartAt) {
+			const auto left = std::chrono::duration_cast<std::chrono::seconds>(*restartAt - a_now).count();
+			for (const auto& line : ChatEvents::RestartDue(restartLeft, left)) {
+				const auto packet = Protocol::Encode(Protocol::ChatTagged{ 0, static_cast<std::uint8_t>(ChatChannels::Channel::kAnnounce), static_cast<std::uint8_t>(ChatEvents::Kind::kRestart), 0, line });
+				broadcast(packet, true, 0);
+				log(std::format("server: said in chat: {}", line));
+			}
+			restartLeft = left;
+			if (left < 0) {
+				restartAt.reset();
+			}
+		}
 		for (const auto id : shield.Expired(a_now)) {
 			serverLine(id, "[Shield] Your spawn protection has ended. Stay safe out there.");
 		}
@@ -7676,13 +7763,22 @@ void Server::Run()
 		std::uint32_t id = 0;
 		if (command == "help") {
 			log("server: console: players | say <text> | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock | "
-				"allowed | allow <address | range | all> | disallow <n | address | range> | clock <n | auto>");
+				"allowed | allow <address | range | all> | disallow <n | address | range> | clock <n | auto> | restart <minutes | off>");
 		} else if (command == "say" && words.size() > 1) {
 			// Fallout 4 Online: a line in everyone's chat from the server (the daily restart's warnings say it this way).
 			auto text = a_line.substr(a_line.find("say") + 3);
 			text.remove_prefix((std::min)(text.size(), text.find_first_not_of(" \t")));
 			serverAnnounce(text);
 			log("server: console: said in chat");
+		} else if (command == "restart" && words.size() == 2 && words[1] == "off") {
+			restartAt.reset();
+			log("server: console: no restart warnings");
+		} else if (command == "restart" && number(id) && id >= 1 && id <= 24 * 60) {
+			// Fallout 4 Online: warn everyone of a restart in so many minutes (ChatEvents::RESTART_MINUTES). Only the
+			// warnings: stopping and starting the server is still whoever typed this's to do.
+			restartAt = Clock::now() + std::chrono::minutes(id);
+			restartLeft = static_cast<long long>(id) * 60 + 1;
+			log(std::format("server: console: warning of a restart in {} minute{} (restart off stops the warnings)", id, id == 1 ? "" : "s"));
 		} else if (command == "clock" && words.size() == 2 && words[1] == "auto") {
 			clockKeeper.reset();
 			log("server: console: the session's clock is the host's game's, else the lowest player number's");

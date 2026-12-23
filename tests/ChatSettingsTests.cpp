@@ -297,3 +297,33 @@ TEST("chat settings: /chat details and /chat tint turn the names' extras off and
 	CHECK(!read.chatDetails);
 	CHECK(!read.chatNameTint);
 }
+
+TEST("chat settings: /chat events turns kinds of world news off and on, one or all, and alone says which are off")
+{
+	Config::Settings settings;
+	using Writes = std::vector<std::pair<std::string, std::string>>;
+	auto result = ChatSettings::Command("/chat events deaths off", settings);
+	CHECK(result.handled);
+	CHECK(settings.chatEventsOff == 16);
+	CHECK((result.writes == Writes{ { "iChatEventsOff", "16" } }));
+	CHECK(result.say == "Chat deaths: off");
+	CHECK((ChatSettings::Command("/chat events joins off", settings).writes == Writes{ { "iChatEventsOff", "18" } }));
+	const auto list = ChatSettings::Command("/chat events", settings);
+	CHECK(list.writes.empty());
+	CHECK(list.say.ends_with("off now: joins deaths"));
+	CHECK((ChatSettings::Command("/chat events deaths on", settings).writes == Writes{ { "iChatEventsOff", "2" } }));
+	CHECK((ChatSettings::Command("/chat events all off", settings).writes == Writes{ { "iChatEventsOff", std::to_string(ChatEvents::AllBits()) } }));
+	CHECK((ChatSettings::Command("/chat events all on", settings).writes == Writes{ { "iChatEventsOff", "0" } }));
+	CHECK(ChatSettings::Command("/chat events", settings).say.ends_with("off now: -"));
+	// A kind that is none, or no on or off: nothing changes and the kinds are said.
+	for (const auto line : { "/chat events restart off", "/chat events deaths", "/chat events deaths maybe" }) {
+		const auto odd = ChatSettings::Command(line, settings);
+		CHECK(odd.handled);
+		CHECK(odd.writes.empty());
+		CHECK(odd.say.starts_with("/chat events"));
+	}
+	CHECK(settings.chatEventsOff == 0);
+	Config::Settings read;
+	Config::Read("iChatEventsOff = 18\n", read, [](bool, const std::string&) {});
+	CHECK(read.chatEventsOff == 18);
+}
