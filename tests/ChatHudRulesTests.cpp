@@ -1,0 +1,254 @@
+// Fallout 4 Online: the chat box in the HUD's bottom-left corner (src/game/ChatHudRules.h).
+
+#include "Test.h"
+
+#include "game/ChatHudRules.h"
+
+namespace
+{
+	std::string Talk(const ChatHudRules::Panel& a_panel)
+	{
+		std::string talk;
+		for (const auto& line : a_panel.lines) {
+			talk += (talk.empty() ? "" : "\n") + line.Whole();
+		}
+		return talk;
+	}
+}
+
+TEST("chat box: nothing to show, no box; a fresh line shows, and an idle box is the same box every time")
+{
+	using ChatHudRules::Entry;
+	CHECK(!ChatHudRules::Build({}, std::nullopt, false));
+	const auto panel = ChatHudRules::Build({ { "Server", "Welcome", true, 1.0 }, { "amy", "hi", false, 0.5, 7 } }, std::nullopt, true);
+	CHECK(panel.has_value());
+	CHECK(Talk(*panel) == "Server: Welcome\namy: hi");
+	CHECK(panel->lines[0].server);
+	CHECK(panel->lines[0].name == "Server:");
+	CHECK(!panel->lines[1].server);
+	CHECK(!panel->typing);
+	CHECK(panel->input.empty());  // no cursor either, so it isn't redrawn as time passes
+	CHECK(!panel->ask);
+	CHECK(panel == ChatHudRules::Build({ { "Server", "Welcome", true, 1.2 }, { "amy", "hi", false, 0.7, 7 } }, std::nullopt, false));
+}
+
+TEST("chat box: a line goes after its time, unless the box is open for typing")
+{
+	using ChatHudRules::Entry;
+	const std::vector<Entry> talk{ { "amy", "old", false, ChatHudRules::SHOW_FOR + 1.0 }, { "zed", "new", false, 2.0 } };
+	CHECK(Talk(*ChatHudRules::Build(talk, std::nullopt, false)) == "zed: new");
+	CHECK(!ChatHudRules::Build({ talk[0] }, std::nullopt, false));
+	const auto typing = ChatHudRules::Build(talk, std::string{}, false);
+	CHECK(Talk(*typing) == "amy: old\nzed: new");
+	// Opened with nothing said yet: the box is there to type in.
+	const auto empty = ChatHudRules::Build({}, std::string{}, true);
+	CHECK(empty.has_value());
+	CHECK(empty->lines.empty());
+	CHECK(empty->typing);
+}
+
+TEST("chat box: the line being typed shows with a blinking cursor, and a hint until something is typed")
+{
+	const auto empty = ChatHudRules::Build({}, std::string{}, true);
+	CHECK(empty->input == "Say: _");
+	CHECK(empty->hint == "Enter sends - Esc closes");
+	const auto typed = ChatHudRules::Build({}, std::string{ "hello" }, true);
+	CHECK(typed->input == "Say: hello_");
+	CHECK(typed->hint.empty());
+	const auto blink = ChatHudRules::Build({}, std::string{ "hello" }, false);
+	CHECK(blink->input == "Say: hello");
+	CHECK(*typed != *blink);  // a change, so the box is drawn again
+	// With another player's line up, the hint says its name can be clicked.
+	CHECK(ChatHudRules::Build({ { "amy", "hi", false, 1.0, 7 } }, std::string{}, true)->hint == "Enter sends - Esc closes - click a name to trade");
+}
+
+TEST("chat box: only the newest lines, and no more rows than the box holds")
+{
+	using ChatHudRules::Entry;
+	std::vector<Entry> talk;
+	for (int i = 0; i < 20; ++i) {
+		talk.push_back({ "amy", std::format("line {}", i), false, 1.0 });
+	}
+	const auto idle = ChatHudRules::Build(talk, std::nullopt, false);
+	CHECK(idle->lines.size() == ChatHudRules::IDLE_LINES);
+	CHECK(idle->lines.back().text == "line 19");
+	CHECK(idle->lines.front().text == "line 14");
+	const auto typing = ChatHudRules::Build(talk, std::string{}, false);
+	CHECK(typing->lines.size() == ChatHudRules::TYPING_LINES);
+	// Long lines wrap to several rows each: fewer of them fit, the newest always.
+	std::vector<Entry> longTalk;
+	for (int i = 0; i < 10; ++i) {
+		longTalk.push_back({ "amy", std::string(160, static_cast<char>('a' + i)), false, 1.0 });
+	}
+	const auto wrapped = ChatHudRules::Build(longTalk, std::string{}, false);
+	CHECK(wrapped->lines.size() >= 1);
+	CHECK(wrapped->lines.size() < ChatHudRules::TYPING_LINES);
+	CHECK(wrapped->lines.back().text == std::string(160, 'j'));
+	std::size_t rows = 0;
+	for (const auto& line : wrapped->lines) {
+		rows += ChatHudRules::EstimateRows(line.Whole());
+	}
+	CHECK(rows <= ChatHudRules::MAX_ROWS);
+	// One line too long for the whole box still shows.
+	CHECK(ChatHudRules::Build({ { "amy", std::string(4000, 'a'), false, 1.0 } }, std::nullopt, false).has_value());
+}
+
+TEST("chat box: nothing a player sends can break the box's lines, and a name is counted as the HUD counts")
+{
+	using ChatHudRules::Entry;
+	const auto panel = ChatHudRules::Build({ { "bad\nname", "two\nlines\tand a tab", false, 1.0 }, { "zed", "ok", false, 1.0 } }, std::nullopt, false);
+	CHECK(Talk(*panel) == "badname: twolinesand a tab\nzed: ok");
+	CHECK(ChatHudRules::Build({}, std::string{ "a\nb" }, false)->input == "Say: ab");
+	// A two-byte character is one unit to the HUD, an emoji two: the name's color ends where the HUD has its end.
+	CHECK(ChatHudRules::Utf16Length("abc") == 3);
+	CHECK(ChatHudRules::Utf16Length("\xD0\x96") == 1);
+	CHECK(ChatHudRules::Utf16Length("\xF0\x9F\x98\x80") == 2);
+	CHECK(ChatHudRules::Utf16Length("\xFF") == 1);  // a stray byte: one box
+	CHECK(ChatHudRules::Utf16Length(ChatHudRules::Build({ { "\xD0\x96\xD0\x96", "x", false, 1.0 } }, std::nullopt, false)->lines[0].name) == 3);
+	// A very long name is cut as the players list cuts it.
+	const auto longName = ChatHudRules::Build({ { std::string(60, 'n'), "hi", false, 1.0 } }, std::nullopt, false);
+	CHECK(longName->lines[0].name.size() == ChatHudRules::NAME_LENGTH + 1);
+}
+
+TEST("chat box: another player's name can be clicked to trade, never the server's or our own")
+{
+	using ChatHudRules::Entry;
+	const auto panel = ChatHudRules::Build({ { "Server", "hi", true, 1.0, 0 }, { "You", "hi", false, 1.0, 3, true }, { "amy", "hi", false, 1.0, 7 } }, std::string{}, false);
+	CHECK(panel->lines[0].trade == 0);
+	CHECK(panel->lines[1].trade == 0);
+	CHECK(panel->lines[2].trade == 7);
+	// The name's place: the line's first row, from the text's left edge, as wide as the name.
+	const auto target = ChatHudRules::NameTarget(40.0, 50.0, 7);
+	CHECK(target.click == ChatHudRules::Click::kTrade);
+	CHECK(target.player == 7);
+	CHECK(target.top == 40.0);
+	CHECK(target.right - target.left == 58.0);
+	// A click lands on it wherever the box is drawn: here at (28, 400) at full size on the 16:9 stage.
+	const PlayersHudRules::Spot spot{ 28.0, 400.0, 1.0 };
+	const auto                  x = (28.0 + ChatHudRules::ACCENT + ChatHudRules::PAD_X + 10.0) / 1280.0;
+	const auto                  hit = ChatHudRules::HitTest({ target }, {}, spot, x, 450.0 / 720.0);
+	CHECK(hit.click == ChatHudRules::Click::kTrade);
+	CHECK(hit.player == 7);
+	CHECK(ChatHudRules::HitTest({ target }, {}, spot, x, 470.0 / 720.0).click == ChatHudRules::Click::kNone);  // the row under it
+	CHECK(ChatHudRules::HitTest({ target }, {}, spot, 0.5, 450.0 / 720.0).click == ChatHudRules::Click::kNone);  // the text beside it
+	// On a 4:3 screen the stage's edges are off it: the same fraction of the screen is another place on the stage.
+	const PlayersHudRules::Stage narrow{ 160.0, 0.0, 1120.0, 720.0 };
+	const PlayersHudRules::Spot  narrowSpot{ 188.0, 400.0, 1.0 };
+	const auto                   narrowX = (188.0 + ChatHudRules::ACCENT + ChatHudRules::PAD_X + 10.0 - 160.0) / 960.0;
+	CHECK(ChatHudRules::HitTest({ target }, narrow, narrowSpot, narrowX, 450.0 / 720.0).player == 7);
+	// A box drawn at half size: its targets are half as far from its corner.
+	const PlayersHudRules::Spot half{ 28.0, 400.0, 0.5 };
+	CHECK(ChatHudRules::HitTest({ target }, {}, half, (28.0 + (ChatHudRules::ACCENT + ChatHudRules::PAD_X + 10.0) / 2.0) / 1280.0, 425.0 / 720.0).player == 7);
+	// A click that makes no sense, or no box: nothing.
+	const auto nan = std::numeric_limits<double>::quiet_NaN();
+	CHECK(ChatHudRules::HitTest({ target }, {}, spot, nan, 0.5).click == ChatHudRules::Click::kNone);
+	CHECK(ChatHudRules::HitTest({ target }, {}, spot, 1.5, 0.5).click == ChatHudRules::Click::kNone);
+	CHECK(ChatHudRules::HitTest({}, {}, {}, 0.1, 0.9).click == ChatHudRules::Click::kNone);
+	CHECK(ChatHudRules::HitTest({ target }, {}, { 0.0, 0.0, 0.0 }, 0.1, 0.9).click == ChatHudRules::Click::kNone);
+}
+
+TEST("chat box: a trade request shows over the talk until answered, with buttons once the box is open")
+{
+	using ChatHudRules::Entry;
+	// Nothing said, nobody typing: the request alone brings the box up, and says how to answer.
+	const auto idle = ChatHudRules::Build({}, std::nullopt, false, "amy", "Y");
+	CHECK(idle.has_value());
+	CHECK(idle->ask->text == "amy wants to trade");
+	CHECK(idle->ask->buttons.empty());
+	CHECK(idle->ask->hint == "Press Y to answer");
+	const auto open = ChatHudRules::Build({}, std::string{}, false, "amy", "Y");
+	CHECK((open->ask->buttons == std::vector<std::string>{ "Accept", "Decline", "Block" }));
+	CHECK(open->ask->hint.empty());
+	CHECK(!ChatHudRules::Build({}, std::string{}, false)->ask);
+	// The buttons sit side by side, each as wide as its text, in the order of what they do.
+	const auto buttons = ChatHudRules::ButtonTargets(30.0, { 50.0, 60.0, 40.0 });
+	CHECK(buttons.size() == 3);
+	CHECK(buttons[0].click == ChatHudRules::Click::kAccept);
+	CHECK(buttons[1].click == ChatHudRules::Click::kDecline);
+	CHECK(buttons[2].click == ChatHudRules::Click::kBlock);
+	CHECK(buttons[0].left == ChatHudRules::ACCENT + ChatHudRules::PAD_X);
+	CHECK(buttons[0].right - buttons[0].left == 50.0 + ChatHudRules::BUTTON_PAD * 2.0);
+	CHECK(buttons[1].left == buttons[0].right + ChatHudRules::BUTTON_GAP);
+	CHECK(buttons[2].left == buttons[1].right + ChatHudRules::BUTTON_GAP);
+	CHECK(buttons[2].right <= ChatHudRules::WIDTH);
+	const PlayersHudRules::Spot spot{ 0.0, 0.0, 1.0 };
+	CHECK(ChatHudRules::HitTest(buttons, {}, spot, (buttons[1].left + 5.0) / 1280.0, 40.0 / 720.0).click == ChatHudRules::Click::kDecline);
+	CHECK(ChatHudRules::HitTest(buttons, {}, spot, (buttons[0].right + 2.0) / 1280.0, 40.0 / 720.0).click == ChatHudRules::Click::kNone);  // the gap between two
+}
+
+TEST("chat box: it is as tall as its parts, the request on top and the typed line at the bottom")
+{
+	ChatHudRules::Panel idle;
+	idle.lines.push_back({ "amy:", "hi" });
+	const auto small = ChatHudRules::LayOut(idle, 0.0, 0.0, { 20.0 }, 0.0, 0.0);
+	CHECK(small.height == ChatHudRules::PAD_Y * 2.0 + 20.0);
+	CHECK(!small.rule);
+	CHECK(!small.askRule);
+	CHECK((small.lineTops == std::vector<double>{ ChatHudRules::PAD_Y }));
+	ChatHudRules::Panel typing = idle;
+	typing.typing = true;
+	const auto open = ChatHudRules::LayOut(typing, 0.0, 0.0, { 20.0, 40.0 }, 22.0, 0.0);
+	CHECK((open.lineTops == std::vector<double>{ ChatHudRules::PAD_Y, ChatHudRules::PAD_Y + 20.0 }));
+	CHECK(open.rule);
+	CHECK(open.ruleTop > ChatHudRules::PAD_Y + 60.0);
+	CHECK(open.inputTop > open.ruleTop);
+	CHECK(open.height == open.inputTop + 22.0 + ChatHudRules::PAD_Y);
+	// Nothing said yet: the typed line and its hint alone, no rule over them.
+	typing.lines.clear();
+	const auto bare = ChatHudRules::LayOut(typing, 0.0, 0.0, {}, 22.0, 21.0);
+	CHECK(!bare.rule);
+	CHECK(bare.inputTop == ChatHudRules::PAD_Y);
+	CHECK(bare.hintTop == ChatHudRules::PAD_Y + 22.0);
+	CHECK(bare.height == ChatHudRules::PAD_Y * 2.0 + 43.0);
+	// A request: its text, its buttons, a rule, then the talk. Alone, no rule.
+	ChatHudRules::Panel asked = idle;
+	asked.ask = ChatHudRules::Ask{ "amy wants to trade", {}, "Press Y to answer" };
+	const auto with = ChatHudRules::LayOut(asked, 20.0, 24.0, { 20.0 }, 0.0, 0.0);
+	CHECK(with.askTop == ChatHudRules::PAD_Y);
+	CHECK(with.buttonsTop == ChatHudRules::PAD_Y + 20.0 + ChatHudRules::ASK_GAP);
+	CHECK(with.askRule);
+	CHECK(with.askRuleTop > with.buttonsTop + 24.0);
+	CHECK(with.lineTops[0] > with.askRuleTop);
+	CHECK(with.height == with.lineTops[0] + 20.0 + ChatHudRules::PAD_Y);
+	asked.lines.clear();
+	const auto alone = ChatHudRules::LayOut(asked, 20.0, 24.0, {}, 0.0, 0.0);
+	CHECK(!alone.askRule);
+	CHECK(alone.height == ChatHudRules::PAD_Y * 2.0 + 20.0 + ChatHudRules::ASK_GAP + 24.0);
+	// The HUD's own measure counts; without one, the estimate (a row per line, more for a line that wraps).
+	CHECK(ChatHudRules::FieldHeight(40.0, "a\nb") == 40.0 + PlayersHudRules::GUTTER + 2.0);
+	CHECK(ChatHudRules::FieldHeight(std::nullopt, "a\nb") == 2.0 * ChatHudRules::ROW_HEIGHT + PlayersHudRules::GUTTER + 2.0);
+	CHECK(ChatHudRules::FieldHeight(0.0, "a") == ChatHudRules::ROW_HEIGHT + PlayersHudRules::GUTTER + 2.0);
+	CHECK(ChatHudRules::FieldHeight(std::nullopt, std::string(400, 'a')) > 2.0 * ChatHudRules::ROW_HEIGHT);
+	CHECK(ChatHudRules::FieldHeight(30.0, "") == 0.0);
+}
+
+TEST("chat box: bottom left of the screen, over the health bar, growing upwards, on any screen")
+{
+	ChatHudRules::Layout layout;
+	layout.height = 100.0;
+	const auto wide = ChatHudRules::Place({}, layout);
+	CHECK(wide.x == ChatHudRules::MARGIN_X);
+	CHECK(wide.y == 720.0 - ChatHudRules::BOTTOM_GAP - 100.0);
+	CHECK(wide.scale == 1.0);
+	layout.height = 200.0;
+	CHECK(ChatHudRules::Place({}, layout).y == 720.0 - ChatHudRules::BOTTOM_GAP - 200.0);  // the bottom stays put
+	// 4:3: the stage's left edge is off the screen; the box starts at the screen's edge, not the stage's.
+	const auto narrow = ChatHudRules::Place({ 160.0, 0.0, 1120.0, 720.0 }, layout);
+	CHECK(narrow.x == 160.0 + ChatHudRules::MARGIN_X);
+	// 21:9: the screen is wider than the stage.
+	CHECK(ChatHudRules::Place({ -220.0, 0.0, 1500.0, 720.0 }, layout).x == -220.0 + ChatHudRules::MARGIN_X);
+	// Too tall for the room under the players list: drawn smaller, its bottom still in place, never under half size.
+	layout.height = 876.0;
+	const auto tall = ChatHudRules::Place({}, layout);
+	CHECK(tall.scale == 0.5);
+	CHECK(tall.y == 720.0 - ChatHudRules::BOTTOM_GAP - 438.0);
+	layout.height = 500.0;
+	const auto fits = ChatHudRules::Place({}, layout);
+	CHECK(fits.scale < 1.0);
+	CHECK(fits.y >= ChatHudRules::TOP_GAP - 0.001);
+	// A stage that makes no sense: the whole 16:9 stage.
+	layout.height = 100.0;
+	const auto nan = std::numeric_limits<double>::quiet_NaN();
+	CHECK(ChatHudRules::Place({ nan, nan, nan, nan }, layout).x == ChatHudRules::MARGIN_X);
+	CHECK(ChatHudRules::Place({ 0.0, 0.0, 0.0, 0.0 }, layout).y == 720.0 - ChatHudRules::BOTTOM_GAP - 100.0);
+}

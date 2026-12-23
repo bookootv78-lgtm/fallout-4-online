@@ -7,6 +7,7 @@
 #include "game/UiPanel.h"
 #include "game/MenuIcons.h"
 #include "game/OpenMenus.h"
+#include "game/ChatHud.h"
 #include "game/PlayersHud.h"
 #include "game/Party.h"
 #include "MainThread.h"
@@ -321,6 +322,7 @@ namespace Compass
 			Hud::OnHudAdvance();
 			UiPanel::OnHudAdvance(a_this);
 			PlayersHud::OnHudAdvance(a_this);  // Fallout 4 Online: who is online, top left
+			ChatHud::OnHudAdvance(a_this);     // Fallout 4 Online: the chat box, bottom left
 			// The icons over friends in a menu (MenuIcons), queued by their own frame.
 			MenuIcons::OnHudAdvance(a_this);
 			Update(hudCompass, a_this);

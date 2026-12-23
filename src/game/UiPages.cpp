@@ -1,6 +1,7 @@
 #include "game/UiPages.h"
 #include "game/Online.h"
 #include "game/AltStart.h"
+#include "game/ChatHud.h"
 
 #include "BugReport.h"
 #include "Config.h"
@@ -1007,7 +1008,9 @@ namespace UiPages
 		void ShowTradeItems(std::size_t a_page);
 		void ShowBrowser(std::size_t a_page);
 		void ShowJoinByAddress(bool a_reveal);
+		void ShowTradeAccepted();
 		bool chatOnOpen = false;  // the chat key opened the panel: the chat box, not the main page
+		bool tradeOnOpen = false;  // a trade accepted in the chat box opened it: the trade's page
 		bool browserOnOpen = false;  // online only (bOpenBrowser): the server browser, not the main page
 
 		// The panel's first page: the chat box or the server browser when that is what opened it, else the main page.
@@ -1015,6 +1018,8 @@ namespace UiPages
 		{
 			if (std::exchange(chatOnOpen, false)) {
 				ShowChatInput();
+			} else if (std::exchange(tradeOnOpen, false)) {
+				ShowTradeAccepted();
 			} else if (std::exchange(browserOnOpen, false)) {
 				ShowBrowser(0);
 			} else {
@@ -1079,6 +1084,13 @@ namespace UiPages
 
 		std::string                typedChat;     // the chat line being typed
 		Clock::time_point          tradeOpeningUntil{};  // accepted a trade: "opening" until the server's state comes
+		std::optional<Clock::time_point> tradeOpenAt;    // accepted in the chat box: the trade's page opens then
+
+		void ShowTradeAccepted()
+		{
+			tradeOpeningUntil = Clock::now() + 5s;
+			ShowTrade(0);
+		}
 
 		void Live(std::function<void()> a_show, std::function<std::uint64_t()> a_stamp)
 		{
@@ -1091,8 +1103,33 @@ namespace UiPages
 			return Online::Serial();
 		}
 
+		// The chat box in the HUD's bottom-left corner has the keyboard (UiPanel::OpenChatLine): no page, the line shows there.
+		bool InChatBox()
+		{
+			return inPanel && UiPanel::Quiet();
+		}
+
+		void CloseChatBox()
+		{
+			typedChat.clear();
+			typing = Typing::kNone;
+			inPanel = false;
+			UiPanel::Close();
+		}
+
 		void ShowChatInput()
 		{
+			if (InChatBox()) {
+				buttons.clear();
+				mainShowing = false;
+				livePage.reset();
+				listeningFor = -1;
+				modsShowing = false;
+				nextPage = {};
+				typing = Typing::kChat;
+				UiPanel::CaptureText(true);
+				return;  // ChatHud draws what is typed (Frame hands it over)
+			}
 			std::string body;
 			for (const auto& line : Online::RecentChat()) {
 				body += line + "\n";
@@ -1839,7 +1876,34 @@ namespace UiPages
 			return;
 		}
 		chatOnOpen = true;
+		// The chat box at the bottom left, as in any online game: typed there, with the game going on behind it. The
+		// menu's dialog only where that box can't be had (not in a session, or a HUD that won't draw it).
+		if (ChatHud::Working() && Session::GetStatus().link == Session::Status::Link::kJoined && Hud::IsSettled() && UiPanel::OpenChatLine()) {
+			return;
+		}
 		OpenFromKey();
+	}
+
+	void ChatClick(double a_u, double a_v)
+	{
+		if (!InChatBox()) {
+			return;
+		}
+		if (ChatHud::Click(a_u, a_v)) {
+			// A trade accepted: the box closes and the trade's page opens, once the unseen menu has gone.
+			CloseChatBox();
+			tradeOpenAt = Clock::now() + 400ms;
+		}
+	}
+
+	void ChatEnter()
+	{
+		if (!InChatBox() || typing != Typing::kChat) {
+			return;
+		}
+		auto line = std::exchange(typedChat, {});
+		CloseChatBox();
+		Online::SendChat(line);
 	}
 
 	void PanelPress(std::uint32_t a_serial, std::uint32_t a_row)
@@ -1895,6 +1959,9 @@ namespace UiPages
 			} else if (!AddChatTyped(typedChat, a_character)) {
 				return;
 			}
+			if (InChatBox()) {
+				return;  // ChatHud draws it
+			}
 			nextPage.keepRow = true;
 			ShowChatInput();
 			return;
@@ -1939,6 +2006,9 @@ namespace UiPages
 		if (typing == Typing::kChat) {  // Fallout 4 Online: the first line, what fits
 			for (const unsigned char c : std::string_view{ text }.substr(0, text.find_first_of("\r\n"))) {
 				AddChatTyped(typedChat, c);
+			}
+			if (InChatBox()) {
+				return;  // ChatHud draws it
 			}
 			nextPage.keepRow = true;
 			ShowChatInput();
@@ -1992,6 +2062,10 @@ namespace UiPages
 		if (!inPanel) {
 			return;
 		}
+		if (InChatBox()) {
+			CloseChatBox();  // Esc: nothing is sent
+			return;
+		}
 		if (buttons.empty() && !pendingJoin && !pendingHost) {
 			inPanel = false;
 			UiPanel::Close();
@@ -2003,6 +2077,8 @@ namespace UiPages
 
 	void Frame()
 	{
+		// Fallout 4 Online: the chat box shows the line being typed while it has the keyboard, and not a frame longer.
+		ChatHud::SetTyping(InChatBox() && typing == Typing::kChat && UiPanel::Showing() ? std::optional{ typedChat } : std::nullopt);
 		// The panel went (the game closed it for a load, say): the pages with it.
 		if (inPanel && !UiPanel::Showing()) {
 			REX::INFO("Menu: the panel has gone");
@@ -2046,6 +2122,13 @@ namespace UiPages
 		}
 		wasDown = down;
 		AutoOnline();  // Fallout 4 Online
+		if (tradeOpenAt && Clock::now() >= *tradeOpenAt) {
+			tradeOpenAt.reset();
+			if (!UiPanel::Showing()) {
+				tradeOnOpen = true;
+				UiPanel::OpenCentered();
+			}
+		}
 		if (std::exchange(keyWaiting, false)) {
 			UiPanel::OpenCentered();
 		}
