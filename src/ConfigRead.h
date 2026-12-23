@@ -366,6 +366,10 @@ namespace Config
 				a_settings.chatTimestamps = detail::ParseBool(value);
 			} else if (key == "bChatCompact") {
 				a_settings.chatCompact = detail::ParseBool(value);
+			} else if (key == "bChatSound") {
+				a_settings.chatSound = detail::ParseBool(value);
+			} else if (key == "bChatTip") {
+				a_settings.chatTip = detail::ParseBool(value);
 			} else if (key == "bAutoStart") {
 				a_settings.autoStart = detail::ParseBool(value);
 			} else if (key == "bOnlineOnly") {

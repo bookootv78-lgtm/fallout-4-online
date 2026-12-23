@@ -35,6 +35,10 @@ namespace ChatHud
 	// typed show all the same.
 	void ToggleHidden();
 
+	// Main thread. A chat line came: another player's gets a soft sound, one that names us another (bChatSound,
+	// /chat sound off), spaced out so a busy chat is not a drum roll.
+	void Heard(bool a_server, bool a_self, bool a_mention);
+
 	// Whether chat shows in the box: the HUD has not refused to draw it. Any thread.
 	[[nodiscard]] bool Working();
 }

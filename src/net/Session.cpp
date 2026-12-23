@@ -1861,6 +1861,11 @@ namespace Session
 			static_cast<int>(hostInfo->result), static_cast<int>(hostInfo->action), hostInfoSerial);
 	}
 
+	std::string OwnName()
+	{
+		return PlayerName();
+	}
+
 	Status GetStatus()
 	{
 		Status status;

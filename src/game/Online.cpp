@@ -1,10 +1,12 @@
 #include "game/Online.h"
 #include "game/ChatHud.h"
+#include "game/ChatNotices.h"
 #include "game/Extras.h"
 
 #include "game/Hud.h"
 #include "game/Karma.h"
 #include "game/RemotePlayers.h"
+#include "net/Session.h"
 #include "Text.h"
 
 #include <deque>
@@ -30,6 +32,7 @@ namespace Online
 			bool              server = false;
 			Clock::time_point at{};
 			std::uint32_t     player = 0;
+			bool              mention = false;
 		};
 		std::deque<Kept>                       entries;  // the same lines, for the chat box on the HUD
 		// Players whose trade requests are declined unseen (BlockTrades), by name: an id is another player's after
@@ -203,12 +206,16 @@ namespace Online
 		const auto who = a_line.playerId == 0 ? Text::Get("online.server") : NameOf(a_line.playerId);
 		auto       line = std::format("{}: {}", who, a_line.text);
 		chat.push_back(line);
-		entries.push_back({ who, a_line.text, a_line.playerId == 0, Clock::now(), a_line.playerId });
+		const bool server = a_line.playerId == 0;
+		const bool self = !server && a_line.playerId == localId;
+		const bool mention = !server && !self && ChatNotices::Mentions(a_line.text, Session::OwnName());
+		entries.push_back({ who, a_line.text, server, Clock::now(), a_line.playerId, mention });
 		while (chat.size() > CHAT_KEPT) {
 			chat.pop_front();
 			entries.pop_front();
 		}
 		++serial;
+		ChatHud::Heard(server, self, mention);
 		// The chat box in the bottom-left corner shows it. Only where that box can't be drawn does it go to the HUD's
 		// own message list at the top left, as every line once did.
 		if (!ChatHud::Working()) {
@@ -238,7 +245,7 @@ namespace Online
 		const auto             now = Clock::now();
 		std::vector<ChatEntry> list;
 		for (const auto& entry : entries) {
-			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId });
+			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention });
 		}
 		return list;
 	}
