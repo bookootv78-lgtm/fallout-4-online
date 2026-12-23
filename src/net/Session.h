@@ -98,6 +98,8 @@ namespace Session
 		bool          hostWaiting = false;  // bHost, but not hosting yet: it starts once we're in the world, out of Vault 111
 	};
 	[[nodiscard]] Status GetStatus();
+	// The name we go by in the session (the one said hello with). Main thread.
+	[[nodiscard]] std::string OwnName();
 
 	// Our mods compared with the host's, once the host's list came: with a refusal for the load order, with the welcome
 	// when ours differs only in plugins the host lets differ, or after AskHostMods. None otherwise (our load order is

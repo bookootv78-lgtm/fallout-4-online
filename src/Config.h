@@ -185,6 +185,8 @@ namespace Config
 		bool          chatHudColor = false;    // the HUD's own color in place of red
 		bool          chatTimestamps = false;
 		bool          chatCompact = false;
+		bool          chatSound = true;        // a soft sound for another player's line, another for one that names us
+		bool          chatTip = true;          // the chat box's one-time tip is still to be shown (written false once it was)
 		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F11 by default (it was F9, the game's own quickload,
 		// which could load a save instead).
 		std::uint32_t keyPhoto = 0x7A;

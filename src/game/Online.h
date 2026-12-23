@@ -26,6 +26,7 @@ namespace Online
 		double      age = 0.0;  // seconds
 		std::uint32_t player = 0;  // who said it: 0 for the server
 		bool          self = false;
+		bool          mention = false;  // another player's line that names us
 	};
 	[[nodiscard]] std::vector<ChatEntry> ChatEntries();
 

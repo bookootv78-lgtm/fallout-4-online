@@ -2,7 +2,9 @@
 
 #include "Config.h"
 #include "game/ChatHudRules.h"
+#include "game/ChatNotices.h"
 #include "game/ChatSettings.h"
+#include "game/ClickWatch.h"
 #include "game/Equipment.h"
 #include "game/Hud.h"
 #include "game/Online.h"
@@ -38,6 +40,10 @@ namespace ChatHud
 		bool                       hidden = false;      // the player hid the talk; main thread
 		bool                       animating = false;   // a line is fading or sliding: looked at more often; main thread
 		bool                       lookChanged = false; // main thread
+		Clock::time_point          hiddenAt{};          // when the talk was hidden; main thread
+		ChatNotices::Sounds        sounds;              // main thread
+		std::optional<Clock::time_point> joinedAt;      // since when we are in the session, for the one-time tip; main thread
+		constexpr auto             TIP_AFTER = 8s;      // into the session: the welcome lines have had their moment
 
 		bool Draw(GValue& a_graphics, const char* a_method, std::initializer_list<GValue> a_args)
 		{
@@ -234,8 +240,12 @@ namespace ChatHud
 					hint = MakeBlock(a_movie, a_panel.hint, RED_SOFT);
 				}
 			}
+			std::optional<Block> badge;
+			if (!a_panel.badge.empty()) {
+				badge = MakeBlock(a_movie, a_panel.badge, RED_SOFT);
+			}
 			const auto askRow = !buttons.empty() ? BUTTON_HEIGHT : askHint ? askHint->height : 0.0;
-			const auto layout = LayOut(a_panel, ask ? ask->height : 0.0, askRow, lineHeights, input ? input->height : 0.0, hint ? hint->height : 0.0);
+			const auto layout = LayOut(a_panel, ask ? ask->height : 0.0, askRow, lineHeights, input ? input->height : 0.0, hint ? hint->height : 0.0, badge ? badge->height : 0.0);
 			auto       targets = ButtonTargets(layout.buttonsTop, buttonWidths);
 
 			const auto left = ACCENT + PAD_X;
@@ -250,6 +260,12 @@ namespace ChatHud
 			}
 			if (layout.rule) {
 				Rect(graphics, RED, 0.45, left, layout.ruleTop, layout.width - ACCENT - PAD_X * 2.0, 1.0);
+			}
+			// A line that names us: a band of the box's color behind it.
+			for (std::size_t i = 0; i < a_panel.lines.size(); ++i) {
+				if (a_panel.lines[i].mention) {
+					Rect(graphics, RED, 0.22 * a_panel.lines[i].alpha, ACCENT, layout.lineTops[i], layout.width - ACCENT, lineHeights[i]);
+				}
 			}
 			// The buttons: Accept filled red, the others outlined by a darker plate.
 			for (std::size_t i = 0; i < targets.size(); ++i) {
@@ -277,6 +293,9 @@ namespace ChatHud
 			}
 			if (hint) {
 				PutBlock(panel, *hint, left, layout.hintTop);
+			}
+			if (badge) {
+				PutBlock(panel, *badge, left, layout.badgeTop);
 			}
 
 			const auto                   frame = a_movie->GetVisibleFrameRect();
@@ -368,6 +387,7 @@ namespace ChatHud
 		}
 		if (result.hide) {
 			hidden = *result.hide;
+			hiddenAt = Clock::now();
 			lookChanged = true;
 		}
 		if (!result.say.empty()) {
@@ -379,6 +399,7 @@ namespace ChatHud
 	void ToggleHidden()
 	{
 		hidden = !hidden;
+		hiddenAt = Clock::now();
 		lookChanged = true;
 		Online::Note(Text::Get(hidden ? "chat.hidden" : "chat.shown"));
 	}
@@ -440,8 +461,20 @@ namespace ChatHud
 		}
 	}
 
+	void Heard(bool a_server, bool a_self, bool a_mention)
+	{
+		const auto sound = sounds.Pick(Config::Get().chatSound && Working(), a_server, a_self, a_mention, Clock::now());
+		if (const auto name = ChatNotices::SoundName(sound)) {
+			ClickWatch::Note(ClickRates::Source::kChatSound);
+			RE::UIUtils::PlayMenuSound(name);
+		}
+	}
+
 	void SetTyping(const std::optional<ChatHudRules::Typing>& a_typed)
 	{
+		if (a_typed && hidden) {
+			hiddenAt = Clock::now();  // the box is open: what came is seen
+		}
 		if (!a_typed) {
 			dragging = false;
 		}
@@ -472,16 +505,27 @@ namespace ChatHud
 			scene.powerArmor = player && Equipment::InPowerArmor(player);
 			scene.busy = OpenMenus::AnyOpen({ OpenMenus::Menu::kDialogue, OpenMenus::Menu::kVats, OpenMenus::Menu::kFader });
 			scene.hidden = hidden;
+			// The one-time tip, a few seconds into the first session the box shows in.
+			if (!joinedAt) {
+				joinedAt = now;
+			}
+			if (settings.chatTip && now - *joinedAt >= TIP_AFTER && Hud::IsSettled()) {
+				Config::Mutable().chatTip = false;
+				Config::Write("bChatTip", "false");
+				Online::Note(Text::Format("chat.first_tip", { { "key", UiKeyNames::Display(settings.keyChat) } }));
+			}
 			const auto look = ChatSettings::LookOf(settings, settings.chatHudColor ? HudColor(scene.powerArmor) : std::nullopt);
 			std::vector<ChatHudRules::Entry> entries;
 			for (auto& entry : Online::ChatEntries()) {
-				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{} });
+				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{}, entry.mention });
 			}
+			scene.unread = hidden ? ChatHudRules::Unread(entries, std::chrono::duration<double>(now - hiddenAt).count()) : 0;
 			const auto asked = Online::Asked();
 			panel = ChatHudRules::BuildTyping(entries, typed, Cursor(), asked ? Online::PlayerName(asked->second) : std::string{}, UiKeyNames::Display(settings.keyChat), look, scene);
 			animating = panel && ChatHudRules::Animating(entries, typed.has_value(), look);
 		} else {
 			animating = false;
+			joinedAt.reset();
 		}
 		std::scoped_lock l{ textLock };
 		latest = std::move(panel);

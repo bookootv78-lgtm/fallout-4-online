@@ -43,7 +43,7 @@ namespace ChatHudRules
 	inline constexpr double FADE = 2.0;                 // seconds a line takes to fade out at the end of its time
 	inline constexpr double SLIDE = 0.25;               // and to slide in as it comes
 	inline constexpr double SLIDE_DISTANCE = 18.0;
-	inline constexpr std::size_t COMPACT_LINES = 3;
+	inline constexpr std::size_t COMPACT_LINES = 1;         // compact: only the newest line
 	inline constexpr std::uint32_t RED = 0xFF3B3B;      // the players list's red (PlayersHud)
 
 	// Which corner of the screen the box sits in.
@@ -64,7 +64,7 @@ namespace ChatHudRules
 		std::uint16_t seconds = 20;  // how long a line stays up when nobody is typing
 		Corner        corner = Corner::kBottomLeft;
 		bool          timestamps = false;
-		bool          compact = false;  // idle: the last few lines on a faint plate
+		bool          compact = false;  // idle: only the newest line, on a faint plate
 		std::uint32_t accent = RED;     // the bar's and the names' color (the HUD's own with bChatHudColor)
 
 		bool operator==(const Look&) const = default;
@@ -77,6 +77,7 @@ namespace ChatHudRules
 		bool powerArmor = false;  // in a frame: the box sits higher
 		bool busy = false;        // talking to someone, in VATS, the screen faded: an idle box hides
 		bool hidden = false;      // the player hid the talk (Shift + the chat key)
+		std::size_t unread = 0;   // other players' lines that came since (Unread)
 	};
 
 	// The box's measures for a look.
@@ -123,6 +124,7 @@ namespace ChatHudRules
 		std::uint32_t player = 0;  // who said it: 0 for the server
 		bool          self = false;
 		std::string   stamp;       // when it came, as the player's clock had it ("14:05"); shown with timestamps on
+		bool          mention = false;  // it names us (ChatNotices::Mentions)
 	};
 
 	// A text as the box shows it: no control characters (a line break in a line would pass for a second line).
@@ -161,6 +163,7 @@ namespace ChatHudRules
 		std::string   stamp;       // "14:05", before the name (timestamps on)
 		double        alpha = 1.0; // fading out at the end of its time, in tenths
 		double        shift = 0.0; // sliding in from the left as it comes
+		bool          mention = false;  // it names us: marked
 
 		// What comes before the name, and the whole line as the box shows it.
 		[[nodiscard]] std::string Before() const { return stamp.empty() ? std::string{} : stamp + " "; }
@@ -202,6 +205,7 @@ namespace ChatHudRules
 		double             plate = 0.55;  // how dark the plate behind it all is
 		double             alpha = 1.0;   // the whole box: dimmed in a fight
 		bool               bare = false;  // compact and idle: no bar down the side
+		std::string        badge;         // the talk is hidden and lines came: "New messages: 3 - Shift + Y to show"
 		bool               powerArmor = false;
 
 		bool operator==(const Panel&) const = default;
@@ -246,6 +250,7 @@ namespace ChatHudRules
 			if (a_look.timestamps) {
 				line.stamp = Clean(entry->stamp).substr(0, 8);
 			}
+			line.mention = entry->mention && !entry->self && !entry->server;
 			// A line fades out over the last of its time (never while the box is open) and slides in as it comes, both
 			// in a few steps: the box is drawn again only when a step changes.
 			if (!a_typed && entry->age > measures.showFor - FADE) {
@@ -261,10 +266,16 @@ namespace ChatHudRules
 			rows += takes;
 			lines.push_back(std::move(line));
 		}
-		if (lines.empty() && !a_typed && a_asking.empty()) {
+		// Hidden, with lines the player has not seen: the box says how many, and how to see them.
+		std::string badge;
+		if (a_scene.hidden && !a_typed && a_scene.unread > 0) {
+			badge = ::Text::Format("chat.unread", { { "count", std::to_string(a_scene.unread) }, { "key", a_chatKey } });
+		}
+		if (lines.empty() && !a_typed && a_asking.empty() && badge.empty()) {
 			return std::nullopt;
 		}
 		Panel panel;
+		panel.badge = std::move(badge);
 		panel.lines.assign(lines.rbegin(), lines.rend());
 		panel.look = a_look;
 		panel.powerArmor = a_scene.powerArmor;
@@ -298,6 +309,12 @@ namespace ChatHudRules
 			}
 		}
 		return panel;
+	}
+
+	// How many lines came from other players while the talk was hidden, a_hiddenFor seconds ago.
+	[[nodiscard]] inline std::size_t Unread(const std::vector<Entry>& a_entries, double a_hiddenFor)
+	{
+		return static_cast<std::size_t>(std::ranges::count_if(a_entries, [&](const Entry& a_entry) { return !a_entry.server && !a_entry.self && a_entry.age < a_hiddenFor; }));
 	}
 
 	// Whether the box is in the middle of a fade or a slide: it is looked at more often then.
@@ -355,13 +372,15 @@ namespace ChatHudRules
 		bool                rule = false;
 		double              inputTop = 0.0;  // the line being typed, and the hint under it
 		double              hintTop = 0.0;
+		double              badgeTop = 0.0;  // "New messages: 3", under whatever else shows
 		Corner              corner = Corner::kBottomLeft;
 		bool                powerArmor = false;
 	};
 
 	// a_askHeight is the request's text, a_askRow its buttons or hint (both 0 with no request); a_lines the height of
 	// each line of the talk.
-	[[nodiscard]] inline Layout LayOut(const Panel& a_panel, double a_askHeight, double a_askRow, const std::vector<double>& a_lines, double a_inputHeight, double a_hintHeight)
+	[[nodiscard]] inline Layout LayOut(const Panel& a_panel, double a_askHeight, double a_askRow, const std::vector<double>& a_lines, double a_inputHeight, double a_hintHeight,
+		double a_badgeHeight = 0.0)
 	{
 		Layout layout;
 		layout.width = Measure(a_panel.look).width;
@@ -369,7 +388,7 @@ namespace ChatHudRules
 		layout.powerArmor = a_panel.powerArmor;
 		const auto pad = a_panel.bare ? PAD_Y / 2.0 : PAD_Y;
 		auto       at = pad;
-		const bool below = !a_lines.empty() || a_panel.typing;
+		const bool below = !a_lines.empty() || a_panel.typing || !a_panel.badge.empty();
 		if (a_panel.ask) {
 			layout.askTop = at;
 			at += a_askHeight + ASK_GAP;
@@ -396,6 +415,8 @@ namespace ChatHudRules
 			layout.hintTop = at;
 			at += a_hintHeight;
 		}
+		layout.badgeTop = at;
+		at += a_panel.badge.empty() ? 0.0 : a_badgeHeight;
 		layout.height = at + pad;
 		return layout;
 	}
