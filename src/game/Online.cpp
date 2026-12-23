@@ -14,6 +14,7 @@
 #include "Config.h"
 #include "PartyInvite.h"
 #include "ChatEvents.h"
+#include "ChatModeration.h"
 #include "Text.h"
 
 #include <map>
@@ -46,6 +47,7 @@ namespace Online
 			bool              action = false;
 			ChatChannels::Channel channel = ChatChannels::Channel::kAll;
 			std::string       to;
+			std::uint32_t     key = 0;  // ChatModeration::LineKey of the text as the server sent it
 		};
 		std::deque<Kept>                       entries;  // the same lines, for the chat box on the HUD
 		ChatChannels::Channel                  sendChannel = ChatChannels::Channel::kAll;  // the chat box's open tab
@@ -76,6 +78,21 @@ namespace Online
 		std::optional<Taken> taken;
 
 		RE::PlayerCharacter* Player() { return RE::PlayerCharacter::GetSingleton(); }
+
+		// Where our player stands outdoors (ChatFriends::Spot); world 0 indoors or with no player.
+		ChatFriends::Spot OwnSpot()
+		{
+			const auto player = Player();
+			const auto cell = player ? player->GetParentCell() : nullptr;
+			if (!cell || cell->IsInterior() || !cell->worldSpace) {
+				return {};
+			}
+			const auto at = player->data.location;
+			if (!std::isfinite(at.x) || !std::isfinite(at.y)) {
+				return {};
+			}
+			return { cell->worldSpace->GetFormID(), static_cast<std::int32_t>(std::clamp(at.x, -1.0e7f, 1.0e7f)), static_cast<std::int32_t>(std::clamp(at.y, -1.0e7f, 1.0e7f)) };
+		}
 
 		void Send(const Protocol::TradeMsg& a_msg) { outgoing.push_back(Protocol::Encode(a_msg, Protocol::MessageType::kTrade)); }
 
@@ -327,7 +344,12 @@ namespace Online
 				if (localId == 0) {
 					Hud::Notify(Text::Get("party.not_in_session"));
 				} else if (const auto found = ChatFriends::FindItem(names, parsed.rest)) {
-					Send(ChatFriends::ItemLine(carried[*found].name, carried[*found].count));
+					// What one of it weighs and is worth, where the game keeps those for the item.
+					const auto form = RE::TESForm::GetFormByID(carried[*found].base);
+					const auto weight = form ? form->As<RE::TESWeightForm>() : nullptr;
+					const auto value = form ? form->As<RE::TESValueForm>() : nullptr;
+					Send(ChatFriends::ItemLine(carried[*found].name, carried[*found].count, weight ? std::optional{ weight->GetFormWeight() } : std::nullopt,
+						value ? std::optional{ value->GetFormValue() } : std::nullopt));
 				} else {
 					Note(Text::Get("chat.item_none"));
 				}
@@ -340,7 +362,7 @@ namespace Online
 				if (localId == 0) {
 					Hud::Notify(Text::Get("party.not_in_session"));
 				} else if (place && *place) {
-					Send(ChatFriends::LocationLine(place));
+					Send(ChatFriends::LocationLine(place, OwnSpot()));
 				} else {
 					Note(Text::Get("chat.loc_none"));
 				}
@@ -564,6 +586,19 @@ namespace Online
 		++serial;
 	}
 
+	void ApplyRemoveLine(const Protocol::ChatLineGone& a_gone)
+	{
+		for (std::size_t i = entries.size(); i-- > 0;) {
+			if (entries[i].player == a_gone.playerId && entries[i].key == a_gone.line) {
+				entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(i));
+				if (i < chat.size()) {
+					chat.erase(chat.begin() + static_cast<std::ptrdiff_t>(i));
+				}
+			}
+		}
+		++serial;
+	}
+
 	void Typing()
 	{
 		const auto now = Clock::now();
@@ -650,11 +685,16 @@ namespace Online
 								   : channel == ChatChannels::Channel::kClan ? Text::Get("chat.label_clan") + " " + who + ":"
 								   : channel == ChatChannels::Channel::kTrade ? Text::Get("chat.label_trade") + " " + who + ":"
 								   : who + ":";
-		const auto line = label + " " + a_line.text;
+		// A "/loc" line's mark of where they stand becomes how far and which way that is from our player.
+		auto heard = a_line.text;
+		if (const auto spot = server ? std::nullopt : ChatFriends::TakeSpot(heard); spot && !self) {
+			heard += " " + ChatFriends::Away(OwnSpot(), *spot);
+		}
+		const auto line = label + " " + heard;
 		chat.push_back(line);
-		LogChat(label.substr(0, label.size() - 1), a_line.text);
-		const bool mention = friendNews || (!server && !self && !whisper && ChatNotices::Mentions(a_line.text, Session::OwnName()));
-		entries.push_back({ who, a_line.text, server, Clock::now(), a_line.playerId, mention, false, channel, to });
+		LogChat(label.substr(0, label.size() - 1), heard);
+		const bool mention = friendNews || (!server && !self && !whisper && ChatNotices::Mentions(heard, Session::OwnName()));
+		entries.push_back({ who, heard, server, Clock::now(), a_line.playerId, mention, false, channel, to, ChatModeration::LineKey(a_line.text) });
 		while (chat.size() > CHAT_KEPT) {
 			chat.pop_front();
 			entries.pop_front();
@@ -699,7 +739,11 @@ namespace Online
 		// "/me waves" from any player is shown as what they did: "* amy waves".
 		// The clan tag and title the server writes before a line show beside the name instead (ChatBadges).
 		const auto known = server ? badges.end() : badges.find(a_line.playerId);
-		const auto said = known != badges.end() ? ChatBadges::Strip(a_line.text, known->second.tag, known->second.title) : a_line.text;
+		auto       said = known != badges.end() ? ChatBadges::Strip(a_line.text, known->second.tag, known->second.title) : a_line.text;
+		// A "/loc" line's mark of where they stand becomes how far and which way that is from our player.
+		if (const auto spot = server ? std::nullopt : ChatFriends::TakeSpot(said); spot && !self) {
+			said += " " + ChatFriends::Away(OwnSpot(), *spot);
+		}
 		const auto action = server ? std::nullopt : ChatSocial::ActionOf(said);
 		const auto text = action ? *action : said;
 		auto       line = action ? std::format("* {} {}", who, text) : std::format("{}: {}", who, text);
@@ -707,7 +751,7 @@ namespace Online
 		LogChat(action ? "* " + who : who, text);
 		const bool mention = !server && !self && ChatNotices::Mentions(text, Session::OwnName());
 		entries.push_back({ who, text, server, Clock::now(), a_line.playerId, mention, action.has_value(),
-			news != ChatEvents::Kind::kNone ? ChatChannels::Channel::kEvent : ChatChannels::Channel::kAll });
+			news != ChatEvents::Kind::kNone ? ChatChannels::Channel::kEvent : ChatChannels::Channel::kAll, {}, ChatModeration::LineKey(a_line.text) });
 		while (chat.size() > CHAT_KEPT) {
 			chat.pop_front();
 			entries.pop_front();
@@ -743,7 +787,7 @@ namespace Online
 		const auto             now = Clock::now();
 		std::vector<ChatEntry> list;
 		for (const auto& entry : entries) {
-			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention, entry.action, entry.channel, entry.to, entry.player != 0 ? BadgeOf(entry.player) : ChatBadges::Badge{} });
+			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention, entry.action, entry.channel, entry.to, entry.player != 0 ? BadgeOf(entry.player) : ChatBadges::Badge{}, entry.key });
 		}
 		return list;
 	}

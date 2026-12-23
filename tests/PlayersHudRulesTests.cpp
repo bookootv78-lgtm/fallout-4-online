@@ -119,3 +119,41 @@ TEST("players online: a player looking for a group is marked after their name")
 	CHECK(panel.rows[0].name == "Mic");
 	CHECK(panel.rows[1].name == "amy [LFG]");
 }
+
+TEST("players list: it sits beside the chat box, level with it, towards the middle of the screen")
+{
+	using namespace PlayersHudRules;
+	const Size  size{ 200.0, 150.0 };
+	const Stage stage{ 0.0, 0.0, 1280.0, 720.0 };
+	// Bottom left (as it comes): right of the 400-wide box, bottoms level 132 above the screen's.
+	auto spot = PlaceBeside(stage, size, {});
+	CHECK(spot.x == 28.0 + 400.0 + BESIDE_GAP);
+	CHECK(spot.y == 720.0 - 132.0 - 150.0);
+	CHECK(spot.scale == 1.0);
+	// Higher with the box in power armor.
+	spot = PlaceBeside(stage, size, { false, false, 400.0, 190.0 });
+	CHECK(spot.y == 720.0 - 190.0 - 150.0);
+	// The box at the bottom right: the list on its left.
+	spot = PlaceBeside(stage, size, { true, false, 400.0, 132.0 });
+	CHECK(spot.x == 1280.0 - 28.0 - 400.0 - BESIDE_GAP - 200.0);
+	// In a top corner both hang from the same line.
+	spot = PlaceBeside(stage, size, { false, true, 520.0, 22.0 });
+	CHECK(spot.x == 28.0 + 520.0 + BESIDE_GAP);
+	CHECK(spot.y == 22.0);
+	// A screen that isn't 16:9: counted from the part of the stage that is on it.
+	spot = PlaceBeside({ 160.0, 0.0, 1120.0, 720.0 }, size, {});
+	CHECK(spot.x == 160.0 + 28.0 + 400.0 + BESIDE_GAP);
+	// No room beside the box: smaller, and never off the screen.
+	spot = PlaceBeside({ 0.0, 0.0, 700.0, 720.0 }, { 600.0, 150.0 }, {});
+	CHECK(spot.scale == 0.5);
+	CHECK(spot.x + 600.0 * spot.scale <= 700.0);
+	CHECK(spot.x >= 0.0);
+	// Nonsense in: still on the stage.
+	spot = PlaceBeside({ 0.0, 0.0, 0.0, 0.0 }, size, { false, false, std::nan(""), std::nan("") });
+	CHECK(spot.x == 28.0 + 400.0 + BESIDE_GAP);
+	CHECK(std::isfinite(spot.y));
+	// The names get the room the estimate says even when the HUD measured them narrower.
+	CHECK(FieldWidth(10.0, "Lux Flare", 15.0) == FieldWidth(std::nullopt, "Lux Flare", 15.0));
+	CHECK(FieldWidth(500.0, "Lux Flare", 15.0) > 500.0);
+}
+

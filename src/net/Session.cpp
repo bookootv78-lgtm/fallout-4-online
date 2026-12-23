@@ -1103,6 +1103,11 @@ namespace Session
 					Online::ApplyRemove(*msg);
 				}
 				break;
+			case MessageType::kChatRemoveLine:  // Fallout 4 Online: ... or one line of theirs
+				if (const auto msg = Protocol::DecodeChatLineGone(a_data)) {
+					Online::ApplyRemoveLine(*msg);
+				}
+				break;
 			case MessageType::kPlayerBadges:  // Fallout 4 Online: what shows beside a player's name in chat (common/ChatBadges.h)
 				if (const auto msg = Protocol::DecodePlayerBadges(a_data)) {
 					Online::ApplyBadges(*msg);

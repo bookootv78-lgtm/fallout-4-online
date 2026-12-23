@@ -46,6 +46,32 @@ namespace ChatModeration
 		return out;
 	}
 
+	// A chat line's number, made of its text as the server sent it (FNV-1a, never 0): what an admin's "delete this
+	// line" names it by, since the lines themselves carry no numbers.
+	[[nodiscard]] constexpr std::uint32_t LineKey(std::string_view a_text) noexcept
+	{
+		std::uint32_t hash = 2166136261u;
+		for (const char c : a_text) {
+			hash = (hash ^ static_cast<std::uint8_t>(c)) * 16777619u;
+		}
+		return hash != 0 ? hash : 1;
+	}
+
+	// The line of "!del <n> <line>": eight hex digits, as the name menu sends them. None given: all their lines (0).
+	// Anything else: nothing is deleted (nullopt).
+	[[nodiscard]] inline std::optional<std::uint32_t> DelLine(std::string_view a_rest)
+	{
+		if (a_rest.empty()) {
+			return 0u;
+		}
+		std::uint32_t line = 0;
+		const auto [end, error] = std::from_chars(a_rest.data(), a_rest.data() + a_rest.size(), line, 16);
+		if (a_rest.size() != 8 || error != std::errc{} || end != a_rest.data() + a_rest.size() || line == 0) {
+			return std::nullopt;
+		}
+		return line;
+	}
+
 	// The minutes of "!mute <n> <minutes>": none given is a mute until an admin ends it (0). Not a number, or more
 	// than a day: no mute at all (nullopt).
 	[[nodiscard]] inline std::optional<std::uint32_t> MuteMinutes(std::string_view a_rest)

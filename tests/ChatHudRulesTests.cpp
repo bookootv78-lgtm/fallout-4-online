@@ -172,6 +172,15 @@ TEST("chat box: a trade request shows over the talk until answered, with buttons
 	CHECK(adminMenu.clicks[5] == ChatHudRules::Click::kReport);
 	CHECK(adminMenu.clicks[6] == ChatHudRules::Click::kDelete);
 	CHECK(adminMenu.clicks[7] == ChatHudRules::Click::kClose);
+	// Opened from a line that has a number, it can take out that line alone.
+	const auto lineMenu = ChatHudRules::MenuAsk("amy", 7, true, true);
+	CHECK((lineMenu.buttons == std::vector<std::string>{ "Trade", "Whisper", "Invite to party", "Mute", "Block trades", "Report", "Delete this line", "Delete lines", "Close" }));
+	CHECK(lineMenu.clicks[6] == ChatHudRules::Click::kDeleteLine);
+	CHECK(ChatHudRules::MenuAsk("amy", 7, false, true).buttons == menu.buttons);  // never a player's
+	// A name's target carries its line's number, and a click on it brings the number back.
+	const auto named = ChatHudRules::NameTarget(40.0, 30.0, 7, ChatHudRules::ROW_HEIGHT, 0xABCD);
+	CHECK(named.line == 0xABCD);
+	CHECK(ChatHudRules::HitTest({ named }, {}, { 0.0, 0.0, 1.0 }, (named.left + 1.0) / 1280.0, (named.top + 1.0) / 720.0).line == 0xABCD);
 	CHECK(menu.clicks.size() == menu.buttons.size());
 	CHECK(menu.clicks[1] == ChatHudRules::Click::kWhisper);
 	// (The rows are measured without Whisper: five buttons, two rows.)
@@ -198,15 +207,14 @@ TEST("chat box: a trade request shows over the talk until answered, with buttons
 	CHECK(ChatHudRules::ButtonsHeight({}) == 0.0);
 	// One button wider than the box still gets a row of its own, not rows without end.
 	CHECK(ChatHudRules::ButtonTargets(0.0, { 900.0, 900.0 }, menuClicks).back().top == ChatHudRules::BUTTON_HEIGHT + ChatHudRules::BUTTON_ROW_GAP);
-	// The ready lines: each target says which line it is.
-	const auto quick = ChatHudRules::QuickAsk();
-	CHECK((quick.buttons == std::vector<std::string>{ "Help!", "Follow me", "Thanks", "Trade?", "Close" }));
-	const auto quickTargets = ChatHudRules::ButtonTargets(0.0, { 40.0, 70.0, 50.0, 50.0, 40.0 }, quick.clicks, 99);
-	CHECK(quickTargets[2].click == ChatHudRules::Click::kQuick);
-	CHECK(quickTargets[2].player == 2);
-	CHECK(quickTargets[4].click == ChatHudRules::Click::kClose);
+	// The ready lines: one for each place on the quick-chat wheel.
+	CHECK(ChatHudRules::QuickLine(0) == "Help!");
 	CHECK(ChatHudRules::QuickLine(2) == "Thanks");
-	CHECK(ChatHudRules::QuickLine(4).empty());
+	CHECK(ChatHudRules::QuickLine(7) == "Wait here");
+	CHECK(ChatHudRules::QuickLine(ChatHudRules::QUICK_LINES).empty());
+	for (std::size_t i = 0; i < ChatHudRules::QUICK_LINES; ++i) {
+		CHECK(!ChatHudRules::QuickLine(i).empty());
+	}
 	// A party invite: shown idle with how to answer, open with its two buttons; and it takes a trade request's place.
 	const auto invitedIdle = ChatHudRules::BuildTyping({}, std::nullopt, false, {}, "Y", {}, {}, ChatHudRules::InviteAsk("amy", false, "Y"));
 	CHECK(invitedIdle);

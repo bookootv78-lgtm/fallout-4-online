@@ -478,6 +478,7 @@ namespace Protocol
 		kPlayerBadges = 237,      // Fallout 4 Online: what shows beside a player's name in chat: admin, wanted, their clan's tag, their title (PlayerBadges; common/ChatBadges.h)
 		kChatRemove = 238,        // Fallout 4 Online: an admin took a player's lines out of everyone's chat box (ChatWho)
 		kChatTypingRelay = 240,   // Fallout 4 Online: another player is typing a line for everyone (ChatWho)
+		kChatRemoveLine = 241,    // Fallout 4 Online: an admin took one line of a player's out of everyone's chat box (ChatLineGone)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -7202,6 +7203,38 @@ namespace Protocol
 		r.U8();
 		msg.playerId = r.U32();
 		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Fallout 4 Online, kChatRemoveLine: one line of a player's that an admin took out of everyone's chat box. The
+	// line is named by a number made of its text as the server sent it (ChatModeration::LineKey), which every game
+	// that still shows the line can make for itself; a game that shows none like it does nothing.
+	struct ChatLineGone
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t line = 0;
+
+		bool operator==(const ChatLineGone&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ChatLineGone& a_msg)
+	{
+		Writer w{ MessageType::kChatRemoveLine };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.line);
+		return w.Data();
+	}
+
+	inline std::optional<ChatLineGone> DecodeChatLineGone(std::span<const std::uint8_t> a_data)
+	{
+		Reader       r{ a_data };
+		ChatLineGone msg;
+		r.U8();
+		msg.playerId = r.U32();
+		msg.line = r.U32();
+		if (!r.Ok() || !r.AtEnd() || msg.playerId == 0 || msg.line == 0) {
 			return std::nullopt;
 		}
 		return msg;

@@ -159,6 +159,12 @@ namespace ChatEvents
 		return std::format("{} has {} kills on this server.", a_name, a_kills);
 	}
 
+	// A legendary enemy's end, with its level where its runner said one.
+	[[nodiscard]] inline std::string Legendary(std::string_view a_name, std::uint16_t a_level)
+	{
+		return a_level != 0 ? std::format("{} killed a legendary enemy (level {}).", a_name, a_level) : std::format("{} killed a legendary enemy.", a_name);
+	}
+
 	[[nodiscard]] inline std::string Leads(std::string_view a_name, std::string_view a_what)
 	{
 		return std::format("{} now leads the board for {}.", a_name, a_what);

@@ -19,6 +19,7 @@ namespace
 		std::vector<std::string>       talk;    // other players' lines
 		std::vector<Protocol::ChatWho> typing;
 		std::vector<Protocol::ChatWho> removed;
+		std::vector<Protocol::ChatLineGone> lines;
 	};
 
 	Got Take(Fixture& a_f, PeerId a_peer)
@@ -32,6 +33,7 @@ namespace
 		}
 		got.typing = Decoded(packets, MT::kChatTypingRelay, [](auto a_data) { return Protocol::DecodeChatWho(a_data); });
 		got.removed = Decoded(packets, MT::kChatRemove, [](auto a_data) { return Protocol::DecodeChatWho(a_data); });
+		got.lines = Decoded(packets, MT::kChatRemoveLine, [](auto a_data) { return Protocol::DecodeChatLineGone(a_data); });
 		return got;
 	}
 
@@ -212,6 +214,41 @@ TEST("chat moderation server: an admin's !del takes a player's lines out of ever
 	CHECK((Take(r.f, 3).removed == gone));
 	Say(r.f, 1, "!del 99");
 	CHECK(AnyHas(Take(r.f, 1).server, "No such player"));
+
+	// One line alone, by its number, as the name menu sends it.
+	r.f.Advance(11s);
+	const auto key = ChatModeration::LineKey("rude words");
+	Say(r.f, 1, std::format("!del {} {:08x}", r.bob, key));
+	const auto one = Take(r.f, 1);
+	CHECK(AnyHas(one.server, "That line of Bob's is gone from everyone's chat."));
+	const std::vector<Protocol::ChatLineGone> line{ { r.bob, key } };
+	CHECK((one.lines == line));
+	CHECK(one.removed.empty());
+	CHECK((Take(r.f, 2).lines == line));
+	CHECK((Take(r.f, 3).lines == line));
+	// Not a line's number: nothing goes.
+	Say(r.f, 1, std::format("!del {} everything", r.bob));
+	const auto none = Take(r.f, 1);
+	CHECK(none.lines.empty());
+	CHECK(none.removed.empty());
+	CHECK(AnyHas(none.server, "!del <n>"));
+}
+
+TEST("chat moderation: a line's number is made of its text and is never 0; !del reads eight hex digits or none")
+{
+	using ChatModeration::DelLine;
+	using ChatModeration::LineKey;
+	CHECK(LineKey("rude words") == LineKey("rude words"));
+	CHECK(LineKey("rude words") != LineKey("rude word"));
+	CHECK(LineKey("") != 0);
+	CHECK(DelLine("") == 0u);
+	CHECK(DelLine("0012abcd") == 0x0012ABCDu);
+	CHECK(!DelLine("12abcd"));
+	CHECK(!DelLine("00000000"));
+	CHECK(!DelLine("0012abcd more"));
+	CHECK(!DelLine("zzzzzzzz"));
+	CHECK(!Protocol::DecodeChatLineGone(Protocol::Encode(Protocol::ChatLineGone{ 0, 5 })));
+	CHECK(!Protocol::DecodeChatLineGone(Protocol::Encode(Protocol::ChatLineGone{ 5, 0 })));
 }
 
 TEST("chat moderation server: the others hear a player is typing, now and then, and never of a muted one")

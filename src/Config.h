@@ -156,6 +156,9 @@ namespace Config
 		std::uint32_t keyEmoteClap = 0x73;   // F4: clap
 		// Fallout 4 Online: text chat (Y: T is the game's Wait key, and Enter is the menu's own key).
 		std::uint32_t keyChat = 0x59;
+		// The controller's buttons that open the quick-chat wheel, held together (XInput's bits; C0: both sticks pressed
+		// in). 0: the controller opens none. iPadChatButtons.
+		std::uint32_t padChatButtons = 0xC0;
 
 		// Fallout 4 Online: the server browser. Every hosted session is listed in every player's server browser
 		// (F1 > Server browser) under lobbyName (the player's name if empty).
@@ -188,6 +191,7 @@ namespace Config
 		bool          chatSound = true;        // a soft sound for another player's line, another for one that names us
 		bool          chatTip = true;          // the chat box's one-time tip is still to be shown (written false once it was)
 		bool          chatLog = false;         // chat is also written to F4Multiplayer_chat.txt beside the ini (/chat log on)
+		bool          chatBubbles = true;      // what another player said shows over their head for a few seconds (/chat bubbles off)
 		bool          chatDetails = true;      // a name in chat shows the player's level, title, clan tag and marks (/chat details off)
 		bool          chatNameTint = true;     // and each player's name has a color of its own (/chat tint off)
 		std::uint32_t chatEventsOff = 0;       // the kinds of world news left out of chat, a bit each (ChatEvents::Bit; /chat events deaths off)

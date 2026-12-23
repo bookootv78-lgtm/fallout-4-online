@@ -4,6 +4,7 @@
 #include "game/ChatHudRules.h"
 #include "game/ChatNotices.h"
 #include "game/ChatSettings.h"
+#include "game/ChatWheel.h"
 #include "game/ClickWatch.h"
 #include "game/Downed.h"
 #include "game/Equipment.h"
@@ -80,6 +81,7 @@ namespace ChatHud
 		constexpr auto             HELP_SHOWN = std::chrono::seconds(30);
 		std::atomic<Menu>          menu{ Menu::kNone };
 		std::atomic<std::uint32_t> menuPlayer{ 0 };
+		std::atomic<std::uint32_t> menuLine{ 0 };  // the number of the line whose name opened it
 		std::atomic<ChatChannels::Channel> tab{ ChatChannels::Channel::kAll };  // the open tab: kept while the game runs
 		std::optional<std::string>         prefill;  // what a click wants typed ("/w amy "); main thread
 
@@ -324,7 +326,7 @@ namespace ChatHud
 			for (std::size_t i = 0; i < lines.size(); ++i) {
 				PutBlock(panel, lines[i], left - a_panel.lines[i].shift, layout.lineTops[i]);
 				if (nameWidths[i] > 0.0) {
-					targets.push_back(NameTarget(layout.lineTops[i], nameWidths[i], a_panel.lines[i].trade, measures.rowHeight));
+					targets.push_back(NameTarget(layout.lineTops[i], nameWidths[i], a_panel.lines[i].trade, measures.rowHeight, a_panel.lines[i].key));
 				}
 			}
 			if (input) {
@@ -352,11 +354,15 @@ namespace ChatHud
 			}
 			SetDrawn({ std::move(targets), stage, placed, layout.width, layout.height });
 			// Never what was said or typed: only the box's measures.
-			static int logged = 0;
-			if (logged < 5) {
+			// The first draws, and after them each time the box opens or closes for typing (at most 40 lines a run): a
+			// box the log says was drawn and a player says was not there is found by these numbers.
+			static int  logged = 0;
+			static bool wasTyping = false;
+			if (logged < 5 || (a_panel.typing != wasTyping && logged < 40)) {
 				++logged;
-				REX::INFO("ChatHud: box drawn, {:.0f} x {:.0f} at {:.0f}, {:.0f} (screen {:.0f}, {:.0f} to {:.0f}, {:.0f}), scale {:.2f}, typing {}, request {}", layout.width, layout.height,
-					placed.x, placed.y, stage.left, stage.top, stage.right, stage.bottom, placed.scale, a_panel.typing, a_panel.ask.has_value());
+				wasTyping = a_panel.typing;
+				REX::INFO("ChatHud: box drawn, {:.0f} x {:.0f} at {:.0f}, {:.0f} (screen {:.0f}, {:.0f} to {:.0f}, {:.0f}), scale {:.2f}, typing {}, request {}, {} line(s), plate {:.2f}, alpha {:.2f}, bare {}", layout.width, layout.height,
+					placed.x, placed.y, stage.left, stage.top, stage.right, stage.bottom, placed.scale, a_panel.typing, a_panel.ask.has_value(), a_panel.lines.size(), a_panel.plate, a_panel.alpha, a_panel.bare);
 			}
 			return true;
 		}
@@ -440,6 +446,7 @@ namespace ChatHud
 		helpPage = 0;
 		helpAt = Clock::now();
 		menu = Menu::kHelp;
+		ChatWheel::SetMouse(false);
 		lookChanged = true;
 	}
 
@@ -458,6 +465,13 @@ namespace ChatHud
 
 	bool Click(double a_u, double a_v)
 	{
+		// The quick-chat wheel is open: the click is its own (a line said, or the wheel put away).
+		if (menu.load() == Menu::kQuick) {
+			menu = Menu::kNone;
+			lookChanged = true;
+			ChatWheel::Click(a_u, a_v);
+			return false;
+		}
 		ChatHudRules::Hit hit;
 		{
 			std::scoped_lock l{ drawnLock };
@@ -495,6 +509,11 @@ namespace ChatHud
 			break;
 		case ChatHudRules::Click::kDelete:
 			Online::SendChat(std::format("!del {}", hit.player));
+			break;
+		case ChatHudRules::Click::kDeleteLine:
+			if (const auto line = menuLine.load(); line != 0) {
+				Online::SendChat(std::format("!del {} {:08x}", hit.player, line));
+			}
 			break;
 		case ChatHudRules::Click::kClose:
 			break;
@@ -564,7 +583,9 @@ namespace ChatHud
 		// On a name in the talk: that player's menu. Elsewhere on the box: the ready lines. Off it: an open menu goes.
 		const bool name = hit.click == ChatHudRules::Click::kTrade && menu.load() == Menu::kNone && hit.player != 0;
 		menuPlayer = name ? hit.player : 0;
+		menuLine = name ? hit.line : 0;
 		menu = name ? Menu::kName : onBox && menu.load() == Menu::kNone ? Menu::kQuick : Menu::kNone;
+		ChatWheel::SetMouse(menu.load() == Menu::kQuick);  // the ready lines are the wheel in the middle of the screen
 		lookChanged = true;
 	}
 
@@ -600,6 +621,7 @@ namespace ChatHud
 		if (!a_typed) {
 			dragging = false;
 			menu = Menu::kNone;  // a menu is only there to click, and there is a cursor only while the box is open
+			ChatWheel::SetMouse(false);
 		}
 		if (typed != a_typed) {
 			typed = a_typed;
@@ -643,7 +665,7 @@ namespace ChatHud
 			const auto look = ChatSettings::LookOf(settings, settings.chatHudColor ? HudColor(scene.powerArmor) : std::nullopt);
 			std::vector<ChatHudRules::Entry> entries;
 			for (auto& entry : Online::ChatEntries()) {
-				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{}, entry.mention, entry.action, entry.channel, std::move(entry.to), std::move(entry.badge) });
+				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{}, entry.mention, entry.action, entry.channel, std::move(entry.to), std::move(entry.badge), entry.key });
 			}
 			scene.unread = hidden ? ChatHudRules::Unread(entries, std::chrono::duration<double>(now - hiddenAt).count()) : 0;
 			const auto asked = Online::Asked();
@@ -651,9 +673,7 @@ namespace ChatHud
 			std::optional<ChatHudRules::Ask> over;
 			const auto                       chatKey = UiKeyNames::Display(settings.keyChat);
 			if (const auto open = menu.load(); open == Menu::kName && typed) {
-				over = ChatHudRules::MenuAsk(Online::PlayerName(menuPlayer), menuPlayer, Online::IsAdmin());
-			} else if (open == Menu::kQuick && typed) {
-				over = ChatHudRules::QuickAsk();
+				over = ChatHudRules::MenuAsk(Online::PlayerName(menuPlayer), menuPlayer, Online::IsAdmin(), menuLine != 0);
 			} else if (open == Menu::kHelp && (typed || now - helpAt < HELP_SHOWN)) {
 				over = ChatHudRules::HelpAsk(helpPage.load(), typed.has_value(), chatKey);
 			} else if (const auto inviter = Online::Invited(); inviter && !asked) {

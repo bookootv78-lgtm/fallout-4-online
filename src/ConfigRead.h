@@ -331,6 +331,9 @@ namespace Config
 				detail::ParseInt(value, a_settings.keyEmoteClap, 16);
 			} else if (key == "iKeyChat") {
 				detail::ParseInt(value, a_settings.keyChat, 16);
+			} else if (key == "iPadChatButtons") {
+				detail::ParseInt(value, a_settings.padChatButtons, 16);
+				a_settings.padChatButtons &= 0xFFFF;
 			} else if (key == "sLobbyName") {
 				a_settings.lobbyName = value.substr(0, 60);
 			} else if (key == "sDiscordInvite") {
@@ -372,6 +375,8 @@ namespace Config
 				a_settings.chatTip = detail::ParseBool(value);
 			} else if (key == "bChatLog") {
 				a_settings.chatLog = detail::ParseBool(value);
+			} else if (key == "bChatBubbles") {
+				a_settings.chatBubbles = detail::ParseBool(value);
 			} else if (key == "bChatDetails") {
 				a_settings.chatDetails = detail::ParseBool(value);
 			} else if (key == "bChatNameTint") {
