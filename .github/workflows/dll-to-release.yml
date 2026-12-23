@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: "51376123181"
-      TAG: dll-chat-test-6650dca
+      RUN_ID: "51432941020"
+      TAG: dll-chat-ai-8c8db9c
     steps:
       - name: Fetch the artifact
-        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-feature-chat-rest -D out && ls -la out
+        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-test-chat-with-ai -D out && ls -la out
       - name: Draft release with the plugin
         run: |
           gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y 2>/dev/null || true
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Plugin build $TAG" --notes "Build run $RUN_ID" \
-            $(find out -name F4Multiplayer.dll -o -name F4Multiplayer.pdb -o -name F4MPServer.exe -o -name tests.log)
+            $(find out -name F4Multiplayer.dll -o -name F4Multiplayer.pdb -o -name F4MPServer.exe -o -name F4MPBot.exe -o -name tests.log)
