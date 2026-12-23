@@ -1,6 +1,7 @@
 // The session server's lobby and session logic: who gets in, what they are told about each
 // other, and the per-player relays (state, status, clock, XP, pings, heartbeats, rate limits).
 
+#include "PlayerPlaces.h"
 #include "ServerFixture.h"
 #include "FormIds.h"
 #include "SessionFile.h"
@@ -2174,4 +2175,58 @@ TEST("server bots: a bot's level stays out of the session's NPC level, and a bot
 	REQUIRE(plain.Join(2, Fixture::MakeHello("Bot", BOT)));
 	plain.fake->Deliver(2, Protocol::Encode(Status(1), MT::kReportStatus));
 	CHECK(plain.LoggedSoon("the session's NPC level is 5 (was 9"));
+}
+
+// Fallout 4 Online: --max-players is the places for people; each bot in the bots file has a place of its own
+// (common/PlayerPlaces.h). A server for 2 people with 2 bots holds 4, and the bots never take a person's place.
+TEST("server bots: bots have places of their own, so a full house of people still lets them in and they fill no one's place")
+{
+	constexpr std::uint64_t BOT_A = 0xB07000000000A1;
+	constexpr std::uint64_t BOT_B = 0xB07000000000A2;
+	const TempSessionFile   bots;
+	{
+		std::ofstream out{ bots.path };
+		out << std::format("{:X}\n{:X}\n", BOT_A, BOT_B);
+	}
+	Server::Options options;
+	options.maxPlayers = 2;
+	options.botsFile = bots.path.string();
+	{
+		Fixture f{ options };
+		// The bots first: they take none of the two places.
+		REQUIRE(f.Join(1, Fixture::MakeHello("BotA", BOT_A)));
+		REQUIRE(f.Join(2, Fixture::MakeHello("BotB", BOT_B)));
+		REQUIRE(f.Join(3, Fixture::MakeHello("One", 0xA11CE)));
+		REQUIRE(f.Join(4, Fixture::MakeHello("Two", 0xB0B)));
+		// A third person finds it full.
+		const auto reject = JoinRejected(f, 5, Protocol::Encode(Fixture::MakeHello("Three", 0xCA401)));
+		REQUIRE(reject);
+		CHECK(Contains(reject->reason, "Server is full"));
+	}
+	{
+		// People first: a full house of them still lets both bots in.
+		Fixture f{ options };
+		REQUIRE(f.Join(1, Fixture::MakeHello("One", 0xA11CE)));
+		REQUIRE(f.Join(2, Fixture::MakeHello("Two", 0xB0B)));
+		REQUIRE(f.Join(3, Fixture::MakeHello("BotA", BOT_A)));
+		REQUIRE(f.Join(4, Fixture::MakeHello("BotB", BOT_B)));
+	}
+	// Without a bots file a bot is a player like the others: the third of them finds a server for two full.
+	Server::Options plain;
+	plain.maxPlayers = 2;
+	Fixture f{ plain };
+	REQUIRE(f.Join(1, Fixture::MakeHello("One", 0xA11CE)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("BotA", BOT_A)));
+	const auto reject = JoinRejected(f, 3, Protocol::Encode(Fixture::MakeHello("BotB", BOT_B)));
+	REQUIRE(reject);
+	CHECK(Contains(reject->reason, "Server is full"));
+}
+
+TEST("player places: people and bots are counted apart")
+{
+	CHECK(!PlayerPlaces::Full(false, 14, 5, 15, 5));
+	CHECK(PlayerPlaces::Full(false, 15, 0, 15, 5));
+	CHECK(!PlayerPlaces::Full(true, 15, 4, 15, 5));
+	CHECK(PlayerPlaces::Full(true, 0, 5, 15, 5));
+	CHECK(PlayerPlaces::Full(true, 0, 0, 15, 0));
 }

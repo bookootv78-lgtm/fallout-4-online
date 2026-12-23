@@ -330,6 +330,7 @@ private:
 
 	LogFn                                         log;
 	Options                                       options;
+	std::size_t                                   botPlaces = 0;  // the bots in Options::botsFile: each has a place beside maxPlayers
 	std::array<std::uint8_t, Protocol::PROOF_SIZE> hostToken{};  // HostToken, while hasHostToken
 	bool                                          hasHostToken = false;
 	std::vector<std::unique_ptr<ServerTransport>> transports;

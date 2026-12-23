@@ -22,6 +22,7 @@
 #include "ServerCharacters.h"
 #include "LootTurns.h"
 #include "PartyBook.h"
+#include "PlayerPlaces.h"
 #include "PvpRules.h"
 #include "OnlineServer.h"
 #include "TimeScaleBook.h"
@@ -545,10 +546,19 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 		return false;
 	}
 
+	// Fallout 4 Online: each bot player (Options::botsFile) has a place of its own beside the people's (PlayerPlaces), so
+	// the port takes that many more connections. Counted here, before the port opens; Run reads who they are.
+	botPlaces = 0;
+	if (!options.botsFile.empty()) {
+		if (const auto text = OnlineServer::ReadFile(options.botsFile)) {
+			const auto ids = OnlineServer::ParseIdentities(*text);
+			botPlaces = std::unordered_set<std::uint64_t>(ids.begin(), ids.end()).size();
+		}
+	}
 	// Allow a couple of extra connections so full servers can still send a rejection.
 	std::string error;
 	// A port a network can reach gets a few more, so a couple of idle strangers can't hold every one (JoinGuard).
-	auto        enet = EnetServerTransport::Create(options.port, options.maxPlayers + 2 + (options.udpLoopbackOnly ? 0 : 6), options.udpLoopbackOnly, error);
+	auto        enet = EnetServerTransport::Create(options.port, options.maxPlayers + botPlaces + 2 + (options.udpLoopbackOnly ? 0 : 6), options.udpLoopbackOnly, error);
 	if (!enet) {
 		log("server: " + error);
 		return false;
@@ -1420,6 +1430,14 @@ void Server::Run()
 		}
 		return count;
 	};
+	// The welcomed players that are bots (a_bots), or that are people.
+	const auto placesTaken = [&](bool a_bots) {
+		std::size_t count = 0;
+		for (const auto& [key, player] : players) {
+			count += player.welcomed && player.bot == a_bots;
+		}
+		return count;
+	};
 
 	// ---- Fallout 4 Online: a public server's events file and admins (Options::eventsFile, adminPassword, adminsFile) ----
 	// One line a join or leave, for the Discord bridge: "<UTC time> join|leave <name> <online>/<max>".
@@ -1448,7 +1466,7 @@ void Server::Run()
 				bots.insert(id);
 			}
 		}
-		log(std::format("server: {} bot player(s) known (their level and score don't count)", bots.size()));
+		log(std::format("server: {} bot player(s) known (each has a place of its own beside the {} for players; their level and score don't count)", bots.size(), options.maxPlayers));
 	}
 	const auto saveAdmins = [&] {
 		if (options.adminsFile.empty()) {
@@ -2542,7 +2560,10 @@ void Server::Run()
 			}
 		}
 		// (After dropping a stale connection: it doesn't take up a place.)
-		if (welcomedCount() >= options.maxPlayers) {
+		// Fallout 4 Online: --max-players is the places for people. A bot player (Options::botsFile) has a place of its own
+		// and never takes one of theirs, so 15 people and 5 bots are 20 in the session; a second connection under a bot's
+		// identity while the first is still here has none.
+		if (PlayerPlaces::Full(hello->identity != 0 && bots.contains(hello->identity), placesTaken(false), placesTaken(true), options.maxPlayers, bots.size())) {
 			reject(a_player, "Server is full");
 			return;
 		}
@@ -5965,7 +5986,7 @@ void Server::Run()
 	// adminsFile) remove and silence players and speak as the server. Kick and ban go through the console's own commands
 	// (Server::Console), so they are done, logged and saved as the console does them.
 	chatCommands.Add("players", "!players (who is on)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
-		std::string line = std::format("{} of {} online:", welcomedCount(), options.maxPlayers);
+		std::string line = bots.empty() ? std::format("{} of {} online:", welcomedCount(), options.maxPlayers) : std::format("{} of {} online, and {} of {} bots:", placesTaken(false), options.maxPlayers, placesTaken(true), bots.size());
 		for (const auto& [key, player] : players) {
 			if (player.welcomed && !player.kicked) {
 				line += std::format(" {} {},", player.id, OnlineServer::CleanName(player.name));
@@ -7589,7 +7610,7 @@ void Server::Run()
         } else {
             for (const auto& ip : request->ips) {
                 std::string error;
-                auto        transport = EnetServerTransport::Create(options.port, options.maxPlayers + 8, false, error, ip);
+                auto        transport = EnetServerTransport::Create(options.port, options.maxPlayers + botPlaces + 8, false, error, ip);
                 if (!transport) {
                     request->error = std::move(error);
                     break;
