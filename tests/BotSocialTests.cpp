@@ -4,6 +4,8 @@
 
 #include "BotSocial.h"
 
+#include <set>
+
 using namespace std::chrono_literals;
 
 TEST("bot social: opinions are read by name in any case, the last line of a name counting")
@@ -86,4 +88,63 @@ TEST("bot social: a greeting meant for somebody else is theirs to answer")
 	CHECK(!chat.Answer(3, "Ted", "hi Grumpy", 2, now, others));
 	CHECK(chat.Answer(3, "Ted", "hi Grumpy and Darlene", 2, now, others));
 	CHECK(chat.Answer(4, "Grumpy", "hi all", 2, now, others));
+}
+
+TEST("bot social: with nobody speaking for it, a bot player's own answer is typed once its wait is over")
+{
+	BotSocial::Silence silence;
+	const auto         t0 = BotSocial::Clock::time_point{} + 100s;
+	CHECK(!silence.Due(t0));
+	silence.Hold("hey Sam", 7, false, t0 + 8s);
+	CHECK(!silence.Due(t0 + 7s));
+	const auto own = silence.Due(t0 + 8s);
+	REQUIRE(own);
+	CHECK(*own == "hey Sam");
+	CHECK(!silence.Due(t0 + 9s));  // once
+}
+
+TEST("bot social: a line from whoever speaks for it drops the bot's own answer")
+{
+	BotSocial::Silence silence;
+	const auto         t0 = BotSocial::Clock::time_point{} + 100s;
+	silence.Hold("hey Sam", 7, false, t0 + 8s);
+	silence.Spoken();
+	CHECK(!silence.Due(t0 + 60s));
+}
+
+TEST("bot social: a greeting that names nobody is answered by two bot players at most; one that names it, always")
+{
+	const auto t0 = BotSocial::Clock::time_point{} + 100s;
+	BotSocial::Silence third;
+	third.Hold("hey Sam", 7, false, t0 + 12s);
+	third.Heard(7);  // Sam again: not an answer
+	third.Heard(3);
+	CHECK(third.held && third.held->othersSpoke == 1);
+	third.Heard(4);
+	third.Heard(0);  // the server's lines don't count
+	CHECK(!third.Due(t0 + 12s));
+
+	BotSocial::Silence second;
+	second.Hold("hey Sam", 7, false, t0 + 10s);
+	second.Heard(3);
+	CHECK(second.Due(t0 + 10s));
+
+	BotSocial::Silence named;
+	named.Hold("yeah Sam?", 7, true, t0 + 12s);
+	named.Heard(3);
+	named.Heard(4);
+	named.Heard(5);
+	CHECK(named.Due(t0 + 12s));
+}
+
+TEST("bot social: no two of five bot players answer at the same moment")
+{
+	std::set<long long> turns;
+	for (std::uint32_t id = 99; id <= 103; ++id) {
+		const auto turn = BotSocial::Turn(id);
+		CHECK(turn >= 0ms);
+		CHECK(turn < 6s);
+		turns.insert(turn.count() / 300);
+	}
+	CHECK(turns.size() == 5);
 }

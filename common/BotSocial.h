@@ -28,6 +28,8 @@ namespace BotSocial
 
 	inline constexpr float EARSHOT = 1500.0f;  // units (a person is about 128 tall): about a room and a half
 	inline constexpr auto  ANSWER_GAP = std::chrono::seconds(20);  // between two answers to the same player
+	// A line said aloud is typed as well this long after someone out of earshot wrote in the text chat.
+	inline constexpr auto  CHAT_OWED_FOR = std::chrono::seconds(90);
 
 	[[nodiscard]] inline std::string Lower(std::string_view a_text)
 	{
@@ -167,6 +169,61 @@ namespace BotSocial
 				return std::format("hey {}", a_fromName);
 			}
 			return std::format("yeah {}?", a_fromName);
+		}
+	};
+
+	// ---- when whoever speaks for it says nothing ------------------------------------------------------------------------
+
+	// A bot player whose words a program decides (--chat-answers 0) still answers a greeting, or a line that names it,
+	// when that program has said nothing in time: a player who says hi is never left with no answer at all. The answer
+	// is held; a line of the program's own drops it (the program answered). A greeting that names nobody is answered by
+	// two bot players at most: each waits a little longer than the last, and one that has heard two others speak since
+	// keeps quiet.
+	struct Held
+	{
+		std::string       text;
+		std::uint32_t     to = 0;        // who is answered
+		bool              named = false; // their line named us: ours to answer whoever else speaks
+		Clock::time_point due{};
+		int               othersSpoke = 0;  // lines of chat from anyone but them since
+	};
+
+	// How long a bot player waits past the wait given, by its player ID: no two answer at the same moment.
+	[[nodiscard]] constexpr std::chrono::milliseconds Turn(std::uint32_t a_ourId)
+	{
+		return std::chrono::milliseconds((a_ourId * 2654435761u >> 16) % 6000);
+	}
+
+	struct Silence
+	{
+		std::optional<Held> held;
+
+		void Hold(std::string a_text, std::uint32_t a_to, bool a_named, Clock::time_point a_due)
+		{
+			held = Held{ std::move(a_text), a_to, a_named, a_due, 0 };
+		}
+
+		// A line of chat was heard from another player (before Hold, for the line that is answered).
+		void Heard(std::uint32_t a_from)
+		{
+			if (held && a_from != 0 && a_from != held->to) {
+				++held->othersSpoke;
+			}
+		}
+
+		// Whoever speaks for the bot said something: nothing is owed.
+		void Spoken() { held.reset(); }
+
+		// What to type now, or nothing (not due yet, nothing held, or enough others answered).
+		[[nodiscard]] std::optional<std::string> Due(Clock::time_point a_now)
+		{
+			if (!held || a_now < held->due) {
+				return std::nullopt;
+			}
+			auto       text = std::move(held->text);
+			const bool quiet = !held->named && held->othersSpoke >= 2;
+			held.reset();
+			return quiet ? std::nullopt : std::optional<std::string>{ std::move(text) };
 		}
 	};
 

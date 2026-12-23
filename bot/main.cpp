@@ -16,12 +16,17 @@
 //                                 greets and answers in text chat, takes party invitations unless FILE says it dislikes
 //                                 who asks, asks the bots named as friends into a party, and says a recorded line
 //                                 aloud only to someone near enough to hear: to anyone else it types it)
-//           [--start diamond-city]  (stands outside Diamond City's gate instead of --x --y --z)
+//           [--start diamond-city]  (instead of --x --y --z: starts where every player starts, in Diamond City's market,
+//                                 and strolls there: stands, looks about, walks to a place nearby, never leaves:
+//                                 common/MarketWalk.h. With --follow it only starts there.)
 //           [--look "Plugin.esp|00ABCD"]  (or Plugin.esp:00ABCD. Asks to be shown as that NPC of a mod, numbered by the load order the bot sends
 //                                 (--load-order-of, --plugins-file); a game shows it so only where the server's keeper
 //                                 approved the look: common/ApprovedLooks.h, the server's --looks-file)
 //           [--chat-answers 0]  (with --social: no greetings or answers of its own in the text chat; whoever writes
 //                                 --lines-file speaks for it. Party invitations are still answered.)
+//           [--answer-if-silent SECONDS]  (with --chat-answers 0 and --lines-file: a greeting or a line that names the bot
+//                                 is still answered by the bot itself when nothing was added to the lines file this
+//                                 long after it (default 8; 0: never). A player who says hi always gets an answer.)
 //           [--events-file FILE]  (what the bot hears, a JSON object a line added to FILE: welcome, join, leave, chat, line,
 //                                 and every five seconds near: who is within earshot. For whoever writes --lines-file.)
 //           [--lines-file FILE]  (a bot player's own lines: each line added to FILE while the bot runs is said, a recorded
@@ -55,6 +60,8 @@
 
 #include "ApprovedLooks.h"
 #include "BotFollow.h"
+#include "MarketWalk.h"
+#include "MarketWalkTable.h"
 #include "BotLines.h"
 #include "BotSocial.h"
 #include "JoinProof.h"
@@ -172,6 +179,10 @@ int main(int argc, char* argv[])
 	bool          social = false;      // --social (common/BotSocial.h)
 	std::string   eventsFile;          // --events-file: what the bot hears
 	bool          chatAnswers = true;  // --chat-answers 0: --social says nothing of its own in the text chat
+	int           answerIfSilent = 8;  // --answer-if-silent: seconds; with --chat-answers 0, the bot's own answer when nobody spoke for it
+	BotSocial::Silence silence;
+	std::uint32_t lastChatFrom = 0;    // who wrote in the text chat last (not us, not the server)
+	std::chrono::steady_clock::time_point lastChatAt{};
 	std::string   opinionsFile;        // --opinions-file: who the bot dislikes
 	std::vector<std::string> friends;  // --friends: the other bots, asked into a party
 	Protocol::PlayerHit hitPlayer;    // tell this player an NPC hit them (playerId 0 = none)
@@ -205,6 +216,7 @@ int main(int argc, char* argv[])
 	int           worldStates = 0;
 	std::string   followName;          // --follow: the player to stay with ("any": the first one heard)
 	bool          placed = false;      // --x or --y given: with --follow, the bot starts there and not beside them
+	bool          stroll = false;      // --start diamond-city: strolls in the market (common/MarketWalk.h)
 	FormIds::Table  sessionTable;      // the session's plugin table (kPluginTable): --lines-file numbers its forms by it
 	bool            linesStarted = false;
 	std::streamoff  linesRead = 0;     // how much of --lines-file has been read
@@ -364,6 +376,8 @@ int main(int argc, char* argv[])
 		} else if (key == "--chat-answers") {
 			chatAnswers = value != "0";
 			ok = value == "1" || value == "0";
+		} else if (key == "--answer-if-silent") {
+			ok = ParseNumber(value, answerIfSilent) && answerIfSilent >= 0;
 		} else if (key == "--events-file") {
 			eventsFile = std::string(value);
 			ok = !eventsFile.empty();
@@ -383,15 +397,17 @@ int main(int argc, char* argv[])
 			}
 			ok = !friends.empty();
 		} else if (key == "--start") {
-			// Outside Diamond City's gate, in the Commonwealth. (The place is to be checked in a game: read off a map, not
-			// measured there.)
+			// Where every player starts: inside Diamond City's walls, at the market (common/MarketWalkTable.h).
 			ok = value == "diamond-city";
 			if (ok) {
+				const auto& market = MarketWalk::DiamondCity();
 				cell = 0;
-				worldspace = 0x3C;
-				cx = -18944.0f;
-				cy = -22528.0f;
-				cz = 1500.0f;
+				worldspace = market.worldspace;
+				cx = market.places[0].x;
+				cy = market.places[0].y;
+				cz = market.places[0].z;
+				stroll = true;
+				placed = true;
 			}
 		} else if (key == "--lines-file") {
 			linesFile = std::string(value);
@@ -477,6 +493,12 @@ int main(int argc, char* argv[])
 	std::map<std::uint32_t, Protocol::PlayerState> heard;
 	std::uint32_t                                  followId = 0;
 	BotFollow::Mover                               mover{ cell, cell ? 0 : worldspace, cx, cy, cz };
+	// --start diamond-city without --follow: each bot player strolls its own way (its identity, else its name, is the seed).
+	stroll = stroll && followName.empty();
+	MarketWalk::Stroller stroller{ MarketWalk::DiamondCity(), identity ? identity : std::hash<std::string>{}(name) };
+	if (stroll) {
+		mover.heading = stroller.Where().heading;
+	}
 	const auto heardEvent = [&](std::string_view a_type, std::uint32_t a_id, std::string_view a_who = {}, std::string_view a_text = {}) {
 		if (!eventsFile.empty()) {
 			if (std::ofstream out{ eventsFile, std::ios::binary | std::ios::app }) {
@@ -606,18 +628,26 @@ int main(int argc, char* argv[])
 										}
 										chatWaiting.push_back(BotSocial::AnswerToInvite(opinions, *inviter));
 									}
-								} else if (!chatAnswers) {
-									// someone else speaks for it
-								} else if (auto answer = chat.Answer(msg->playerId, fromName, msg->text, ourId, std::chrono::steady_clock::now(), [&] {
-									std::vector<std::string> others;
-									for (const auto& [id, other] : names) {
-										if (id != ourId) {
-											others.push_back(other);
+								} else if (msg->playerId != ourId) {
+									lastChatFrom = msg->playerId;
+									lastChatAt = std::chrono::steady_clock::now();
+									silence.Heard(msg->playerId);
+									const auto heardAt = std::chrono::steady_clock::now();
+									auto answer = !chatAnswers && (answerIfSilent == 0 || linesFile.empty()) ? std::nullopt : chat.Answer(msg->playerId, fromName, msg->text, ourId, heardAt, [&] {
+										std::vector<std::string> others;
+										for (const auto& [id, other] : names) {
+											if (id != ourId) {
+												others.push_back(other);
+											}
 										}
+										return others;
+									}());
+									if (answer && chatAnswers) {
+										chatWaiting.push_back(std::move(*answer));
+									} else if (answer) {
+										// Someone else speaks for it: the answer is the bot's own only if they say nothing in time.
+										silence.Hold(std::move(*answer), msg->playerId, BotSocial::Mentions(msg->text, name), heardAt + std::chrono::seconds(answerIfSilent) + BotSocial::Turn(ourId));
 									}
-									return others;
-								}())) {
-									chatWaiting.push_back(std::move(*answer));
 								}
 							}
 						}
@@ -914,6 +944,24 @@ int main(int argc, char* argv[])
 				state.x = mover.x;
 				state.y = mover.y;
 				state.z = mover.z;
+			} else if (stroll) {
+				// The market: round the places a person can walk between, not round the circle.
+				std::vector<MarketWalk::Place> others;
+				for (const auto& [id, them] : heard) {
+					if (id != ourId && them.cell == mover.cell && them.worldspace == mover.worldspace) {
+						others.push_back({ them.x, them.y, them.z });
+					}
+				}
+				const bool wasWalking = stroller.Walking();
+				const auto& pose = stroller.Step(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::duration<float>(dt)), walkSpeed, others);
+				if (stroller.Walking() != wasWalking) {
+					std::cout << "stroll: " << (stroller.Walking() ? "walking to place " : "standing at place ") << int(stroller.Walking() ? stroller.Towards() : stroller.At()) << std::endl;
+				}
+				followSpeed = pose.speed;
+				mover.x = state.x = pose.x;
+				mover.y = state.y = pose.y;
+				mover.z = state.z = pose.z;
+				mover.heading = pose.heading;
 			}
 
 			// Optional jump 1 s into the standing phase: 0.8 s arc, 60 units high.
@@ -930,7 +978,7 @@ int main(int argc, char* argv[])
 			state.speed = walking ? walkSpeed : 0.0f;
 			// ActorState::moveMode: 0x01 forward, 0x40 walking, 0x80 running.
 			state.moveMode = walking ? (walkSpeed > 200.0f ? 0x81 : 0x41) : 0;
-			if (!followName.empty()) {
+			if (!followName.empty() || stroll) {
 				state.heading = mover.heading;
 				state.speed = followSpeed;
 				state.moveMode = followSpeed > 0.0f ? (followSpeed > 200.0f ? 0x81 : 0x41) : 0;
@@ -968,6 +1016,7 @@ int main(int argc, char* argv[])
 										chatWaiting.push_back(entry->text);
 									} else {
 										linesWaiting.push_back(*entry);
+										silence.Spoken();
 									}
 								}
 								rest.remove_prefix(end + 1);
@@ -997,6 +1046,15 @@ int main(int argc, char* argv[])
 					const auto& them = a_entry.second;
 					return a_entry.first != ourId && BotSocial::Hears(here, { them.cell, them.worldspace, them.x, them.y, them.z });
 				});
+				// Whoever wrote in the text chat last, a short while ago, and is too far to hear: the answer is owed there
+				// too (near enough counts the other bot players; a player across the map who typed "hi" heard nothing).
+				const auto asker = heard.find(lastChatFrom);
+				const bool owedInChat = social && lastChatFrom != 0 && std::chrono::steady_clock::now() - lastChatAt < BotSocial::CHAT_OWED_FOR &&
+				                        (asker == heard.end() || !BotSocial::Hears(here, { asker->second.cell, asker->second.worldspace, asker->second.x, asker->second.y, asker->second.z }));
+				if (social && someoneNear && owedInChat) {
+					chatWaiting.push_back(line.text);
+					std::cout << "who asked is out of earshot: also typed '" << line.text << "'" << std::endl;
+				}
 				if (social && !someoneNear) {
 					chatWaiting.push_back(line.text);
 					std::cout << "nobody near: typed '" << line.text << "'" << std::endl;
@@ -1004,6 +1062,10 @@ int main(int argc, char* argv[])
 					Net::Send(peer, Protocol::Encode(line, Protocol::MessageType::kReportLine), true);
 					std::cout << "said: " << (line.info ? "recorded" : "typed") << " '" << line.text << "'" << std::endl;
 				}
+			}
+			if (auto own = silence.Due(std::chrono::steady_clock::now())) {
+				std::cout << "nobody spoke for it: its own answer" << std::endl;
+				chatWaiting.push_back(std::move(*own));
 			}
 			// --social: one line of text chat about every two seconds (the server takes five in ten from a player).
 			if (!chatWaiting.empty() && sequence % 66 == 11) {

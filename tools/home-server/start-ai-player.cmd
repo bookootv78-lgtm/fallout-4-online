@@ -7,7 +7,7 @@ rem     EVENTSFILE: what it hears is added here. LINESFILE: each line added here
 rem     ("-" for none). LOOK: the mod character it is shown as, Plugin.esp:00ABCD (a colon here, not the bar looks.txt
 rem     has: a bar is a pipe to this script). Only where looks.txt in this folder names it and server-args.txt has
 rem     --looks-file looks.txt.
-rem Run it in the server's folder (the one with session.dat). It stands outside Diamond City; close the window and it leaves.
+rem Run it in the server's folder (the one with session.dat). It starts where players start, in Diamond City's market, and strolls there; close the window and it leaves.
 if "%~4"=="" (
   echo Usage: start-ai-player.cmd NAME IDENTITY EVENTSFILE LINESFILE [OPINIONSFILE] [LOOK]
   exit /b 2
