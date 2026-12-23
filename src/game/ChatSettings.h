@@ -110,6 +110,9 @@ namespace ChatSettings
 			if (a_word == "log") {
 				return { &a_settings.chatLog, "bChatLog" };
 			}
+			if (a_word == "bubbles") {
+				return { &a_settings.chatBubbles, "bChatBubbles" };
+			}
 			if (a_word == "details") {
 				return { &a_settings.chatDetails, "bChatDetails" };
 			}
