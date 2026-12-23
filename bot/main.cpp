@@ -12,6 +12,11 @@
 //           [--marker REFHEX]  (reports discovering this map marker once welcomed)
 //           [--talk REFHEX]  (claims this NPC as if talking to it, every 2 s)
 //           [--say REFHEX]  (reports a line said by this NPC every 3 s; 0 = the bot itself)
+//           [--social 1] [--opinions-file FILE] [--friends NAME,NAME]  (a bot player among the others, common/BotSocial.h:
+//                                 greets and answers in text chat, takes party invitations unless FILE says it dislikes
+//                                 who asks, asks the bots named as friends into a party, and says a recorded line
+//                                 aloud only to someone near enough to hear: to anyone else it types it)
+//           [--start diamond-city]  (stands outside Diamond City's gate instead of --x --y --z)
 //           [--lines-file FILE]  (a bot player's own lines: each line added to FILE while the bot runs is said, a recorded
 //                                 line named by plugin or plain words to type: common/BotLines.h)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
@@ -43,11 +48,13 @@
 
 #include "BotFollow.h"
 #include "BotLines.h"
+#include "BotSocial.h"
 #include "JoinProof.h"
 #include "Net.h"
 #include "Protocol.h"
 #include "SessionFile.h"
 
+#include <set>
 #include <deque>
 #include <algorithm>
 #include <cctype>
@@ -153,6 +160,9 @@ int main(int argc, char* argv[])
 	std::optional<std::uint32_t> sayRef;  // reports a line said by this NPC (0 = the bot) every 3 s
 	int           linesSaid = 0;
 	std::string   linesFile;           // --lines-file: what is added to it is said (common/BotLines.h)
+	bool          social = false;      // --social (common/BotSocial.h)
+	std::string   opinionsFile;        // --opinions-file: who the bot dislikes
+	std::vector<std::string> friends;  // --friends: the other bots, asked into a party
 	Protocol::PlayerHit hitPlayer;    // tell this player an NPC hit them (playerId 0 = none)
 	bool          hitSent = false;    // ... once they are in the game
 	std::uint32_t actorStatesSeen = 0;
@@ -188,6 +198,11 @@ int main(int argc, char* argv[])
 	bool            linesStarted = false;
 	std::streamoff  linesRead = 0;     // how much of --lines-file has been read
 	std::deque<BotLines::Entry> linesWaiting;  // read and not yet said
+	std::uint32_t   ourId = 0;         // from the welcome
+	std::chrono::steady_clock::time_point welcomedAt{};
+	BotSocial::Chat chat;
+	std::deque<std::string> chatWaiting;  // --social: lines of text chat to type, one at a time
+	std::set<std::uint32_t> askedIn;      // friends already asked into a party
 	std::uint16_t statusLevel = 7;
 	std::uint64_t character = 0;       // PlayerStatus::character
 	std::vector<std::string> plugins;  // Hello::plugins (--plugins-file)
@@ -328,6 +343,32 @@ int main(int argc, char* argv[])
 			const auto from = colon != std::string_view::npos ? value.find(':', colon + 1) : std::string_view::npos;
 			ok = colon != std::string_view::npos && flood != Flood::kNone && ParseNumber(value.substr(colon + 1, from == std::string_view::npos ? std::string_view::npos : from - colon - 1), floodCount) &&
 			     (from == std::string_view::npos || ParseNumber(value.substr(from + 1), floodFrom, 16));
+		} else if (key == "--social") {
+			social = value == "1";
+			ok = value == "1" || value == "0";
+		} else if (key == "--opinions-file") {
+			opinionsFile = std::string(value);
+			ok = !opinionsFile.empty();
+		} else if (key == "--friends") {
+			for (std::string_view rest = value; !rest.empty();) {
+				const auto comma = rest.find(',');
+				if (const auto one = rest.substr(0, comma); !one.empty()) {
+					friends.emplace_back(one);
+				}
+				rest.remove_prefix(comma == std::string_view::npos ? rest.size() : comma + 1);
+			}
+			ok = !friends.empty();
+		} else if (key == "--start") {
+			// Outside Diamond City's gate, in the Commonwealth. (The place is to be checked in a game: read off a map, not
+			// measured there.)
+			ok = value == "diamond-city";
+			if (ok) {
+				cell = 0;
+				worldspace = 0x3C;
+				cx = -18944.0f;
+				cy = -22528.0f;
+				cz = 1500.0f;
+			}
 		} else if (key == "--lines-file") {
 			linesFile = std::string(value);
 			ok = !linesFile.empty();
@@ -447,6 +488,9 @@ int main(int argc, char* argv[])
 							std::cout << "welcomed as player " << msg->playerId << " in session " << std::hex << msg->sessionId << std::dec << (msg->friendlyFire ? " (friendly fire)" : "") << (msg->sharedStory ? " (shared story)" : "") << std::endl;
 							welcomed = true;
 							everWelcomed = true;
+							ourId = msg->playerId;
+							chat.ourName = name;
+							welcomedAt = std::chrono::steady_clock::now();
 							if (shootWeapon) {
 								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
 							}
@@ -504,6 +548,34 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kChatRelay:
+						if (const auto msg = Protocol::DecodeChatLine(data)) {
+							const auto from = names.find(msg->playerId);
+							const std::string fromName = from != names.end() ? from->second : std::string{};
+							std::cout << "chat: " << (msg->playerId ? fromName : std::string("server")) << ": " << msg->text << std::endl;
+							if (social) {
+								if (msg->playerId == 0) {
+									if (const auto inviter = BotSocial::InviterIn(msg->text)) {
+										std::map<std::string, int> opinions;
+										if (std::ifstream file{ opinionsFile, std::ios::binary }; !opinionsFile.empty() && file) {
+											opinions = BotSocial::ParseOpinions(std::string{ std::istreambuf_iterator<char>(file), {} });
+										}
+										chatWaiting.push_back(BotSocial::AnswerToInvite(opinions, *inviter));
+									}
+								} else if (auto answer = chat.Answer(msg->playerId, fromName, msg->text, ourId, std::chrono::steady_clock::now(), [&] {
+									std::vector<std::string> others;
+									for (const auto& [id, other] : names) {
+										if (id != ourId) {
+											others.push_back(other);
+										}
+									}
+									return others;
+								}())) {
+									chatWaiting.push_back(std::move(*answer));
+								}
+							}
+						}
+						break;
 					case Protocol::MessageType::kPluginTable:
 						// The session's numbering of every form: --lines-file names its lines' forms by it.
 						if (const auto msg = Protocol::DecodePluginTable(data)) {
@@ -520,6 +592,16 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
 							std::cout << "player joined: " << msg->playerId << " " << msg->name << std::endl;
 							names[msg->playerId] = msg->name;
+							if (social && msg->playerId != ourId) {
+								// Whoever comes in after us is greeted (those here already were announced with our welcome).
+								if (welcomed && std::chrono::steady_clock::now() - welcomedAt > std::chrono::seconds(3)) {
+									chatWaiting.push_back(std::format("hi {}", msg->name));
+								}
+								const bool isFriend = std::ranges::any_of(friends, [&](const std::string& a_friend) { return sameName(a_friend, msg->name); });
+								if (isFriend && ourId != 0 && BotSocial::AsksFirst(ourId, msg->playerId) && askedIn.insert(msg->playerId).second) {
+									chatWaiting.push_back(std::format("!party invite {}", msg->playerId));
+								}
+							}
 							// Players already here are announced right after our Welcome, so this
 							// covers a target who joined before us as well as one who joins later.
 							if (hitPlayer.playerId == msg->playerId && !hitSent) {
@@ -636,7 +718,7 @@ int main(int argc, char* argv[])
 							}
 							playerStatesHeard += static_cast<std::uint32_t>(msg->players.size());
 							for (const auto& remote : msg->players) {
-								if (!followName.empty() && remote.state.IsFinite()) {
+								if ((!followName.empty() || social) && remote.state.IsFinite()) {
 									heard[remote.playerId] = remote.state;
 								}
 							}
@@ -843,8 +925,29 @@ int main(int argc, char* argv[])
 			if (!linesWaiting.empty() && sequence % 15 == 7) {
 				const auto line = BotLines::ToLine(linesWaiting.front(), sessionTable);
 				linesWaiting.pop_front();
-				Net::Send(peer, Protocol::Encode(line, Protocol::MessageType::kReportLine), true);
-				std::cout << "said: " << (line.info ? "recorded" : "typed") << " '" << line.text << "'" << std::endl;
+				// --social: aloud only to someone near enough to hear; with nobody near, the words go to the text chat.
+				const BotSocial::Where here{ mover.cell, mover.worldspace, mover.x, mover.y, mover.z };
+				const bool someoneNear = std::ranges::any_of(heard, [&](const auto& a_entry) {
+					const auto& them = a_entry.second;
+					return a_entry.first != ourId && BotSocial::Hears(here, { them.cell, them.worldspace, them.x, them.y, them.z });
+				});
+				if (social && !someoneNear) {
+					chatWaiting.push_back(line.text);
+					std::cout << "nobody near: typed '" << line.text << "'" << std::endl;
+				} else {
+					Net::Send(peer, Protocol::Encode(line, Protocol::MessageType::kReportLine), true);
+					std::cout << "said: " << (line.info ? "recorded" : "typed") << " '" << line.text << "'" << std::endl;
+				}
+			}
+			// --social: one line of text chat about every two seconds (the server takes five in ten from a player).
+			if (!chatWaiting.empty() && sequence % 66 == 11) {
+				auto text = std::move(chatWaiting.front());
+				chatWaiting.pop_front();
+				if (text.size() > Protocol::MAX_CHAT_LENGTH) {
+					text.resize(Protocol::MAX_CHAT_LENGTH);
+				}
+				Net::Send(peer, Protocol::Encode(Protocol::ChatLine{ 0, text }, Protocol::MessageType::kChat), true);
+				std::cout << "typed: " << text << std::endl;
 			}
 			if (sayRef && sequence % 90 == 5) {
 				const auto text = std::format("Test line {} - can you hear me?", ++linesSaid);
