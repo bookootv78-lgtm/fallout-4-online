@@ -1931,6 +1931,13 @@ namespace UiPages
 		}
 	}
 
+	void ChatMenu(double a_u, double a_v)
+	{
+		if (InChatBox()) {
+			ChatHud::RightClick(a_u, a_v);
+		}
+	}
+
 	void ChatRelease(double a_u, double a_v)
 	{
 		if (InChatBox()) {

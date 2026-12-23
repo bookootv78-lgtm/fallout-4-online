@@ -181,6 +181,13 @@ namespace ChatHudRules
 		kAccept,   // the trade request over the talk
 		kDecline,
 		kBlock,    // decline, and no more requests from that player
+		kInvite,       // the name menu: invite that player to our party
+		kMute,         // hide their chat until the game closes
+		kBlockTrades,  // no more trade requests from them
+		kClose,        // the menu goes
+		kPartyAccept,  // a party invite over the talk
+		kPartyDecline,
+		kQuick,        // a ready line ("Thanks"): which one is the target's number
 	};
 
 	// A trade request that waits for our answer, shown over the talk.
@@ -189,10 +196,68 @@ namespace ChatHudRules
 		std::string              text;     // "amy wants to trade"
 		std::vector<std::string> buttons;  // Accept, Decline, Block: while the box is open (there is a cursor then)
 		std::string              hint;     // else how to get to them: "Press Y to answer"
+		std::vector<Click>       clicks;   // what each button does; none given: a trade request's (ASK_BUTTONS)
+		std::uint32_t            player = 0;  // the name menu: whose name was clicked
 
 		bool operator==(const Ask&) const = default;
 	};
 	inline constexpr std::array<Click, 3> ASK_BUTTONS{ Click::kAccept, Click::kDecline, Click::kBlock };
+	inline constexpr std::size_t QUICK_LINES = 4;
+
+	// The menu a right click on a player's name opens: over the talk, where a trade request shows.
+	[[nodiscard]] inline Ask MenuAsk(const std::string& a_name, std::uint32_t a_player)
+	{
+		Ask ask;
+		ask.text = PlayersHudRules::Cut(a_name);
+		ask.buttons = { ::Text::Get("chat.menu_trade"), ::Text::Get("chat.menu_invite"), ::Text::Get("chat.menu_mute"), ::Text::Get("chat.menu_block"), ::Text::Get("chat.menu_close") };
+		ask.clicks = { Click::kTrade, Click::kInvite, Click::kMute, Click::kBlockTrades, Click::kClose };
+		ask.player = a_player;
+		return ask;
+	}
+
+	// The ready lines a right click on the box itself opens: one click says one.
+	[[nodiscard]] inline std::string QuickLine(std::size_t a_index)
+	{
+		switch (a_index) {
+		case 0:
+			return ::Text::Get("chat.quick_1");
+		case 1:
+			return ::Text::Get("chat.quick_2");
+		case 2:
+			return ::Text::Get("chat.quick_3");
+		case 3:
+			return ::Text::Get("chat.quick_4");
+		default:
+			return {};
+		}
+	}
+
+	[[nodiscard]] inline Ask QuickAsk()
+	{
+		Ask ask;
+		ask.text = ::Text::Get("chat.quick_title");
+		for (std::size_t i = 0; i < QUICK_LINES; ++i) {
+			ask.buttons.push_back(QuickLine(i));
+			ask.clicks.push_back(Click::kQuick);
+		}
+		ask.buttons.push_back(::Text::Get("chat.menu_close"));
+		ask.clicks.push_back(Click::kClose);
+		return ask;
+	}
+
+	// A party invite that waits for our answer: its buttons while the box is open, else how to get to them.
+	[[nodiscard]] inline Ask InviteAsk(const std::string& a_inviter, bool a_typing, const std::string& a_chatKey)
+	{
+		Ask ask;
+		ask.text = ::Text::Format("chat.party_ask", { { "player", PlayersHudRules::Cut(a_inviter) } });
+		if (a_typing) {
+			ask.buttons = { ::Text::Get("trade.accept"), ::Text::Get("trade.decline") };
+			ask.clicks = { Click::kPartyAccept, Click::kPartyDecline };
+		} else {
+			ask.hint = ::Text::Format("chat.trade_ask_hint", { { "key", a_chatKey } });
+		}
+		return ask;
+	}
 
 	// What the box says.
 	struct Panel
@@ -228,15 +293,16 @@ namespace ChatHudRules
 	// for a trade and every line has had its time. a_typed is the line being typed, or none when the chat key hasn't
 	// opened the box. a_asking is the player whose trade request waits ("" for none); a_chatKey names the chat key.
 	// a_look is how the player wants the box, a_scene what they are doing: an idle box hides while they talk to
-	// someone, dims in a fight, and shows no talk once they hid it.
+	// someone, dims in a fight, and shows no talk once they hid it. a_over is what shows over the talk in a trade
+	// request's place: a name's menu, the ready lines, a party invite.
 	[[nodiscard]] inline std::optional<Panel> BuildTyping(const std::vector<Entry>& a_entries, const std::optional<Typing>& a_typed, bool a_cursor, const std::string& a_asking = {},
-		const std::string& a_chatKey = {}, const Look& a_look = {}, const Scene& a_scene = {})
+		const std::string& a_chatKey = {}, const Look& a_look = {}, const Scene& a_scene = {}, const std::optional<Ask>& a_over = {})
 	{
 		if (a_scene.busy && !a_typed) {
 			return std::nullopt;
 		}
 		const auto measures = Measure(a_look);
-		const bool idle = !a_typed && a_asking.empty();
+		const bool idle = !a_typed && a_asking.empty() && !a_over;
 		// Newest first, until the box is full.
 		std::vector<Line> lines;
 		std::size_t       rows = 0;
@@ -278,7 +344,7 @@ namespace ChatHudRules
 		if (a_scene.hidden && !a_typed && a_scene.unread > 0) {
 			badge = ::Text::Format("chat.unread", { { "count", std::to_string(a_scene.unread) }, { "key", a_chatKey } });
 		}
-		if (lines.empty() && !a_typed && a_asking.empty() && badge.empty()) {
+		if (lines.empty() && !a_typed && a_asking.empty() && badge.empty() && !a_over) {
 			return std::nullopt;
 		}
 		Panel panel;
@@ -291,7 +357,9 @@ namespace ChatHudRules
 		panel.bare = a_look.compact && idle;
 		panel.plate = !idle ? (std::max)(plate, 0.78) : panel.bare ? (std::min)(plate, 0.25) : plate;
 		panel.alpha = idle && a_scene.combat ? 0.5 : 1.0;
-		if (!a_asking.empty()) {
+		if (a_over) {
+			panel.ask = a_over;
+		} else if (!a_asking.empty()) {
 			Ask ask;
 			ask.text = ::Text::Format("chat.trade_ask", { { "player", PlayersHudRules::Cut(a_asking) } });
 			if (a_typed) {
@@ -363,6 +431,7 @@ namespace ChatHudRules
 	inline constexpr double ASK_GAP = 4.0;         // between the request's text and its buttons
 	inline constexpr double BUTTON_HEIGHT = 24.0;
 	inline constexpr double BUTTON_GAP = 8.0;
+	inline constexpr double BUTTON_ROW_GAP = 4.0;  // between two rows of buttons
 	inline constexpr double BUTTON_PAD = 10.0;     // a button's text from its sides
 
 	// Where the box's parts sit, down from its top.
@@ -446,17 +515,35 @@ namespace ChatHudRules
 		return { left - 4.0, a_lineTop, left + a_nameWidth + 4.0, a_lineTop + a_rowHeight + 3.0, Click::kTrade, a_player };
 	}
 
-	// The request's buttons, left to right: where each starts and how wide it is, from the width of its text.
-	[[nodiscard]] inline std::vector<Target> ButtonTargets(double a_top, const std::vector<double>& a_textWidths)
+	// The request's buttons, left to right: where each starts and how wide it is, from the width of its text. One
+	// that would pass the box's right edge starts a new row. a_clicks is what each does (none given: a trade
+	// request's); a ready line's target carries which line it is, any other a_player.
+	[[nodiscard]] inline std::vector<Target> ButtonTargets(double a_top, const std::vector<double>& a_textWidths, const std::vector<Click>& a_clicks = {}, std::uint32_t a_player = 0,
+		double a_boxWidth = WIDTH)
 	{
 		std::vector<Target> targets;
-		auto                at = ACCENT + PAD_X;
-		for (std::size_t i = 0; i < a_textWidths.size() && i < ASK_BUTTONS.size(); ++i) {
+		const auto          start = ACCENT + PAD_X;
+		const auto          most = a_clicks.empty() ? ASK_BUTTONS.size() : a_clicks.size();
+		auto                at = start;
+		auto                top = a_top;
+		for (std::size_t i = 0; i < a_textWidths.size() && i < most; ++i) {
 			const auto width = a_textWidths[i] + BUTTON_PAD * 2.0;
-			targets.push_back({ at, a_top, at + width, a_top + BUTTON_HEIGHT, ASK_BUTTONS[i], 0 });
+			if (at > start && at + width > a_boxWidth - PAD_X) {
+				at = start;
+				top += BUTTON_HEIGHT + BUTTON_ROW_GAP;
+			}
+			const auto click = a_clicks.empty() ? ASK_BUTTONS[i] : a_clicks[i];
+			targets.push_back({ at, top, at + width, top + BUTTON_HEIGHT, click, click == Click::kQuick ? static_cast<std::uint32_t>(i) : a_player });
 			at += width + BUTTON_GAP;
 		}
 		return targets;
+	}
+
+	// How tall those buttons are together, rows and all.
+	[[nodiscard]] inline double ButtonsHeight(const std::vector<double>& a_textWidths, const std::vector<Click>& a_clicks = {}, double a_boxWidth = WIDTH)
+	{
+		const auto targets = ButtonTargets(0.0, a_textWidths, a_clicks, 0, a_boxWidth);
+		return targets.empty() ? 0.0 : targets.back().bottom;
 	}
 
 	// A click on the screen, as fractions of it (0,0 top left to 1,1 bottom right), against the box's targets as they

@@ -68,6 +68,9 @@ namespace Online
 	// No more trade requests from this player until the game is closed: theirs are declined unseen. Also declines
 	// the one waiting, if it is theirs.
 	void BlockTrades(std::uint32_t a_other);
+	// Who invited us to their party and still waits for an answer (the server keeps an invite two minutes).
+	[[nodiscard]] std::optional<std::string> Invited();
+	void AnswerInvite(bool a_accept);
 	// A player's name as chat shows it.
 	[[nodiscard]] std::string PlayerName(std::uint32_t a_player);
 	// Our offer, whole (replaces what we offered before).

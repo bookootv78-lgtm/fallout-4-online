@@ -346,6 +346,10 @@ namespace UiPanel
 						const auto u = static_cast<double>(cursor->cursorPosX - cursor->minCursorX) / static_cast<double>(cursor->maxCursorX - cursor->minCursorX);
 						const auto v = static_cast<double>(cursor->cursorPosY - cursor->minCursorY) / static_cast<double>(cursor->maxCursorY - cursor->minCursorY);
 						MainThread::Post([u, v] { UiPages::ChatRelease(u, v); });
+					} else if (constexpr std::uint32_t RIGHT_BUTTON = 1; cursor && a_event->QIDCode() == RIGHT_BUTTON && a_event->QJustPressed() && cursor->maxCursorX > cursor->minCursorX && cursor->maxCursorY > cursor->minCursorY) {
+						const auto u = static_cast<double>(cursor->cursorPosX - cursor->minCursorX) / static_cast<double>(cursor->maxCursorX - cursor->minCursorX);
+						const auto v = static_cast<double>(cursor->cursorPosY - cursor->minCursorY) / static_cast<double>(cursor->maxCursorY - cursor->minCursorY);
+						MainThread::Post([u, v] { UiPages::ChatMenu(u, v); });
 					}
 					return;  // nothing of the unseen menu is there to click
 				}
