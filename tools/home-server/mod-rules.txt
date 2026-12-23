@@ -31,3 +31,31 @@ dll HighFPSPhysicsFix.dll
 dll WeaponDebrisCrashFix.dll
 dll EmptyBarterMenuEngineBugFix.dll
 dll FallSouls.dll
+
+# Graphics mods each player may use or not, as they like (looks only: nobody else sees them, nothing in the world
+# changes). Texture and mesh packs without a plugin, ENB and ReShade need no line: the server is never told of them.
+# Left out on purpose: True Storms (its storms hurt and bring ghouls) and Darker Nights (its sneaking add-on).
+# Textures
+allow Vivid Fallout - All in One*.esp
+# Lighting, shadows and fog
+allow EnhancedLightsandFX.esp
+allow UltraInteriorLighting.esp
+allow UltraExteriorLighting.esp
+allow InteriorsEnhanced*.esp
+allow PipBoyShadows.esp
+allow LongerDistanceLightsWithPipBoyShadows*.esp
+allow Clarity*.esp
+allow FogOut.esp
+# Weather and sky (looks only; a weather the others lack shows as their own there)
+allow Vivid Weathers - FO4.esp
+allow NAC.esm
+allow NACX.esm
+# Water, grass and blood
+allow WET.esp
+allow Vivid Waters.esp
+allow Grasslands - Healthy.esp
+allow Better Landscape Grass.esp
+allow dD-Enhanced Blood Basic.esp
+# Graphics F4SE plugins
+dll FO4CommunityShaders.dll
+dll DearModdingUI.dll
