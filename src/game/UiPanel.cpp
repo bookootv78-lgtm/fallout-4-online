@@ -229,10 +229,9 @@ namespace UiPanel
 				number(opened.load()),
 				unseen(quiet.load())
 			{
-				menuFlags.set(RE::UI_MENU_FLAGS::kUsesMenuContext, RE::UI_MENU_FLAGS::kDisablePauseMenu);
-				if (!unseen) {  // the chat box's keys alone: no cursor comes up over the game
-					menuFlags.set(RE::UI_MENU_FLAGS::kUsesCursor, RE::UI_MENU_FLAGS::kUpdateUsesCursor);
-				}
+				// The cursor too for the chat box (unseen): names and a trade request's buttons are clicked there.
+				menuFlags.set(RE::UI_MENU_FLAGS::kUsesCursor, RE::UI_MENU_FLAGS::kUsesMenuContext,
+					RE::UI_MENU_FLAGS::kDisablePauseMenu, RE::UI_MENU_FLAGS::kUpdateUsesCursor);
 				// The player's movement keys or stick, whatever they are bound to, come to the movie as Up and Down, as in the main menu.
 				menuFlags.set(RE::UI_MENU_FLAGS::kUsesMovementToDirection);
 				// Over the main or pause menu it holds what's under it. In the world the game and the HUD go on under it, so a friend's
@@ -334,6 +333,17 @@ namespace UiPanel
 			// The game's user events go on to the movie (ProcessUserEvent), but for the way back out, read here.
 			void OnButtonEvent(const RE::ButtonEvent* a_event) override
 			{
+				// Fallout 4 Online, the chat box: a left click goes to the box drawn on the HUD, as where on the screen it was.
+				if (a_event && unseen && a_event->device.get() == RE::INPUT_DEVICE::kMouse) {
+					constexpr std::uint32_t LEFT_BUTTON = 0;
+					const auto cursor = RE::MenuCursor::GetSingleton();
+					if (cursor && a_event->QIDCode() == LEFT_BUTTON && a_event->QJustPressed() && cursor->maxCursorX > cursor->minCursorX && cursor->maxCursorY > cursor->minCursorY) {
+						const auto u = static_cast<double>(cursor->cursorPosX - cursor->minCursorX) / static_cast<double>(cursor->maxCursorX - cursor->minCursorX);
+						const auto v = static_cast<double>(cursor->cursorPosY - cursor->minCursorY) / static_cast<double>(cursor->maxCursorY - cursor->minCursorY);
+						MainThread::Post([u, v] { UiPages::ChatClick(u, v); });
+					}
+					return;  // nothing of the unseen menu is there to click
+				}
 				// Before anything else, and never logged: it may be a password. What types goes to the text; the arrows or the D-pad and Enter
 				// or A work the dialog, and Esc, Tab, B and the rest go on as ever.
 				if (a_event && typing && (a_event->device.get() == RE::INPUT_DEVICE::kKeyboard || a_event->device.get() == RE::INPUT_DEVICE::kGamepad)) {

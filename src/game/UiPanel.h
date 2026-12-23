@@ -17,9 +17,9 @@ namespace UiPanel
 	// Main thread. In the middle of the screen, with no main menu to line up beside (the menu key). The UI must have settled.
 	void OpenCentered();
 
-	// Main thread. Fallout 4 Online: opened for the chat box's keys alone. Nothing of the menu is seen (no panel, no
-	// cursor): the line typed shows in the HUD's bottom-left corner (ChatHud), and the menu is only what takes the
-	// keyboard from the game while it is typed. The UI must have settled. False when it could not be opened.
+	// Main thread. Fallout 4 Online: opened for the chat box's keys and clicks alone. Nothing of the menu is seen but
+	// the cursor: the line typed shows in the HUD's bottom-left corner (ChatHud), and the menu is only what takes
+	// the keyboard and the mouse from the game meanwhile. The UI must have settled. False when it could not be opened.
 	bool OpenChatLine();
 
 	// Opened by OpenChatLine and not closed since. Any thread.

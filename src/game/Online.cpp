@@ -8,6 +8,7 @@
 #include "Text.h"
 
 #include <deque>
+#include <set>
 
 namespace Online
 {
@@ -28,8 +29,12 @@ namespace Online
 			std::string       text;
 			bool              server = false;
 			Clock::time_point at{};
+			std::uint32_t     player = 0;
 		};
 		std::deque<Kept>                       entries;  // the same lines, for the chat box on the HUD
+		// Players whose trade requests are declined unseen (BlockTrades), by name: an id is another player's after
+		// they leave. Kept until the game is closed.
+		std::set<std::string>                  tradeBlocked;
 		std::vector<std::vector<std::uint8_t>> outgoing;
 		std::optional<TradeView>               trade;
 		std::optional<std::pair<std::uint32_t, std::uint32_t>> asked;
@@ -198,7 +203,7 @@ namespace Online
 		const auto who = a_line.playerId == 0 ? Text::Get("online.server") : NameOf(a_line.playerId);
 		auto       line = std::format("{}: {}", who, a_line.text);
 		chat.push_back(line);
-		entries.push_back({ who, a_line.text, a_line.playerId == 0, Clock::now() });
+		entries.push_back({ who, a_line.text, a_line.playerId == 0, Clock::now(), a_line.playerId });
 		while (chat.size() > CHAT_KEPT) {
 			chat.pop_front();
 			entries.pop_front();
@@ -216,7 +221,7 @@ namespace Online
 		const auto             now = Clock::now();
 		std::vector<ChatEntry> list;
 		for (const auto& entry : entries) {
-			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count() });
+			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId });
 		}
 		return list;
 	}
@@ -304,6 +309,24 @@ namespace Online
 		++serial;
 	}
 
+	void BlockTrades(std::uint32_t a_other)
+	{
+		const auto name = RemotePlayers::NameOf(a_other);
+		if (a_other == 0 || a_other == localId || name.empty()) {
+			return;
+		}
+		tradeBlocked.insert(name);
+		if (asked && asked->second == a_other) {
+			AnswerAsked(false);
+		}
+		Hud::Notify(Text::Format("chat.trade_blocked", { { "player", name } }));
+	}
+
+	std::string PlayerName(std::uint32_t a_player)
+	{
+		return NameOf(a_player);
+	}
+
 	void Offer(std::uint32_t a_caps, std::vector<Protocol::TradeItem> a_items)
 	{
 		if (!trade || !trade->open || trade->committing) {
@@ -349,7 +372,12 @@ namespace Online
 		switch (a_msg.op) {
 		case TradeOp::kAsked:
 			asked = std::pair{ a_msg.tradeId, a_msg.otherId };
-			Hud::Notify(Text::Format("online.trade_asked", { { "player", NameOf(a_msg.otherId) } }));
+			if (tradeBlocked.contains(RemotePlayers::NameOf(a_msg.otherId))) {
+				AnswerAsked(false);  // blocked: declined, and nothing shown
+			} else if (!ChatHud::Working()) {
+				// The chat box shows the request over the talk, with its answers. Without the box, the HUD's messages.
+				Hud::Notify(Text::Format("online.trade_asked", { { "player", NameOf(a_msg.otherId) } }));
+			}
 			break;
 		case TradeOp::kState:
 			if (!trade || trade->tradeId != a_msg.tradeId) {

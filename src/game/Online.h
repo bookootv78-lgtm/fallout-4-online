@@ -22,6 +22,8 @@ namespace Online
 		std::string text;
 		bool        server = false;
 		double      age = 0.0;  // seconds
+		std::uint32_t player = 0;  // who said it: 0 for the server
+		bool          self = false;
 	};
 	[[nodiscard]] std::vector<ChatEntry> ChatEntries();
 
@@ -59,6 +61,11 @@ namespace Online
 
 	void RequestTrade(std::uint32_t a_other);
 	void AnswerAsked(bool a_accept);
+	// No more trade requests from this player until the game is closed: theirs are declined unseen. Also declines
+	// the one waiting, if it is theirs.
+	void BlockTrades(std::uint32_t a_other);
+	// A player's name as chat shows it.
+	[[nodiscard]] std::string PlayerName(std::uint32_t a_player);
 	// Our offer, whole (replaces what we offered before).
 	void Offer(std::uint32_t a_caps, std::vector<Protocol::TradeItem> a_items);
 	void Confirm();

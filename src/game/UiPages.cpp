@@ -1008,7 +1008,9 @@ namespace UiPages
 		void ShowTradeItems(std::size_t a_page);
 		void ShowBrowser(std::size_t a_page);
 		void ShowJoinByAddress(bool a_reveal);
+		void ShowTradeAccepted();
 		bool chatOnOpen = false;  // the chat key opened the panel: the chat box, not the main page
+		bool tradeOnOpen = false;  // a trade accepted in the chat box opened it: the trade's page
 		bool browserOnOpen = false;  // online only (bOpenBrowser): the server browser, not the main page
 
 		// The panel's first page: the chat box or the server browser when that is what opened it, else the main page.
@@ -1016,6 +1018,8 @@ namespace UiPages
 		{
 			if (std::exchange(chatOnOpen, false)) {
 				ShowChatInput();
+			} else if (std::exchange(tradeOnOpen, false)) {
+				ShowTradeAccepted();
 			} else if (std::exchange(browserOnOpen, false)) {
 				ShowBrowser(0);
 			} else {
@@ -1080,6 +1084,13 @@ namespace UiPages
 
 		std::string                typedChat;     // the chat line being typed
 		Clock::time_point          tradeOpeningUntil{};  // accepted a trade: "opening" until the server's state comes
+		std::optional<Clock::time_point> tradeOpenAt;    // accepted in the chat box: the trade's page opens then
+
+		void ShowTradeAccepted()
+		{
+			tradeOpeningUntil = Clock::now() + 5s;
+			ShowTrade(0);
+		}
 
 		void Live(std::function<void()> a_show, std::function<std::uint64_t()> a_stamp)
 		{
@@ -1873,6 +1884,18 @@ namespace UiPages
 		OpenFromKey();
 	}
 
+	void ChatClick(double a_u, double a_v)
+	{
+		if (!InChatBox()) {
+			return;
+		}
+		if (ChatHud::Click(a_u, a_v)) {
+			// A trade accepted: the box closes and the trade's page opens, once the unseen menu has gone.
+			CloseChatBox();
+			tradeOpenAt = Clock::now() + 400ms;
+		}
+	}
+
 	void ChatEnter()
 	{
 		if (!InChatBox() || typing != Typing::kChat) {
@@ -2099,6 +2122,13 @@ namespace UiPages
 		}
 		wasDown = down;
 		AutoOnline();  // Fallout 4 Online
+		if (tradeOpenAt && Clock::now() >= *tradeOpenAt) {
+			tradeOpenAt.reset();
+			if (!UiPanel::Showing()) {
+				tradeOnOpen = true;
+				UiPanel::OpenCentered();
+			}
+		}
 		if (std::exchange(keyWaiting, false)) {
 			UiPanel::OpenCentered();
 		}

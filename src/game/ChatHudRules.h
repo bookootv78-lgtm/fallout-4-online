@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -41,10 +42,12 @@ namespace ChatHudRules
 	// One chat line as Online keeps it.
 	struct Entry
 	{
-		std::string who;     // "Server", "You" or a player's name
-		std::string text;
-		bool        server = false;
-		double      age = 0.0;  // seconds since it came
+		std::string   who;     // "Server", "You" or a player's name
+		std::string   text;
+		bool          server = false;
+		double        age = 0.0;  // seconds since it came
+		std::uint32_t player = 0;  // who said it: 0 for the server
+		bool          self = false;
 	};
 
 	// A text as the box shows it: no control characters (a line break in a line would pass for a second line).
@@ -73,38 +76,58 @@ namespace ChatHudRules
 		return static_cast<std::size_t>((std::max)(1.0, std::ceil(width / TEXT_WIDTH)));
 	}
 
-	// A name in the talk, to be colored: where it starts and ends in the box's text, in the HUD's own count.
-	struct NameSpan
+	// One line of the talk as the box shows it: "name: text", the name colored (its first `name` UTF-16 units).
+	struct Line
 	{
-		std::size_t begin = 0;
-		std::size_t end = 0;
-		bool        server = false;
+		std::string   name;        // "amy:"
+		std::string   text;
+		bool          server = false;
+		std::uint32_t trade = 0;   // another player's line: a click on the name asks them to trade (0: not one to click)
 
-		bool operator==(const NameSpan&) const = default;
+		[[nodiscard]] std::string Whole() const { return name + " " + text; }
+
+		bool operator==(const Line&) const = default;
 	};
+
+	// What a click in the box does.
+	enum class Click : std::uint8_t
+	{
+		kNone,
+		kTrade,    // a name: ask that player to trade
+		kAccept,   // the trade request over the talk
+		kDecline,
+		kBlock,    // decline, and no more requests from that player
+	};
+
+	// A trade request that waits for our answer, shown over the talk.
+	struct Ask
+	{
+		std::string              text;     // "amy wants to trade"
+		std::vector<std::string> buttons;  // Accept, Decline, Block: while the box is open (there is a cursor then)
+		std::string              hint;     // else how to get to them: "Press Y to answer"
+
+		bool operator==(const Ask&) const = default;
+	};
+	inline constexpr std::array<Click, 3> ASK_BUTTONS{ Click::kAccept, Click::kDecline, Click::kBlock };
 
 	// What the box says.
 	struct Panel
 	{
-		std::string           log;    // the lines, oldest first, one per line; "" for none
-		std::vector<NameSpan> names;
-		bool                  typing = false;
-		std::string           input;  // "Say: hello_" (typing only)
-		std::string           hint;   // "Enter sends - Esc closes" (typing, nothing typed yet)
+		std::optional<Ask> ask;
+		std::vector<Line>  lines;  // oldest first
+		bool               typing = false;
+		std::string        input;  // "Say: hello_" (typing only)
+		std::string        hint;   // "Enter sends - Esc closes" (typing, nothing typed yet)
 
 		bool operator==(const Panel&) const = default;
 	};
 
-	// The box for these lines (oldest first), or none when there is nothing to show: nobody is typing and every line
-	// has had its time. a_typed is the line being typed, or none when the chat key hasn't opened the box.
-	[[nodiscard]] inline std::optional<Panel> Build(const std::vector<Entry>& a_entries, const std::optional<std::string>& a_typed, bool a_cursor)
+	// The box for these lines (oldest first), or none when there is nothing to show: nobody is typing, nobody asks
+	// for a trade and every line has had its time. a_typed is the line being typed, or none when the chat key hasn't
+	// opened the box. a_asking is the player whose trade request waits ("" for none); a_chatKey names the chat key.
+	[[nodiscard]] inline std::optional<Panel> Build(const std::vector<Entry>& a_entries, const std::optional<std::string>& a_typed, bool a_cursor, const std::string& a_asking = {},
+		const std::string& a_chatKey = {})
 	{
-		struct Line
-		{
-			std::string name;
-			std::string text;
-			bool        server = false;
-		};
 		// Newest first, until the box is full.
 		std::vector<Line> lines;
 		std::size_t       rows = 0;
@@ -113,34 +136,35 @@ namespace ChatHudRules
 			if (!a_typed && entry->age >= SHOW_FOR) {
 				break;  // older ones came before it
 			}
-			Line line{ PlayersHudRules::Cut(entry->who) + ":", Clean(entry->text), entry->server };
-			const auto takes = EstimateRows(line.name + " " + line.text);
+			Line line{ PlayersHudRules::Cut(entry->who) + ":", Clean(entry->text), entry->server, entry->server || entry->self ? 0 : entry->player };
+			const auto takes = EstimateRows(line.Whole());
 			if (!lines.empty() && rows + takes > MAX_ROWS) {
 				break;
 			}
 			rows += takes;
 			lines.push_back(std::move(line));
 		}
-		if (lines.empty() && !a_typed) {
+		if (lines.empty() && !a_typed && a_asking.empty()) {
 			return std::nullopt;
 		}
-		Panel       panel;
-		std::size_t at = 0;  // in UTF-16 units
-		for (auto line = lines.rbegin(); line != lines.rend(); ++line) {
-			if (!panel.log.empty()) {
-				panel.log += "\n";
-				++at;
+		Panel panel;
+		panel.lines.assign(lines.rbegin(), lines.rend());
+		if (!a_asking.empty()) {
+			Ask ask;
+			ask.text = ::Text::Format("chat.trade_ask", { { "player", PlayersHudRules::Cut(a_asking) } });
+			if (a_typed) {
+				ask.buttons = { ::Text::Get("trade.accept"), ::Text::Get("trade.decline"), ::Text::Get("chat.trade_block") };
+			} else {
+				ask.hint = ::Text::Format("chat.trade_ask_hint", { { "key", a_chatKey } });
 			}
-			const auto name = Utf16Length(line->name);
-			panel.names.push_back({ at, at + name, line->server });
-			panel.log += line->name + " " + line->text;
-			at += name + 1 + Utf16Length(line->text);
+			panel.ask = std::move(ask);
 		}
 		if (a_typed) {
 			panel.typing = true;
 			panel.input = ::Text::Get("chat.say") + " " + Clean(*a_typed) + (a_cursor ? "_" : "");
 			if (a_typed->empty()) {
-				panel.hint = ::Text::Get("chat.box_hint");
+				const bool names = std::ranges::any_of(panel.lines, [](const Line& a_line) { return a_line.trade != 0; });
+				panel.hint = ::Text::Get(names ? "chat.box_hint_trade" : "chat.box_hint");
 			}
 		}
 		return panel;
@@ -168,24 +192,51 @@ namespace ChatHudRules
 		return text + PlayersHudRules::GUTTER + 2.0;
 	}
 
+	inline constexpr double ASK_GAP = 4.0;         // between the request's text and its buttons
+	inline constexpr double BUTTON_HEIGHT = 24.0;
+	inline constexpr double BUTTON_GAP = 8.0;
+	inline constexpr double BUTTON_PAD = 10.0;     // a button's text from its sides
+
 	// Where the box's parts sit, down from its top.
 	struct Layout
 	{
-		double width = WIDTH;
-		double height = 0.0;
-		double logTop = PAD_Y;
-		double ruleTop = 0.0;   // the thin rule over the line being typed; only while typing with lines above it
-		bool   rule = false;
-		double inputTop = 0.0;  // the line being typed, and the hint under it
-		double hintTop = 0.0;
+		double              width = WIDTH;
+		double              height = 0.0;
+		double              askTop = 0.0;      // the trade request's text
+		double              buttonsTop = 0.0;  // its buttons, or its hint
+		double              askRuleTop = 0.0;  // the rule under it
+		bool                askRule = false;
+		std::vector<double> lineTops;
+		double              ruleTop = 0.0;   // the thin rule over the line being typed; only while typing with lines above it
+		bool                rule = false;
+		double              inputTop = 0.0;  // the line being typed, and the hint under it
+		double              hintTop = 0.0;
 	};
 
-	[[nodiscard]] inline Layout LayOut(const Panel& a_panel, double a_logHeight, double a_inputHeight, double a_hintHeight)
+	// a_askHeight is the request's text, a_askRow its buttons or hint (both 0 with no request); a_lines the height of
+	// each line of the talk.
+	[[nodiscard]] inline Layout LayOut(const Panel& a_panel, double a_askHeight, double a_askRow, const std::vector<double>& a_lines, double a_inputHeight, double a_hintHeight)
 	{
 		Layout layout;
-		auto   at = PAD_Y + a_logHeight;
+		auto   at = PAD_Y;
+		const bool below = !a_lines.empty() || a_panel.typing;
+		if (a_panel.ask) {
+			layout.askTop = at;
+			at += a_askHeight + ASK_GAP;
+			layout.buttonsTop = at;
+			at += a_askRow;
+			if (below) {
+				layout.askRule = true;
+				layout.askRuleTop = at + RULE_GAP / 2.0;
+				at += RULE_GAP + 1.0;
+			}
+		}
+		for (const auto line : a_lines) {
+			layout.lineTops.push_back(at);
+			at += line;
+		}
 		if (a_panel.typing) {
-			if (a_logHeight > 0.0) {
+			if (!a_lines.empty()) {
 				layout.rule = true;
 				layout.ruleTop = at + RULE_GAP / 2.0;
 				at += RULE_GAP + 1.0;
@@ -197,6 +248,63 @@ namespace ChatHudRules
 		}
 		layout.height = at + PAD_Y;
 		return layout;
+	}
+
+	// A place in the box a click does something, in the box's own units from its top-left corner.
+	struct Target
+	{
+		double        left = 0.0;
+		double        top = 0.0;
+		double        right = 0.0;
+		double        bottom = 0.0;
+		Click         click = Click::kNone;
+		std::uint32_t player = 0;  // kTrade: whom
+	};
+
+	// A name in the talk: its first row, as wide as the name (a little more, to be easy to hit).
+	[[nodiscard]] inline Target NameTarget(double a_lineTop, double a_nameWidth, std::uint32_t a_player)
+	{
+		const auto left = ACCENT + PAD_X;
+		return { left - 4.0, a_lineTop, left + a_nameWidth + 4.0, a_lineTop + ROW_HEIGHT + 3.0, Click::kTrade, a_player };
+	}
+
+	// The request's buttons, left to right: where each starts and how wide it is, from the width of its text.
+	[[nodiscard]] inline std::vector<Target> ButtonTargets(double a_top, const std::vector<double>& a_textWidths)
+	{
+		std::vector<Target> targets;
+		auto                at = ACCENT + PAD_X;
+		for (std::size_t i = 0; i < a_textWidths.size() && i < ASK_BUTTONS.size(); ++i) {
+			const auto width = a_textWidths[i] + BUTTON_PAD * 2.0;
+			targets.push_back({ at, a_top, at + width, a_top + BUTTON_HEIGHT, ASK_BUTTONS[i], 0 });
+			at += width + BUTTON_GAP;
+		}
+		return targets;
+	}
+
+	// A click on the screen, as fractions of it (0,0 top left to 1,1 bottom right), against the box's targets as they
+	// were drawn: the box at a_spot on a_stage, the part of the HUD's stage that is on the screen.
+	struct Hit
+	{
+		Click         click = Click::kNone;
+		std::uint32_t player = 0;
+	};
+
+	[[nodiscard]] inline Hit HitTest(const std::vector<Target>& a_targets, PlayersHudRules::Stage a_stage, const PlayersHudRules::Spot& a_spot, double a_u, double a_v)
+	{
+		if (!(a_stage.right - a_stage.left >= 100.0) || !(a_stage.bottom - a_stage.top >= 100.0)) {
+			a_stage = {};
+		}
+		if (!(a_spot.scale > 0.0) || !(a_u >= 0.0 && a_u <= 1.0 && a_v >= 0.0 && a_v <= 1.0)) {
+			return {};
+		}
+		const auto x = (a_stage.left + a_u * (a_stage.right - a_stage.left) - a_spot.x) / a_spot.scale;
+		const auto y = (a_stage.top + a_v * (a_stage.bottom - a_stage.top) - a_spot.y) / a_spot.scale;
+		for (const auto& target : a_targets) {
+			if (x >= target.left && x < target.right && y >= target.top && y < target.bottom) {
+				return { target.click, target.player };
+			}
+		}
+		return {};
 	}
 
 	// The box's top-left corner: a margin in from the screen's left edge, its bottom a fixed gap over the screen's

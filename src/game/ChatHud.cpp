@@ -1,8 +1,10 @@
 #include "game/ChatHud.h"
 
+#include "Config.h"
 #include "game/ChatHudRules.h"
 #include "game/Hud.h"
 #include "game/Online.h"
+#include "game/UiKeyNames.h"
 #include "net/Session.h"
 
 // Fallout 4 Online: see ChatHud.h. Original code.
@@ -49,14 +51,32 @@ namespace ChatHud
 			return panel;
 		}
 
-		// A block of text, wrapped to the box's width, and how tall the HUD made it.
+		// What the HUD drew last, for clicks (the HUD's update writes, the main thread reads).
+		struct Drawn
+		{
+			std::vector<ChatHudRules::Target> targets;
+			PlayersHudRules::Stage            stage;
+			PlayersHudRules::Spot             spot;
+		};
+		std::mutex drawnLock;
+		Drawn      drawn;
+
+		void SetDrawn(Drawn a_drawn)
+		{
+			std::scoped_lock l{ drawnLock };
+			drawn = std::move(a_drawn);
+		}
+
+		// A block of text and how big the HUD made it: wrapped to the box's width, or (a button, a name being
+		// measured) on one line.
 		struct Block
 		{
 			GValue field;
+			double width = 0.0;
 			double height = 0.0;
 		};
 
-		std::optional<Block> MakeBlock(Scaleform::GFx::Movie* a_movie, const std::string& a_text, std::uint32_t a_color)
+		std::optional<Block> MakeBlock(Scaleform::GFx::Movie* a_movie, const std::string& a_text, std::uint32_t a_color, bool a_wrap = true)
 		{
 			GValue field;
 			a_movie->CreateObject(&field, "flash.text.TextField");
@@ -70,49 +90,60 @@ namespace ChatHud
 			format.SetMember("color", GValue(a_color));
 			field.SetMember("defaultTextFormat", format);
 			field.SetMember("embedFonts", GValue(true));
-			field.SetMember("multiline", GValue(true));
-			field.SetMember("wordWrap", GValue(true));
-			field.SetMember("width", GValue(ChatHudRules::TEXT_WIDTH));
+			field.SetMember("multiline", GValue(a_wrap));
+			field.SetMember("wordWrap", GValue(a_wrap));
+			if (a_wrap) {
+				field.SetMember("width", GValue(ChatHudRules::TEXT_WIDTH));
+			}
 			field.SetMember("autoSize", GValue("left"));
 			field.SetMember("selectable", GValue(false));
 			field.SetMember("mouseEnabled", GValue(false));
 			field.SetMember("text", GValue(a_text.c_str()));
 			GValue                measured;
 			std::optional<double> textHeight;
+			std::optional<double> textWidth;
 			if (field.GetMember("textHeight", &measured) && measured.IsNumber()) {
 				textHeight = measured.GetNumber();
 			}
-			return Block{ field, ChatHudRules::FieldHeight(textHeight, a_text) };
+			if (field.GetMember("textWidth", &measured) && measured.IsNumber()) {
+				textWidth = measured.GetNumber();
+			}
+			return Block{ field, a_wrap ? ChatHudRules::TEXT_WIDTH : PlayersHudRules::FieldWidth(textWidth, a_text, ChatHudRules::TEXT_SIZE), ChatHudRules::FieldHeight(textHeight, a_text) };
 		}
 
-		// The names in the talk get their color. A HUD that won't do it leaves them in the text's own: still read.
-		void ColorNames(Scaleform::GFx::Movie* a_movie, GValue& a_field, const std::vector<ChatHudRules::NameSpan>& a_names)
+		// A line's name gets its color. A HUD that won't do it leaves it in the text's own: still read.
+		void ColorName(Scaleform::GFx::Movie* a_movie, GValue& a_field, const ChatHudRules::Line& a_line)
 		{
-			for (const auto& name : a_names) {
-				GValue format;
-				a_movie->CreateObject(&format, "flash.text.TextFormat");
-				if (!format.IsObject()) {
-					return;
-				}
-				format.SetMember("color", GValue(name.server ? RED_SOFT : RED));
-				const std::array<GValue, 3> args{ format, GValue(static_cast<double>(name.begin)), GValue(static_cast<double>(name.end)) };
-				a_field.Invoke("setTextFormat", nullptr, args.data(), args.size());
+			GValue format;
+			a_movie->CreateObject(&format, "flash.text.TextFormat");
+			if (!format.IsObject()) {
+				return;
 			}
+			format.SetMember("color", GValue(a_line.server ? RED_SOFT : RED));
+			const std::array<GValue, 3> args{ format, GValue(0.0), GValue(static_cast<double>(ChatHudRules::Utf16Length(a_line.name))) };
+			a_field.Invoke("setTextFormat", nullptr, args.data(), args.size());
 		}
 
 		// The field's final place and size: fixed, so nothing the HUD does later can clip the text.
-		void PutBlock(GValue& a_panel, Block& a_block, double a_y)
+		void PutBlock(GValue& a_panel, Block& a_block, double a_x, double a_y)
 		{
 			a_block.field.SetMember("autoSize", GValue("none"));
-			a_block.field.SetMember("width", GValue(ChatHudRules::TEXT_WIDTH));
+			a_block.field.SetMember("width", GValue(a_block.width));
 			a_block.field.SetMember("height", GValue(a_block.height));
-			a_block.field.SetMember("x", GValue(ChatHudRules::ACCENT + ChatHudRules::PAD_X));
+			a_block.field.SetMember("x", GValue(a_x));
 			a_block.field.SetMember("y", GValue(a_y));
 			a_panel.Invoke("addChild", nullptr, &a_block.field, 1);
 		}
 
-		// The whole box, built fresh: a dark plate with a red bar down its left edge, the talk with each name in red,
-		// and while typing a thin rule and the line being typed under it.
+		void Rect(GValue& a_graphics, std::uint32_t a_color, double a_alpha, double a_x, double a_y, double a_width, double a_height)
+		{
+			Draw(a_graphics, "beginFill", { GValue(a_color), GValue(a_alpha) });
+			Draw(a_graphics, "drawRect", { GValue(a_x), GValue(a_y), GValue(a_width), GValue(a_height) });
+			Draw(a_graphics, "endFill", {});
+		}
+
+		// The whole box, built fresh: a dark plate with a red bar down its left edge; a trade request with its
+		// buttons at the top; the talk with each name in red; and while typing a thin rule and the line being typed.
 		bool MakePanel(Scaleform::GFx::Movie* a_movie, GValue& a_root, const Panel& a_panel)
 		{
 			using namespace ChatHudRules;
@@ -128,16 +159,48 @@ namespace ChatHud
 			panel.SetMember("mouseEnabled", GValue(false));
 			panel.SetMember("mouseChildren", GValue(false));
 
-			std::optional<Block> log;
-			std::optional<Block> input;
-			std::optional<Block> hint;
-			if (!a_panel.log.empty()) {
-				log = MakeBlock(a_movie, a_panel.log, WHITE);
-				if (!log) {
+			std::optional<Block> ask;
+			std::optional<Block> askHint;
+			std::vector<Block>   buttons;
+			std::vector<double>  buttonWidths;
+			if (a_panel.ask) {
+				ask = MakeBlock(a_movie, a_panel.ask->text, WHITE);
+				if (!ask) {
 					return false;
 				}
-				ColorNames(a_movie, log->field, a_panel.names);
+				for (const auto& label : a_panel.ask->buttons) {
+					auto button = MakeBlock(a_movie, label, WHITE, false);
+					if (!button) {
+						return false;
+					}
+					buttonWidths.push_back(button->width);
+					buttons.push_back(std::move(*button));
+				}
+				if (!a_panel.ask->hint.empty()) {
+					askHint = MakeBlock(a_movie, a_panel.ask->hint, RED_SOFT);
+				}
 			}
+			std::vector<Block>  lines;
+			std::vector<double> lineHeights;
+			std::vector<double> nameWidths;
+			for (const auto& line : a_panel.lines) {
+				auto block = MakeBlock(a_movie, line.Whole(), WHITE);
+				if (!block) {
+					return false;
+				}
+				ColorName(a_movie, block->field, line);
+				// How wide the name is, for a click on it: measured in a field of its own, never shown.
+				double nameWidth = 0.0;
+				if (line.trade != 0 && a_panel.typing) {
+					const auto name = MakeBlock(a_movie, line.name, WHITE, false);
+					nameWidth = name ? name->width : PlayersHudRules::FieldWidth(std::nullopt, line.name, TEXT_SIZE);
+				}
+				nameWidths.push_back(nameWidth);
+				lineHeights.push_back(block->height);
+				lines.push_back(std::move(*block));
+			}
+			std::optional<Block> input;
+			std::optional<Block> hint;
 			if (a_panel.typing) {
 				input = MakeBlock(a_movie, a_panel.input, WHITE);
 				if (!input) {
@@ -147,32 +210,50 @@ namespace ChatHud
 					hint = MakeBlock(a_movie, a_panel.hint, RED_SOFT);
 				}
 			}
-			const auto layout = LayOut(a_panel, log ? log->height : 0.0, input ? input->height : 0.0, hint ? hint->height : 0.0);
+			const auto askRow = !buttons.empty() ? BUTTON_HEIGHT : askHint ? askHint->height : 0.0;
+			const auto layout = LayOut(a_panel, ask ? ask->height : 0.0, askRow, lineHeights, input ? input->height : 0.0, hint ? hint->height : 0.0);
+			auto       targets = ButtonTargets(layout.buttonsTop, buttonWidths);
 
-			Draw(graphics, "beginFill", { GValue(BACK), GValue(a_panel.typing ? BACK_ALPHA_TYPING : BACK_ALPHA) });
-			Draw(graphics, "drawRect", { GValue(0.0), GValue(0.0), GValue(layout.width), GValue(layout.height) });
-			Draw(graphics, "endFill", {});
-			Draw(graphics, "beginFill", { GValue(RED), GValue(0.95) });
-			Draw(graphics, "drawRect", { GValue(0.0), GValue(0.0), GValue(ACCENT), GValue(layout.height) });
-			Draw(graphics, "endFill", {});
+			const auto left = ACCENT + PAD_X;
+			Rect(graphics, BACK, a_panel.typing || a_panel.ask ? BACK_ALPHA_TYPING : BACK_ALPHA, 0.0, 0.0, layout.width, layout.height);
+			Rect(graphics, RED, 0.95, 0.0, 0.0, ACCENT, layout.height);
+			if (layout.askRule) {
+				Rect(graphics, RED, 0.45, left, layout.askRuleTop, layout.width - ACCENT - PAD_X * 2.0, 1.0);
+			}
 			if (layout.rule) {
-				Draw(graphics, "beginFill", { GValue(RED), GValue(0.45) });
-				Draw(graphics, "drawRect", { GValue(ACCENT + PAD_X), GValue(layout.ruleTop), GValue(layout.width - ACCENT - PAD_X * 2.0), GValue(1.0) });
-				Draw(graphics, "endFill", {});
+				Rect(graphics, RED, 0.45, left, layout.ruleTop, layout.width - ACCENT - PAD_X * 2.0, 1.0);
+			}
+			// The buttons: Accept filled red, the others outlined by a darker plate.
+			for (std::size_t i = 0; i < targets.size(); ++i) {
+				const auto& target = targets[i];
+				Rect(graphics, RED, i == 0 ? 0.80 : 0.30, target.left, target.top, target.right - target.left, target.bottom - target.top);
 			}
 			panel.Invoke("addChild", nullptr, &plate, 1);
-			if (log) {
-				PutBlock(panel, *log, layout.logTop);
+			if (ask) {
+				PutBlock(panel, *ask, left, layout.askTop);
+			}
+			for (std::size_t i = 0; i < buttons.size() && i < targets.size(); ++i) {
+				PutBlock(panel, buttons[i], targets[i].left + BUTTON_PAD, targets[i].top + (BUTTON_HEIGHT - buttons[i].height) / 2.0);
+			}
+			if (askHint && buttons.empty()) {
+				PutBlock(panel, *askHint, left, layout.buttonsTop);
+			}
+			for (std::size_t i = 0; i < lines.size(); ++i) {
+				PutBlock(panel, lines[i], left, layout.lineTops[i]);
+				if (nameWidths[i] > 0.0) {
+					targets.push_back(NameTarget(layout.lineTops[i], nameWidths[i], a_panel.lines[i].trade));
+				}
 			}
 			if (input) {
-				PutBlock(panel, *input, layout.inputTop);
+				PutBlock(panel, *input, left, layout.inputTop);
 			}
 			if (hint) {
-				PutBlock(panel, *hint, layout.hintTop);
+				PutBlock(panel, *hint, left, layout.hintTop);
 			}
 
-			const auto frame = a_movie->GetVisibleFrameRect();
-			const auto placed = Place({ frame.x1, frame.y1, frame.x2, frame.y2 }, layout);
+			const auto                   frame = a_movie->GetVisibleFrameRect();
+			const PlayersHudRules::Stage stage{ frame.x1, frame.y1, frame.x2, frame.y2 };
+			const auto                   placed = Place(stage, layout);
 			panel.SetMember("x", GValue(placed.x));
 			panel.SetMember("y", GValue(placed.y));
 			panel.SetMember("scaleX", GValue(placed.scale));
@@ -180,12 +261,13 @@ namespace ChatHud
 			if (!a_root.Invoke("addChild", nullptr, &panel, 1)) {
 				return false;
 			}
+			SetDrawn({ std::move(targets), stage, placed });
 			// Never what was said or typed: only the box's measures.
 			static int logged = 0;
 			if (logged < 5) {
 				++logged;
-				REX::INFO("ChatHud: box drawn, {:.0f} x {:.0f} at {:.0f}, {:.0f} (screen {:.0f}, {:.0f} to {:.0f}, {:.0f}), scale {:.2f}, typing {}", layout.width, layout.height, placed.x,
-					placed.y, static_cast<double>(frame.x1), static_cast<double>(frame.y1), static_cast<double>(frame.x2), static_cast<double>(frame.y2), placed.scale, a_panel.typing);
+				REX::INFO("ChatHud: box drawn, {:.0f} x {:.0f} at {:.0f}, {:.0f} (screen {:.0f}, {:.0f} to {:.0f}, {:.0f}), scale {:.2f}, typing {}, request {}", layout.width, layout.height,
+					placed.x, placed.y, stage.left, stage.top, stage.right, stage.bottom, placed.scale, a_panel.typing, a_panel.ask.has_value());
 			}
 			return true;
 		}
@@ -199,6 +281,39 @@ namespace ChatHud
 	bool Working()
 	{
 		return failures.load() < FAILURES_TO_GIVE_UP;
+	}
+
+	bool Click(double a_u, double a_v)
+	{
+		ChatHudRules::Hit hit;
+		{
+			std::scoped_lock l{ drawnLock };
+			hit = ChatHudRules::HitTest(drawn.targets, drawn.stage, drawn.spot, a_u, a_v);
+		}
+		const auto asked = Online::Asked();
+		switch (hit.click) {
+		case ChatHudRules::Click::kTrade:
+			Online::RequestTrade(hit.player);
+			break;
+		case ChatHudRules::Click::kAccept:
+			if (asked) {
+				Online::AnswerAsked(true);
+				return true;
+			}
+			break;
+		case ChatHudRules::Click::kDecline:
+			Online::AnswerAsked(false);
+			break;
+		case ChatHudRules::Click::kBlock:
+			if (asked) {
+				Online::BlockTrades(asked->second);
+			}
+			break;
+		case ChatHudRules::Click::kNone:
+			return false;
+		}
+		RE::UIUtils::PlayMenuSound("UIMenuOK");
+		return false;
 	}
 
 	void SetTyping(const std::optional<std::string>& a_typed)
@@ -223,9 +338,10 @@ namespace ChatHud
 		if (Working() && Session::GetStatus().link == Session::Status::Link::kJoined) {
 			std::vector<ChatHudRules::Entry> entries;
 			for (auto& entry : Online::ChatEntries()) {
-				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age });
+				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self });
 			}
-			panel = ChatHudRules::Build(entries, typed, Cursor());
+			const auto asked = Online::Asked();
+			panel = ChatHudRules::Build(entries, typed, Cursor(), asked ? Online::PlayerName(asked->second) : std::string{}, UiKeyNames::Display(Config::Get().keyChat));
 		}
 		std::scoped_lock l{ textLock };
 		latest = std::move(panel);
@@ -258,6 +374,7 @@ namespace ChatHud
 			root.Invoke("removeChild", nullptr, &*shown, 1);
 		}
 		written.reset();
+		SetDrawn({});  // nothing to click until the next box is up
 		if (!panel) {
 			return;
 		}

@@ -3,7 +3,8 @@
 // Fallout 4 Online: the chat box. While in a session, the HUD's bottom-left corner shows the last chat lines for a
 // while after each comes, and, once the chat key is pressed, the line being typed under them. The box is made on the
 // main thread (Frame) and written in the HUD's own update (OnHudAdvance), the one place the HUD is written without
-// racing the engine. The keys come through the multiplayer menu, opened unseen (UiPanel::OpenChatLine). A HUD that
+// racing the engine. A trade request shows over the talk until it is answered, and with the box open a click on
+// another player's name asks them to trade. The keys come through the multiplayer menu, opened unseen (UiPanel::OpenChatLine). A HUD that
 // won't draw the box leaves chat where it was: the menu's dialog and the HUD's own messages.
 namespace ChatHud
 {
@@ -15,6 +16,11 @@ namespace ChatHud
 
 	// In the HUD's own update (Compass hooks it).
 	void OnHudAdvance(RE::IMenu* a_hud);
+
+	// Main thread. A click while the box is open, as fractions of the screen (0,0 top left to 1,1 bottom right):
+	// on another player's name it asks them to trade; on a waiting trade request's buttons it accepts, declines or
+	// blocks. True when the request was accepted: the trade's own page is to open.
+	bool Click(double a_u, double a_v);
 
 	// Whether chat shows in the box: the HUD has not refused to draw it. Any thread.
 	[[nodiscard]] bool Working();
