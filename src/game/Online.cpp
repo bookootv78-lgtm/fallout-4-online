@@ -368,7 +368,7 @@ namespace Online
 				return;
 			}
 			if (ChatHud::Working()) {
-				invited = { *inviter, Clock::now() };
+				invited = std::pair{ *inviter, Clock::now() };
 				++serial;
 				ChatHud::Heard(false, false, true);
 				return;
