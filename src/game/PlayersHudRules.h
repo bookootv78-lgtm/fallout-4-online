@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cctype>
 #include <cstdint>
@@ -116,13 +117,17 @@ namespace PlayersHudRules
 			const auto character = Name::Decode(a_text, at);
 			at += character ? character->length : 1;
 		}
-		return static_cast<double>(characters) * a_size * 0.62;
+		return static_cast<double>(characters) * a_size * 0.70;
 	}
 
-	// The width a text field takes: what the HUD measured plus the gutter, or the estimate when it measured nothing.
+	// The width a text field takes: the wider of what the HUD measured and the estimate, plus the gutter. Never the
+	// measure alone: in a game the HUD measured the names narrower than it then drew them (the list came out at its
+	// least width with seven players in it), and a field as wide as that measure cut every name off. A field too wide
+	// costs nothing; one too narrow loses letters.
 	[[nodiscard]] inline double FieldWidth(std::optional<double> a_measured, std::string_view a_text, double a_size)
 	{
-		const auto text = a_measured && *a_measured > 0.0 ? *a_measured : EstimateWidth(a_text, a_size);
+		const auto estimate = EstimateWidth(a_text, a_size);
+		const auto text = a_measured && *a_measured > estimate ? *a_measured : estimate;
 		return text + GUTTER + 2.0;
 	}
 
@@ -189,6 +194,46 @@ namespace PlayersHudRules
 		if (a_size.width > 0.0 && a_size.height > 0.0) {
 			spot.scale = std::clamp((std::min)(roomX / a_size.width, roomY / a_size.height), 0.5, 1.0);
 		}
+		return spot;
+	}
+
+	// Fallout 4 Online: the list sits beside the chat box, as a table of the players next to the talk (the keeper's
+	// wish: "put the names in a chart by the chat instead of up top"). Where the chat box is, as the list needs it.
+	struct Beside
+	{
+		bool   right = false;     // the chat box is in a right corner: the list goes to its left
+		bool   top = false;       // in a top corner: both hang down from the same line
+		double chatWidth = 400.0;
+		double edgeGap = 132.0;   // the chat box's own gap from the screen's bottom (or top, in a top corner)
+
+		bool operator==(const Beside&) const = default;
+	};
+
+	// Between the chat box and the list: a hairline, so the two read as one box with the players as its second
+	// column (the keeper: "put them like in the chat somehow incorporate").
+	inline constexpr double BESIDE_GAP = 2.0;
+
+	// Beside the chat box, towards the middle of the screen, its bottom edge level with the box's (in a top corner
+	// its top edge). A list too big for the room left is drawn smaller, down to half size, and never off the screen.
+	[[nodiscard]] inline Spot PlaceBeside(Stage a_stage, const Size& a_size, const Beside& a_beside)
+	{
+		if (!(a_stage.right - a_stage.left >= 100.0) || !(a_stage.bottom - a_stage.top >= 100.0)) {
+			a_stage = {};
+		}
+		const auto chat = std::isfinite(a_beside.chatWidth) ? std::clamp(a_beside.chatWidth, 0.0, 800.0) : 400.0;
+		const auto gap = std::isfinite(a_beside.edgeGap) ? std::clamp(a_beside.edgeGap, 0.0, 400.0) : 132.0;
+		const auto roomX = a_stage.right - a_stage.left - MARGIN_X * 2.0 - chat - BESIDE_GAP;
+		const auto roomY = a_stage.bottom - a_stage.top - gap - MARGIN_Y;
+		Spot       spot;
+		if (a_size.width > 0.0 && a_size.height > 0.0) {
+			spot.scale = std::clamp((std::min)(roomX / a_size.width, roomY / a_size.height), 0.5, 1.0);
+		}
+		const auto width = a_size.width * spot.scale;
+		const auto height = a_size.height * spot.scale;
+		spot.x = a_beside.right ? a_stage.right - MARGIN_X - chat - BESIDE_GAP - width : a_stage.left + MARGIN_X + chat + BESIDE_GAP;
+		spot.x = std::clamp(spot.x, a_stage.left, (std::max)(a_stage.left, a_stage.right - width));
+		spot.y = a_beside.top ? a_stage.top + gap : a_stage.bottom - gap - height;
+		spot.y = std::clamp(spot.y, a_stage.top, (std::max)(a_stage.top, a_stage.bottom - height));
 		return spot;
 	}
 }

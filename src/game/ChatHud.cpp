@@ -354,11 +354,15 @@ namespace ChatHud
 			}
 			SetDrawn({ std::move(targets), stage, placed, layout.width, layout.height });
 			// Never what was said or typed: only the box's measures.
-			static int logged = 0;
-			if (logged < 5) {
+			// The first draws, and after them each time the box opens or closes for typing (at most 40 lines a run): a
+			// box the log says was drawn and a player says was not there is found by these numbers.
+			static int  logged = 0;
+			static bool wasTyping = false;
+			if (logged < 5 || (a_panel.typing != wasTyping && logged < 40)) {
 				++logged;
-				REX::INFO("ChatHud: box drawn, {:.0f} x {:.0f} at {:.0f}, {:.0f} (screen {:.0f}, {:.0f} to {:.0f}, {:.0f}), scale {:.2f}, typing {}, request {}", layout.width, layout.height,
-					placed.x, placed.y, stage.left, stage.top, stage.right, stage.bottom, placed.scale, a_panel.typing, a_panel.ask.has_value());
+				wasTyping = a_panel.typing;
+				REX::INFO("ChatHud: box drawn, {:.0f} x {:.0f} at {:.0f}, {:.0f} (screen {:.0f}, {:.0f} to {:.0f}, {:.0f}), scale {:.2f}, typing {}, request {}, {} line(s), plate {:.2f}, alpha {:.2f}, bare {}", layout.width, layout.height,
+					placed.x, placed.y, stage.left, stage.top, stage.right, stage.bottom, placed.scale, a_panel.typing, a_panel.ask.has_value(), a_panel.lines.size(), a_panel.plate, a_panel.alpha, a_panel.bare);
 			}
 			return true;
 		}
