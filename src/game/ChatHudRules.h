@@ -122,17 +122,31 @@ namespace ChatHudRules
 		bool operator==(const Panel&) const = default;
 	};
 
+	// The line being typed (ChatEdit): what is before the cursor and after it, a note for under the line (matching
+	// commands, the character counter) and how many of the newest lines the talk is scrolled past.
+	struct Typing
+	{
+		std::string before;
+		std::string after;
+		std::string note;
+		std::size_t scroll = 0;
+
+		bool operator==(const Typing&) const = default;
+	};
+
 	// The box for these lines (oldest first), or none when there is nothing to show: nobody is typing, nobody asks
 	// for a trade and every line has had its time. a_typed is the line being typed, or none when the chat key hasn't
 	// opened the box. a_asking is the player whose trade request waits ("" for none); a_chatKey names the chat key.
-	[[nodiscard]] inline std::optional<Panel> Build(const std::vector<Entry>& a_entries, const std::optional<std::string>& a_typed, bool a_cursor, const std::string& a_asking = {},
+	[[nodiscard]] inline std::optional<Panel> BuildTyping(const std::vector<Entry>& a_entries, const std::optional<Typing>& a_typed, bool a_cursor, const std::string& a_asking = {},
 		const std::string& a_chatKey = {})
 	{
 		// Newest first, until the box is full.
 		std::vector<Line> lines;
 		std::size_t       rows = 0;
 		const auto        most = a_typed ? TYPING_LINES : IDLE_LINES;
-		for (auto entry = a_entries.rbegin(); entry != a_entries.rend() && lines.size() < most; ++entry) {
+		// Scrolled back (Page Up, typing only): the newest lines are passed over, the oldest always left in sight.
+		const auto skip = a_typed && !a_entries.empty() ? (std::min)(a_typed->scroll, a_entries.size() - 1) : std::size_t{ 0 };
+		for (auto entry = a_entries.rbegin() + static_cast<std::ptrdiff_t>(skip); entry != a_entries.rend() && lines.size() < most; ++entry) {
 			if (!a_typed && entry->age >= SHOW_FOR) {
 				break;  // older ones came before it
 			}
@@ -161,13 +175,26 @@ namespace ChatHudRules
 		}
 		if (a_typed) {
 			panel.typing = true;
-			panel.input = ::Text::Get("chat.say") + " " + Clean(*a_typed) + (a_cursor ? "_" : "");
-			if (a_typed->empty()) {
+			// The cursor: at the end it blinks; inside the line it is a bar that stays, so the text doesn't jump about.
+			const auto after = Clean(a_typed->after);
+			panel.input = ::Text::Get("chat.say") + " " + Clean(a_typed->before) + (after.empty() ? (a_cursor ? "_" : "") : "|") + after;
+			if (skip > 0) {
+				panel.hint = ::Text::Get("chat.box_scrolled");
+			} else if (!a_typed->note.empty()) {
+				panel.hint = Clean(a_typed->note);
+			} else if (a_typed->before.empty() && a_typed->after.empty()) {
 				const bool names = std::ranges::any_of(panel.lines, [](const Line& a_line) { return a_line.trade != 0; });
 				panel.hint = ::Text::Get(names ? "chat.box_hint_trade" : "chat.box_hint");
 			}
 		}
 		return panel;
+	}
+
+	// The same for a line with its cursor at the end and nothing more to say about it.
+	[[nodiscard]] inline std::optional<Panel> Build(const std::vector<Entry>& a_entries, const std::optional<std::string>& a_typed, bool a_cursor, const std::string& a_asking = {},
+		const std::string& a_chatKey = {})
+	{
+		return BuildTyping(a_entries, a_typed ? std::optional{ Typing{ *a_typed, {}, {}, 0 } } : std::nullopt, a_cursor, a_asking, a_chatKey);
 	}
 
 	// How tall a wrapped text is when the HUD can't say.

@@ -7,6 +7,7 @@
 #include "Text.h"
 #include "game/Hud.h"
 #include "game/Equipment.h"
+#include "game/ChatEdit.h"
 #include "game/UiKeyNames.h"
 #include "game/UiPages.h"
 
@@ -356,6 +357,16 @@ namespace UiPanel
 						if (code == (keys ? UiKeyNames::ENTER : PAD_A)) {
 							if (a_event->QJustPressed()) {
 								MainThread::Post([] { UiPages::ChatEnter(); });
+							}
+							return;
+						}
+						// The keys that edit the line (the arrows, Home, End, Delete, Tab, Page Up and Down), held ones repeated.
+						if (keys && ChatEdit::Edits(code)) {
+							if (a_event->QJustPressed()) {
+								repeatKey = code;
+								repeatCharacter = 0;
+								repeatAt = NowMs() + TYPING_REPEAT_DELAY_MS;
+								MainThread::Post([code] { UiPages::PanelTyped(code, 0); });
 							}
 							return;
 						}
