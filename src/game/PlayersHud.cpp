@@ -205,10 +205,11 @@ namespace PlayersHud
 			// Its measures a few times a run, never the names: the widest name as the HUD measured it and as it was
 			// given room for, since a list drawn with names cut off is found by those two.
 			static int logged = 0;
+			const double widestField = widths.name;  // a width in pixels, not anyone's name
 			if (logged < 8) {
 				++logged;
 				REX::INFO("PlayersHud: list drawn, {} rows, {:.0f} x {:.0f} at {:.0f}, {:.0f} (screen {:.0f}, {:.0f} to {:.0f}, {:.0f}), scale {:.2f}, widest name field {:.0f}, level field {:.0f}", a_panel.rows.size(), size.width,
-					size.height, placed.x, placed.y, static_cast<double>(frame.x1), static_cast<double>(frame.y1), static_cast<double>(frame.x2), static_cast<double>(frame.y2), placed.scale, widths.name, widths.level);
+					size.height, placed.x, placed.y, static_cast<double>(frame.x1), static_cast<double>(frame.y1), static_cast<double>(frame.x2), static_cast<double>(frame.y2), placed.scale, widestField, widths.level);
 			}
 			return panel;
 		}
@@ -230,7 +231,8 @@ namespace PlayersHud
 			beside.right = look.corner == ChatHudRules::Corner::kTopRight || look.corner == ChatHudRules::Corner::kBottomRight;
 			beside.top = look.corner == ChatHudRules::Corner::kTopLeft || look.corner == ChatHudRules::Corner::kTopRight;
 			beside.chatWidth = ChatHudRules::Measure(look).width;
-			beside.edgeGap = beside.top ? PlayersHudRules::MARGIN_Y : player && Equipment::InPowerArmor(player) ? ChatHudRules::POWER_ARMOR_GAP : ChatHudRules::BOTTOM_GAP;
+			// The same gaps the chat box takes (ChatHudRules::Place), so the two stay level.
+			beside.edgeGap = beside.top ? (beside.right ? PlayersHudRules::MARGIN_Y : ChatHudRules::TOP_GAP) : player && Equipment::InPowerArmor(player) ? ChatHudRules::POWER_ARMOR_GAP : ChatHudRules::BOTTOM_GAP;
 		}
 		std::scoped_lock l{ textLock };
 		latest = std::move(panel);
