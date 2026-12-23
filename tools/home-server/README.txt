@@ -64,8 +64,14 @@ BOT PLAYERS: programs that join as players and stay with one (no game needed, al
   score then don't count: enemies stay at the players' level, and bots are not on the leaderboard.
 - Start one on the server PC:  start-bot.cmd Buddy B0700000000000A1     (name, then its line from bots.txt)
   It joins, waits for a player, and follows the first one it hears: walks when near, runs when far, goes through
-  doors after them. It moves in straight lines (it can't see walls) and doesn't fight yet. Each bot takes one of the
-  server's player places. Close its window to make it leave.
+  doors after them. It moves in straight lines (it can't see walls) and doesn't fight yet. Each line of bots.txt has
+  a place of its own beside --max-players, which counts people only. Close its window to make it leave.
+- An AI player is a bot player whose words a program decides:
+      start-ai-player.cmd Darlene B0700000000000A1 heard.jsonl says.txt [dislikes.txt]
+  It stands outside Diamond City, writes what it hears to the first file (a JSON object a line), and says each line
+  added to the second: plain words are typed in the text chat, and a recorded line of a voiced mod
+  (tools/linecatalog.py lists a mod's) is said aloud to whoever is near. It takes a party invitation unless the
+  third file says it dislikes who asks (name|-1 a line).
 - Never start F4MPBot.exe without --load-order-of (start-bot.cmd gives it): the server refuses it.
 
 Not on a dedicated server yet: shared settlement building and settlement attacks (everyone builds their own).

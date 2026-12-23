@@ -36,6 +36,7 @@ Copy-Item "$here\F4MPServer.exe" "$Dir\F4MPServer.exe" -Force
 if (Test-Path "$here\server-console.cmd") { Copy-Item "$here\server-console.cmd" "$Dir\server-console.cmd" -Force }
 # Bot players (README.txt): the bot and its starter go beside the server, which reads bots.txt (below) if the owner made one.
 if (Test-Path "$here\start-bot.cmd") { Copy-Item "$here\start-bot.cmd" "$Dir\start-bot.cmd" -Force }
+if (Test-Path "$here\start-ai-player.cmd") { Copy-Item "$here\start-ai-player.cmd" "$Dir\start-ai-player.cmd" -Force }
 if (Test-Path "$here\F4MPBot.exe") { Copy-Item "$here\F4MPBot.exe" "$Dir\F4MPBot.exe" -Force }
 
 # Fallout 4 Online: the files beside the server. welcome.txt is said in chat to each player who joins; admin-password.txt
