@@ -11,6 +11,8 @@ namespace Party
 
 	// Sends our status and XP, handles hotkeys and pending teleports. Call every frame.
 	void Frame();
+	// An emote of ours (Protocol::ShotAction::kPoint, kCheer, kClap), as its key plays it: named in a chat line (":cheer:").
+	void PlayEmote(std::uint8_t a_action);
 
 	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 

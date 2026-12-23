@@ -125,6 +125,7 @@ namespace ChatHudRules
 		bool          self = false;
 		std::string   stamp;       // when it came, as the player's clock had it ("14:05"); shown with timestamps on
 		bool          mention = false;  // it names us (ChatNotices::Mentions)
+		bool          action = false;   // a "/me" line: text is what the player did, shown as "* amy waves"
 	};
 
 	// A text as the box shows it: no control characters (a line break in a line would pass for a second line).
@@ -247,6 +248,12 @@ namespace ChatHudRules
 				break;  // older ones came before it
 			}
 			Line line{ PlayersHudRules::Cut(entry->who) + ":", Clean(entry->text), entry->server, entry->server || entry->self ? 0 : entry->player };
+			if (entry->action && !entry->server) {
+				line.name = "* " + PlayersHudRules::Cut(entry->who);  // "* amy waves": no colon
+			} else if (entry->server && line.text.starts_with("* ") && line.text.size() > 2) {
+				line.name = "*";  // the server's own action lines ("* amy waves."): not "Server: * amy waves."
+				line.text.erase(0, 2);
+			}
 			if (a_look.timestamps) {
 				line.stamp = Clean(entry->stamp).substr(0, 8);
 			}

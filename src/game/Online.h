@@ -27,6 +27,7 @@ namespace Online
 		std::uint32_t player = 0;  // who said it: 0 for the server
 		bool          self = false;
 		bool          mention = false;  // another player's line that names us
+		bool          action = false;   // a "/me" line: text is what they did
 	};
 	[[nodiscard]] std::vector<ChatEntry> ChatEntries();
 

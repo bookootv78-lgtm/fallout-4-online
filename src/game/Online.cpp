@@ -1,15 +1,20 @@
 #include "game/Online.h"
 #include "game/ChatHud.h"
 #include "game/ChatNotices.h"
+#include "game/ChatSocial.h"
+#include "game/Party.h"
 #include "game/Extras.h"
 
 #include "game/Hud.h"
 #include "game/Karma.h"
 #include "game/RemotePlayers.h"
 #include "net/Session.h"
+#include "Config.h"
 #include "Text.h"
 
 #include <deque>
+#include <fstream>
+#include <random>
 #include <set>
 
 namespace Online
@@ -33,6 +38,7 @@ namespace Online
 			Clock::time_point at{};
 			std::uint32_t     player = 0;
 			bool              mention = false;
+			bool              action = false;
 		};
 		std::deque<Kept>                       entries;  // the same lines, for the chat box on the HUD
 		// Players whose trade requests are declined unseen (BlockTrades), by name: an id is another player's after
@@ -55,6 +61,150 @@ namespace Online
 		RE::PlayerCharacter* Player() { return RE::PlayerCharacter::GetSingleton(); }
 
 		void Send(const Protocol::TradeMsg& a_msg) { outgoing.push_back(Protocol::Encode(a_msg, Protocol::MessageType::kTrade)); }
+
+		// ---- whom we don't hear, /me, /roll, emotes named in a line, the chat log (ChatSocial) ----
+		constexpr auto    IGNORED_FILE = "F4Multiplayer_ignored.txt";
+		constexpr auto    CHAT_LOG_FILE = "F4Multiplayer_chat.txt";
+		constexpr auto    CHAT_LOG_OLD = "F4Multiplayer_chat_old.txt";
+		constexpr std::uintmax_t CHAT_LOG_MOST = 2 * 1024 * 1024;  // past this the file starts afresh, the old one kept once
+		ChatSocial::Quiet quiet;
+		bool              ignoredLoaded = false;
+		bool              logChecked = false;
+
+		std::filesystem::path Beside(const char* a_file)
+		{
+			const auto path = Config::Beside(a_file);
+			return std::filesystem::path{ std::u8string{ path.begin(), path.end() } };
+		}
+
+		ChatSocial::Quiet& Quiet()
+		{
+			if (!ignoredLoaded) {
+				ignoredLoaded = true;
+				std::ifstream      in(Beside(IGNORED_FILE), std::ios::binary);
+				std::ostringstream text;
+				text << in.rdbuf();
+				quiet.ignored = ChatSocial::ParseIgnored(text.str());
+				REX::INFO("Online: {} ignored player(s) read", quiet.ignored.size());  // how many, never who
+			}
+			return quiet;
+		}
+
+		void SaveIgnored()
+		{
+			std::ofstream out(Beside(IGNORED_FILE), std::ios::binary | std::ios::trunc);
+			out << ChatSocial::FormatIgnored(quiet.ignored);
+			if (!out) {
+				REX::WARN("Online: the ignore list could not be written to {}", IGNORED_FILE);
+			}
+		}
+
+		// The chat log the player asked for (bChatLog): a file of their own beside the ini, never part of a bug report.
+		void LogChat(const std::string& a_who, const std::string& a_text)
+		{
+			if (!Config::Get().chatLog) {
+				return;
+			}
+			const auto path = Beside(CHAT_LOG_FILE);
+			std::error_code ec;
+			if (!std::exchange(logChecked, true) && std::filesystem::file_size(path, ec) > CHAT_LOG_MOST && !ec) {
+				std::filesystem::rename(path, Beside(CHAT_LOG_OLD), ec);
+			}
+			const auto at = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+			std::tm    local{};
+			if (localtime_s(&local, &at) != 0) {
+				return;
+			}
+			std::ofstream out(path, std::ios::binary | std::ios::app);
+			out << ChatSocial::LogLine(std::format("{:04}-{:02}-{:02} {:02}:{:02}", local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min), a_who, a_text);
+		}
+
+		void Send(const std::string& a_text)
+		{
+			outgoing.push_back(Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kChat));
+		}
+
+		// "/mute amy", "/ignore amy", "/me waves", "/roll 2d6": true when the line was one of these.
+		bool Social(const std::string& a_text)
+		{
+			auto       parsed = ChatSocial::Parse(a_text);
+			const auto named = [&](const char* a_key) { Note(Text::Format(a_key, { { "player", parsed.rest } })); };
+			auto&      whom = Quiet();
+			switch (parsed.kind) {
+			case ChatSocial::Kind::kNone:
+				return false;
+			case ChatSocial::Kind::kUsage:
+				Note(Text::Get("chat.social_usage"));
+				break;
+			case ChatSocial::Kind::kMute:
+				whom.muted.insert(ChatSocial::Key(parsed.rest));
+				named("chat.muted_self");
+				break;
+			case ChatSocial::Kind::kUnmute:
+				whom.muted.erase(ChatSocial::Key(parsed.rest));
+				named("chat.unmuted");
+				break;
+			case ChatSocial::Kind::kIgnore:
+				if (whom.ignored.size() < ChatSocial::MAX_IGNORED) {
+					whom.ignored.insert(ChatSocial::Key(parsed.rest));
+					SaveIgnored();
+				}
+				named("chat.ignored");
+				break;
+			case ChatSocial::Kind::kUnignore:
+				whom.ignored.erase(ChatSocial::Key(parsed.rest));
+				whom.muted.erase(ChatSocial::Key(parsed.rest));
+				SaveIgnored();
+				named("chat.unignored");
+				break;
+			case ChatSocial::Kind::kIgnoreList: {
+				std::string names;
+				for (const auto& name : whom.ignored) {
+					names += (names.empty() ? "" : ", ") + name;
+				}
+				Note(names.empty() ? Text::Get("chat.ignore_none") : Text::Format("chat.ignore_list", { { "names", names } }));
+				break;
+			}
+			case ChatSocial::Kind::kMe:
+				if (localId == 0) {
+					Hud::Notify(Text::Get("party.not_in_session"));
+				} else {
+					Send("/me " + parsed.rest);  // as it is: every game shows it as an action (ChatSocial::ActionOf)
+				}
+				break;
+			case ChatSocial::Kind::kRoll:
+				if (const auto dice = ChatSocial::ParseDice(parsed.rest); !dice) {
+					Note(Text::Get("chat.roll_usage"));
+				} else if (localId == 0) {
+					Hud::Notify(Text::Get("party.not_in_session"));
+				} else {
+					static std::mt19937   random{ std::random_device{}() };
+					std::vector<unsigned> rolls;
+					for (unsigned i = 0; i < dice->count; ++i) {
+						rolls.push_back(std::uniform_int_distribution<unsigned>{ 1, dice->sides }(random));
+					}
+					Send(ChatSocial::RollLine(*dice, rolls));
+				}
+				break;
+			}
+			return true;
+		}
+
+		// An emote named in a line we sent (":cheer:"): ours to play (point, cheer, clap), or the server's to say (":wave:").
+		void EmoteNamed(const std::string& a_text)
+		{
+			constexpr std::array<std::string_view, 12> KNOWN{ "point", "cheer", "clap", "wave", "dance", "salute", "laugh", "bow", "shrug", "thumbsup", "facepalm", "sit" };
+			const auto word = ChatSocial::EmoteIn(a_text, KNOWN);
+			if (!word) {
+				return;
+			}
+			if (*word == "point" || *word == "cheer" || *word == "clap") {
+				Party::PlayEmote(*word == "point" ? Protocol::ShotAction::kPoint : *word == "cheer" ? Protocol::ShotAction::kCheer : Protocol::ShotAction::kClap);
+			}
+			if (*word != "point" && *word != "clap") {
+				Send("!" + *word);  // the server's emote line: "* amy waves."
+			}
+		}
 
 		std::string NameOf(std::uint32_t a_player)
 		{
@@ -185,7 +335,7 @@ namespace Online
 
 	void SendChat(const std::string& a_text)
 	{
-		if (ChatHud::Command(a_text) || Extras::Command(a_text)) {
+		if (ChatHud::Command(a_text) || Social(a_text) || Extras::Command(a_text)) {
 			return;  // Fallout 4 Online 0.4.0: a /command
 		}
 		if (localId == 0) {
@@ -195,7 +345,10 @@ namespace Online
 		if (a_text.find_first_not_of(' ') == std::string::npos) {
 			return;
 		}
-		outgoing.push_back(Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kChat));
+		Send(a_text);
+		if (a_text[0] != '!') {
+			EmoteNamed(a_text);
+		}
 	}
 
 	void ApplyChat(const Protocol::ChatLine& a_line)
@@ -203,13 +356,20 @@ namespace Online
 		if (a_line.playerId == 0 && Karma::OnServerLine(a_line.text)) {
 			return;  // Fallout 4 Online karma: a line for our game alone, never shown
 		}
-		const auto who = a_line.playerId == 0 ? Text::Get("online.server") : NameOf(a_line.playerId);
-		auto       line = std::format("{}: {}", who, a_line.text);
-		chat.push_back(line);
 		const bool server = a_line.playerId == 0;
 		const bool self = !server && a_line.playerId == localId;
-		const bool mention = !server && !self && ChatNotices::Mentions(a_line.text, Session::OwnName());
-		entries.push_back({ who, a_line.text, server, Clock::now(), a_line.playerId, mention });
+		if (!server && !self && Quiet().Hides(RemotePlayers::NameOf(a_line.playerId))) {
+			return;  // muted or ignored: not shown, not heard, not logged
+		}
+		const auto who = server ? Text::Get("online.server") : NameOf(a_line.playerId);
+		// "/me waves" from any player is shown as what they did: "* amy waves".
+		const auto action = server ? std::nullopt : ChatSocial::ActionOf(a_line.text);
+		const auto text = action ? *action : a_line.text;
+		auto       line = action ? std::format("* {} {}", who, text) : std::format("{}: {}", who, text);
+		chat.push_back(line);
+		LogChat(action ? "* " + who : who, text);
+		const bool mention = !server && !self && ChatNotices::Mentions(text, Session::OwnName());
+		entries.push_back({ who, text, server, Clock::now(), a_line.playerId, mention, action.has_value() });
 		while (chat.size() > CHAT_KEPT) {
 			chat.pop_front();
 			entries.pop_front();
@@ -245,7 +405,7 @@ namespace Online
 		const auto             now = Clock::now();
 		std::vector<ChatEntry> list;
 		for (const auto& entry : entries) {
-			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention });
+			list.push_back({ entry.who, entry.text, entry.server, std::chrono::duration<double>(now - entry.at).count(), entry.player, entry.player != 0 && entry.player == localId, entry.mention, entry.action });
 		}
 		return list;
 	}
@@ -396,7 +556,7 @@ namespace Online
 		switch (a_msg.op) {
 		case TradeOp::kAsked:
 			asked = std::pair{ a_msg.tradeId, a_msg.otherId };
-			if (tradeBlocked.contains(RemotePlayers::NameOf(a_msg.otherId))) {
+			if (tradeBlocked.contains(RemotePlayers::NameOf(a_msg.otherId)) || Quiet().Hides(RemotePlayers::NameOf(a_msg.otherId))) {
 				AnswerAsked(false);  // blocked: declined, and nothing shown
 			} else if (!ChatHud::Working()) {
 				// The chat box shows the request over the talk, with its answers. Without the box, the HUD's messages.

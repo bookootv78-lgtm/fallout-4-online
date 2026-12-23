@@ -370,6 +370,8 @@ namespace Config
 				a_settings.chatSound = detail::ParseBool(value);
 			} else if (key == "bChatTip") {
 				a_settings.chatTip = detail::ParseBool(value);
+			} else if (key == "bChatLog") {
+				a_settings.chatLog = detail::ParseBool(value);
 			} else if (key == "bAutoStart") {
 				a_settings.autoStart = detail::ParseBool(value);
 			} else if (key == "bOnlineOnly") {

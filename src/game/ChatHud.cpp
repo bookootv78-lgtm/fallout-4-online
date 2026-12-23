@@ -517,7 +517,7 @@ namespace ChatHud
 			const auto look = ChatSettings::LookOf(settings, settings.chatHudColor ? HudColor(scene.powerArmor) : std::nullopt);
 			std::vector<ChatHudRules::Entry> entries;
 			for (auto& entry : Online::ChatEntries()) {
-				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{}, entry.mention });
+				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self, look.timestamps ? Stamp(entry.age) : std::string{}, entry.mention, entry.action });
 			}
 			scene.unread = hidden ? ChatHudRules::Unread(entries, std::chrono::duration<double>(now - hiddenAt).count()) : 0;
 			const auto asked = Online::Asked();

@@ -187,6 +187,7 @@ namespace Config
 		bool          chatCompact = false;
 		bool          chatSound = true;        // a soft sound for another player's line, another for one that names us
 		bool          chatTip = true;          // the chat box's one-time tip is still to be shown (written false once it was)
+		bool          chatLog = false;         // chat is also written to F4Multiplayer_chat.txt beside the ini (/chat log on)
 		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F11 by default (it was F9, the game's own quickload,
 		// which could load a save instead).
 		std::uint32_t keyPhoto = 0x7A;
@@ -339,6 +340,8 @@ namespace Config
 	// the rest of the file, comments included, stays as the player left it). Main thread only.
 	Settings& Mutable();
 	bool      Write(std::string_view a_key, std::string_view a_value);
+	// A file of the mod's own beside the ini ("F4Multiplayer_ignored.txt"): its full path, UTF-8.
+	[[nodiscard]] std::string Beside(std::string_view a_file);
 
 	// The addresses joined from the menu, newest first (at most five), kept in a file of their own beside the settings
 	// file (F4Multiplayer_recent.txt), not in it: sharing the ini never shares an address. No password is kept anywhere,
