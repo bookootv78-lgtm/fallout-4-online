@@ -81,6 +81,47 @@ TEST("chat friends: /item finds the one item meant, and none when two fit")
 	CHECK(ChatFriends::ItemLine("Stimpak", 3) == "[Item] Stimpak x3");
 	CHECK(ChatFriends::ItemLine("Fat Man", 1) == "[Item] Fat Man");
 	CHECK(ChatFriends::LocationLine("Sanctuary Hills") == "[Location] I'm at Sanctuary Hills.");
+	// What one of it weighs and is worth, where the game says.
+	CHECK(ChatFriends::ItemLine("Stimpak", 3, 0.1f, 48) == "[Item] Stimpak x3 (weight 0.1, value 48 each)");
+	CHECK(ChatFriends::ItemLine("Desk Fan", 1, 3.0f, 6) == "[Item] Desk Fan (weight 3, value 6)");
+	CHECK(ChatFriends::ItemLine("10mm Round", 40, 0.0f, 0) == "[Item] 10mm Round x40 (weight 0 each)");
+	CHECK(ChatFriends::ItemLine("Stimpak", 1, std::nullopt, 48) == "[Item] Stimpak (value 48)");
+	CHECK(ChatFriends::ItemLine("Stimpak", 1, std::numeric_limits<float>::quiet_NaN(), -3) == "[Item] Stimpak");
+}
+
+TEST("chat friends: a place said outdoors carries where it is, and the reader is told how far and which way")
+{
+	using ChatFriends::Away;
+	using ChatFriends::Spot;
+	using ChatFriends::TakeSpot;
+	const Spot there{ 0x3C, -80000, 90000 };
+	auto       line = ChatFriends::LocationLine("Sanctuary Hills", there);
+	CHECK(line == "[Location] I'm at Sanctuary Hills. {@0000003C -80000 90000}");
+	CHECK((TakeSpot(line) == std::optional{ there }));
+	CHECK(line == "[Location] I'm at Sanctuary Hills.");
+	CHECK(!TakeSpot(line));  // the mark is gone
+	// Said indoors: no mark.
+	CHECK(ChatFriends::LocationLine("Vault 111", {}) == "[Location] I'm at Vault 111.");
+	// A clan tag before it is no matter; another kind of line is never read so, and a mark that is not whole stays.
+	std::string tagged = "[BOS] [Location] I'm at The Prydwen. {@0000003C 10 -20}";
+	CHECK((TakeSpot(tagged) == std::optional{ Spot{ 0x3C, 10, -20 } }));
+	CHECK(tagged == "[BOS] [Location] I'm at The Prydwen.");
+	for (const std::string_view bad : { "look at this {@0000003C 10 20}", "[Location] I'm at X. {@3C 10 20}", "[Location] I'm at X. {@0000003C 10}", "[Location] I'm at X. {@0000003C a b}",
+			 "[Location] I'm at X. {@00000000 1 2}", "[Location] I'm at X. {@0000003C 1 2} more" }) {
+		std::string text{ bad };
+		CHECK(!TakeSpot(text));
+		CHECK(text == bad);
+	}
+	// 70 units to the metre; north is +y, east +x.
+	const Spot here{ 0x3C, 0, 0 };
+	CHECK(Away(here, { 0x3C, 0, 7000 }) == "(100 m north of you)");
+	CHECK(Away(here, { 0x3C, 7000, 7000 }) == "(140 m north-east of you)");
+	CHECK(Away(here, { 0x3C, -21000, 0 }) == "(300 m west of you)");
+	CHECK(Away(here, { 0x3C, 0, -140000 }) == "(2.0 km south of you)");
+	CHECK(Away(here, { 0x3C, 7000, -7000 }) == "(140 m south-east of you)");
+	CHECK(Away(here, { 0x3C, 300, 300 }) == "(right here)");
+	CHECK(Away(here, { 0x3D, 0, 7000 }) == "(not in the part of the world you are in)");
+	CHECK(Away({}, { 0x3C, 0, 7000 }) == "(not in the part of the world you are in)");
 }
 
 TEST("chat box: the help panel has a page for each part, buttons for the pages while the box is open, else a hint")

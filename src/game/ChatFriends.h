@@ -6,6 +6,9 @@
 
 #include "game/ChatSocial.h"
 
+#include <array>
+#include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -150,9 +153,24 @@ namespace ChatFriends
 	}
 
 	// What everyone reads.
-	[[nodiscard]] inline std::string ItemLine(std::string_view a_name, std::uint32_t a_count)
+	// a_weight and a_value: one of it, where the game has them for the item ("[Item] Stimpak x3 (weight 0.1, value
+	// 48 each)").
+	[[nodiscard]] inline std::string ItemLine(std::string_view a_name, std::uint32_t a_count, std::optional<float> a_weight = std::nullopt, std::optional<std::int32_t> a_value = std::nullopt)
 	{
-		return a_count > 1 ? std::format("[Item] {} x{}", a_name, a_count) : std::format("[Item] {}", a_name);
+		auto line = a_count > 1 ? std::format("[Item] {} x{}", a_name, a_count) : std::format("[Item] {}", a_name);
+		std::string facts;
+		if (a_weight && std::isfinite(*a_weight) && *a_weight >= 0.0f) {
+			// A tenth is as fine as the Pip-Boy shows; a whole weight has no ".0".
+			const auto tenths = std::round(static_cast<double>(*a_weight) * 10.0) / 10.0;
+			facts = tenths == std::floor(tenths) ? std::format("weight {:.0f}", tenths) : std::format("weight {:.1f}", tenths);
+		}
+		if (a_value && *a_value > 0) {
+			facts += std::format("{}value {}", facts.empty() ? "" : ", ", *a_value);
+		}
+		if (!facts.empty()) {
+			line += std::format(" ({}{})", facts, a_count > 1 ? " each" : "");
+		}
+		return line;
 	}
 
 	// A quest and what it asks for now: "[Quest] The First Step: Talk to Sturges". The game's own marks in an
@@ -192,5 +210,74 @@ namespace ChatFriends
 	[[nodiscard]] inline std::string LocationLine(std::string_view a_place)
 	{
 		return std::format("[Location] I'm at {}.", a_place);
+	}
+
+	// Where a player stands outdoors: the worldspace and the spot in it, in the game's own units. It rides at the end
+	// of a "/loc" line as a mark ("{@0000003C -80123 91234}") that the reading game takes off and answers with how
+	// far and which way that is from its own player.
+	struct Spot
+	{
+		std::uint32_t world = 0;
+		std::int32_t  x = 0;
+		std::int32_t  y = 0;
+
+		bool operator==(const Spot&) const = default;
+	};
+
+	inline constexpr std::string_view LOCATION_START = "[Location] ";
+	inline constexpr double           UNITS_PER_METER = 70.0;  // a game unit is about 1.43 cm
+
+	[[nodiscard]] inline std::string LocationLine(std::string_view a_place, const Spot& a_spot)
+	{
+		return a_spot.world != 0 ? std::format("{} {{@{:08X} {} {}}}", LocationLine(a_place), a_spot.world, a_spot.x, a_spot.y) : LocationLine(a_place);
+	}
+
+	// A "/loc" line's mark, taken off it: the line as it reads without, and the spot. None: not such a line, or it has
+	// no mark (said indoors, or by an older game), or the mark is not whole; a_text is left as it was.
+	[[nodiscard]] inline std::optional<Spot> TakeSpot(std::string& a_text)
+	{
+		const auto open = a_text.rfind(" {@");
+		// (A clan tag or a title the server wrote may stand before "[Location]".)
+		if (a_text.find(LOCATION_START) == std::string::npos || open == std::string::npos || a_text.back() != '}') {
+			return std::nullopt;
+		}
+		const std::string_view mark{ a_text.data() + open + 3, a_text.size() - open - 4 };
+		const auto first = mark.find(' ');
+		const auto second = first == std::string_view::npos ? first : mark.find(' ', first + 1);
+		if (second == std::string_view::npos || first != 8) {
+			return std::nullopt;
+		}
+		Spot       spot;
+		const auto number = [](std::string_view a_word, auto& a_out, int a_base) {
+			const auto [end, error] = std::from_chars(a_word.data(), a_word.data() + a_word.size(), a_out, a_base);
+			return !a_word.empty() && error == std::errc{} && end == a_word.data() + a_word.size();
+		};
+		if (!number(mark.substr(0, first), spot.world, 16) || !number(mark.substr(first + 1, second - first - 1), spot.x, 10) || !number(mark.substr(second + 1), spot.y, 10) ||
+			spot.world == 0) {
+			return std::nullopt;
+		}
+		a_text.erase(open);
+		return spot;
+	}
+
+	// How far and which way a_there is from a_here, for the reader: "(120 m north-east of you)", "(right here)", or
+	// "(not in the part of the world you are in)" from another worldspace or from indoors (a_here's world is 0).
+	[[nodiscard]] inline std::string Away(const Spot& a_here, const Spot& a_there)
+	{
+		if (a_here.world == 0 || a_here.world != a_there.world) {
+			return "(not in the part of the world you are in)";
+		}
+		const auto dx = static_cast<double>(a_there.x) - a_here.x;
+		const auto dy = static_cast<double>(a_there.y) - a_here.y;
+		const auto meters = std::sqrt(dx * dx + dy * dy) / UNITS_PER_METER;
+		if (meters < 10.0) {
+			return "(right here)";
+		}
+		// The game's north is +y and its east +x; eight ways, each 45 degrees wide.
+		constexpr std::array<std::string_view, 8> WAYS{ "east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east" };
+		const auto turn = std::atan2(dy, dx) / (3.14159265358979323846 / 4.0);
+		const auto way = WAYS[static_cast<std::size_t>((static_cast<long long>(std::llround(turn)) % 8 + 8) % 8)];
+		// To the nearest ten metres, then in kilometres with a tenth.
+		return meters < 1000.0 ? std::format("({:.0f} m {} of you)", std::round(meters / 10.0) * 10.0, way) : std::format("({:.1f} km {} of you)", meters / 1000.0, way);
 	}
 }
