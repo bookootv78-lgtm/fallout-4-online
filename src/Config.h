@@ -156,6 +156,9 @@ namespace Config
 		std::uint32_t keyEmoteClap = 0x73;   // F4: clap
 		// Fallout 4 Online: text chat (Y: T is the game's Wait key, and Enter is the menu's own key).
 		std::uint32_t keyChat = 0x59;
+		// The controller's buttons that open the quick-chat wheel, held together (XInput's bits; C0: both sticks pressed
+		// in). 0: the controller opens none. iPadChatButtons.
+		std::uint32_t padChatButtons = 0xC0;
 
 		// Fallout 4 Online: the server browser. Every hosted session is listed in every player's server browser
 		// (F1 > Server browser) under lobbyName (the player's name if empty).

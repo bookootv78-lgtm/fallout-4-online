@@ -16,6 +16,7 @@
 #include "game/Tips.h"
 #include "game/ChatBubbles.h"
 #include "game/ChatHud.h"
+#include "game/ChatWheel.h"
 #include "game/PlayersHud.h"
 #include "RewardBook.h"
 #include "game/QuestRewards.h"
@@ -882,6 +883,7 @@ namespace
 					PlayersHud::Frame();  // Fallout 4 Online: who is online, top left
 					ChatHud::Frame();     // Fallout 4 Online: the chat box, bottom left
 					ChatBubbles::Frame();  // Fallout 4 Online: what a player said, over their head
+					ChatWheel::Frame();    // Fallout 4 Online: the quick-chat wheel, and the controller that opens it
 					GateInput();
 					SyncAnimMark::Frame();  // a game that starts with the player marked as in a synced animation gets no input
 					MemoryLounger::Frame();  // a press on a memory's lounger that took the controls and never seated the player

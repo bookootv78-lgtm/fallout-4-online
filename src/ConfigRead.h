@@ -331,6 +331,9 @@ namespace Config
 				detail::ParseInt(value, a_settings.keyEmoteClap, 16);
 			} else if (key == "iKeyChat") {
 				detail::ParseInt(value, a_settings.keyChat, 16);
+			} else if (key == "iPadChatButtons") {
+				detail::ParseInt(value, a_settings.padChatButtons, 16);
+				a_settings.padChatButtons &= 0xFFFF;
 			} else if (key == "sLobbyName") {
 				a_settings.lobbyName = value.substr(0, 60);
 			} else if (key == "sDiscordInvite") {

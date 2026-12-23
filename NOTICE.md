@@ -141,3 +141,8 @@ Changed: common/Protocol.h (kChatRemove 238: an admin took a player's lines out 
 
 New: src/game/ChatFriends.h (/friend, /unfriend, /friends, /item, /loc, /quest, /help; which news line is a friend coming or going), tests/ChatFriendsTests.cpp.
 Changed: src/game/Online.cpp (the friends list, kept in F4Multiplayer_friends.txt beside the ini; a friend's join or leave is always shown), src/game/ChatHud.*, src/game/ChatHudRules.h (the help panel over the talk), src/game/Extras.cpp (/quest), src/game/ChatEdit.h.
+
+## Changes in Fallout 4 Online (next minor version): speech bubbles, a quick-chat wheel, and the rest of the chat box
+
+New: src/game/ChatBubbleRules.h, src/game/ChatBubbles.* (what a player said, over their head), src/game/ChatWheelRules.h, src/game/ChatWheel.* (eight ready lines in a ring, opened by a right click on the chat box or by a controller's two buttons), tests/ChatBubbleRulesTests.cpp, tests/ChatWheelRulesTests.cpp.
+Changed: common/Protocol.h (kChatRemoveLine 241: an admin took one line out of chat), common/ChatModeration.h (a line's number, !del <n> <line>), common/ChatEvents.h and common/Server.cpp (the kill of a legendary enemy is news; !del of one line), common/FormTranslate.h, src/net/Session.cpp, src/game/Online.* (a shown item's weight and value; a shared place's distance and direction; one line taken out), src/game/ChatFriends.h, src/game/ChatHud.cpp, src/game/ChatHudRules.h (Delete this line; eight ready lines), src/game/ChatSettings.h (/chat bubbles), src/Config.h, src/ConfigRead.h, src/game/UiSettingsRows.h, src/main.cpp, src/game/Compass.cpp, dist/F4Multiplayer.ini (bChatBubbles, iPadChatButtons), the language files.

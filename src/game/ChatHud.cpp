@@ -4,6 +4,7 @@
 #include "game/ChatHudRules.h"
 #include "game/ChatNotices.h"
 #include "game/ChatSettings.h"
+#include "game/ChatWheel.h"
 #include "game/ClickWatch.h"
 #include "game/Downed.h"
 #include "game/Equipment.h"
@@ -441,6 +442,7 @@ namespace ChatHud
 		helpPage = 0;
 		helpAt = Clock::now();
 		menu = Menu::kHelp;
+		ChatWheel::SetMouse(false);
 		lookChanged = true;
 	}
 
@@ -459,6 +461,13 @@ namespace ChatHud
 
 	bool Click(double a_u, double a_v)
 	{
+		// The quick-chat wheel is open: the click is its own (a line said, or the wheel put away).
+		if (menu.load() == Menu::kQuick) {
+			menu = Menu::kNone;
+			lookChanged = true;
+			ChatWheel::Click(a_u, a_v);
+			return false;
+		}
 		ChatHudRules::Hit hit;
 		{
 			std::scoped_lock l{ drawnLock };
@@ -572,6 +581,7 @@ namespace ChatHud
 		menuPlayer = name ? hit.player : 0;
 		menuLine = name ? hit.line : 0;
 		menu = name ? Menu::kName : onBox && menu.load() == Menu::kNone ? Menu::kQuick : Menu::kNone;
+		ChatWheel::SetMouse(menu.load() == Menu::kQuick);  // the ready lines are the wheel in the middle of the screen
 		lookChanged = true;
 	}
 
@@ -607,6 +617,7 @@ namespace ChatHud
 		if (!a_typed) {
 			dragging = false;
 			menu = Menu::kNone;  // a menu is only there to click, and there is a cursor only while the box is open
+			ChatWheel::SetMouse(false);
 		}
 		if (typed != a_typed) {
 			typed = a_typed;
@@ -659,8 +670,6 @@ namespace ChatHud
 			const auto                       chatKey = UiKeyNames::Display(settings.keyChat);
 			if (const auto open = menu.load(); open == Menu::kName && typed) {
 				over = ChatHudRules::MenuAsk(Online::PlayerName(menuPlayer), menuPlayer, Online::IsAdmin(), menuLine != 0);
-			} else if (open == Menu::kQuick && typed) {
-				over = ChatHudRules::QuickAsk();
 			} else if (open == Menu::kHelp && (typed || now - helpAt < HELP_SHOWN)) {
 				over = ChatHudRules::HelpAsk(helpPage.load(), typed.has_value(), chatKey);
 			} else if (const auto inviter = Online::Invited(); inviter && !asked) {

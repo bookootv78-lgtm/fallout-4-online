@@ -275,7 +275,7 @@ namespace ChatHudRules
 		bool operator==(const Ask&) const = default;
 	};
 	inline constexpr std::array<Click, 3> ASK_BUTTONS{ Click::kAccept, Click::kDecline, Click::kBlock };
-	inline constexpr std::size_t QUICK_LINES = 4;
+	inline constexpr std::size_t QUICK_LINES = 8;  // as many as the quick-chat wheel has places (ChatWheelRules::SLOTS)
 
 	// The menu a right click on a player's name opens: over the talk, where a trade request shows.
 	// a_admin: our player is a server admin, whose menu can also take the player's lines out of everyone's chat.
@@ -303,7 +303,8 @@ namespace ChatHudRules
 		return ask;
 	}
 
-	// The ready lines a right click on the box itself opens: one click says one.
+	// The ready lines of the quick-chat wheel (ChatWheelRules.h), which a right click on the box itself opens: line 0
+	// at its top, then clockwise.
 	[[nodiscard]] inline std::string QuickLine(std::size_t a_index)
 	{
 		switch (a_index) {
@@ -315,22 +316,17 @@ namespace ChatHudRules
 			return ::Text::Get("chat.quick_3");
 		case 3:
 			return ::Text::Get("chat.quick_4");
+		case 4:
+			return ::Text::Get("chat.quick_5");
+		case 5:
+			return ::Text::Get("chat.quick_6");
+		case 6:
+			return ::Text::Get("chat.quick_7");
+		case 7:
+			return ::Text::Get("chat.quick_8");
 		default:
 			return {};
 		}
-	}
-
-	[[nodiscard]] inline Ask QuickAsk()
-	{
-		Ask ask;
-		ask.text = ::Text::Get("chat.quick_title");
-		for (std::size_t i = 0; i < QUICK_LINES; ++i) {
-			ask.buttons.push_back(QuickLine(i));
-			ask.clicks.push_back(Click::kQuick);
-		}
-		ask.buttons.push_back(::Text::Get("chat.menu_close"));
-		ask.clicks.push_back(Click::kClose);
-		return ask;
 	}
 
 	// "/help": what the chat box can do, a page for each part of it. Open, the box has a button for each page; idle, it
