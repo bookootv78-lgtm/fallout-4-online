@@ -1656,4 +1656,9 @@ namespace Party
 		}
 		return out + " " + Downed::Describe();
 	}
+
+	void PlayEmote(std::uint8_t a_action)
+	{
+		Emote(a_action);
+	}
 }

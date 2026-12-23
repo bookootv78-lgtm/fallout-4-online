@@ -152,9 +152,9 @@ namespace ChatSettings
 		} else if ((setting == "color" || setting == "colour") && (value == "hud" || value == "red")) {
 			a_settings.chatHudColor = value == "hud";
 			done("bChatHudColor", value == "hud" ? "true" : "false");
-		} else if (const auto on = detail::Switch(value); on && (setting == "timestamps" || setting == "compact" || setting == "sound")) {
-			(setting == "timestamps" ? a_settings.chatTimestamps : setting == "compact" ? a_settings.chatCompact : a_settings.chatSound) = *on;
-			done(setting == "timestamps" ? "bChatTimestamps" : setting == "compact" ? "bChatCompact" : "bChatSound", *on ? "true" : "false");
+		} else if (const auto on = detail::Switch(value); on && (setting == "timestamps" || setting == "compact" || setting == "sound" || setting == "log")) {
+			(setting == "timestamps" ? a_settings.chatTimestamps : setting == "compact" ? a_settings.chatCompact : setting == "sound" ? a_settings.chatSound : a_settings.chatLog) = *on;
+			done(setting == "timestamps" ? "bChatTimestamps" : setting == "compact" ? "bChatCompact" : setting == "sound" ? "bChatSound" : "bChatLog", *on ? "true" : "false");
 		} else {
 			result.say = ::Text::Get("chat.set_usage");
 		}

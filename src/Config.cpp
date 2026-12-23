@@ -170,6 +170,12 @@ namespace Config
 		bool                     recentLoaded = false;
 	}
 
+	std::string Beside(std::string_view a_file)
+	{
+		const auto path = (IniPath().parent_path() / std::filesystem::path{ std::u8string{ a_file.begin(), a_file.end() } }).u8string();
+		return { path.begin(), path.end() };
+	}
+
 	const std::vector<std::string>& RecentAddresses()
 	{
 		if (!recentLoaded) {
