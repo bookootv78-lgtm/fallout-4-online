@@ -1655,6 +1655,76 @@ TEST("protocol: PlayerStatus says whether they lend their power armor, beside it
 	CHECK(DecodePlayerStatus(Encode(status, MT::kReportStatus))->lends == false);
 }
 
+TEST("protocol: PlayerStatus says they are climbing out of their power armor, only while in it, in a flag older builds pass over")
+{
+	PlayerStatus status{ 1, 0, 0, 100, 1, false, false, false, true, 0x0017F6E4, REF_A };
+	status.leavingArmor = true;
+	const auto told = Encode(status, MT::kReportStatus);
+	const auto back = DecodePlayerStatus(told);
+	REQUIRE(back);
+	CHECK(*back == status);
+	// The same bytes but for that flag: an older build reads the rest as it always did.
+	status.leavingArmor = false;
+	const auto without = Encode(status, MT::kReportStatus);
+	REQUIRE(told.size() == without.size());
+	std::size_t differ = 0;
+	for (std::size_t i = 0; i < told.size(); ++i) {
+		differ += told[i] != without[i];
+	}
+	CHECK(differ == 1);
+	CHECK(!DecodePlayerStatus(without)->leavingArmor);
+	// Out of it, nobody climbs out of it.
+	status.powerArmor = false;
+	status.leavingArmor = true;
+	CHECK(!DecodePlayerStatus(Encode(status, MT::kReportStatus))->leavingArmor);
+}
+
+TEST("protocol: the pieces on a frame a game made read back as they were sent, and a bad kit is refused")
+{
+	FrameKit kit{ 3, RUNTIME_REF, {} };
+	kit.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC, .templateIndex = 2, .mods = { { 0x0018ADA6, 0, 1 } }, .health = 0.5f, .name = "Named Helmet" });
+	kit.kit.push_back(LentItem{ .slot = 1, .base = 0x00154ABD, .health = 1.0f });
+	kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.8f, .core = true });
+	for (const auto type : { MT::kReportFrameKit, MT::kFrameKit }) {
+		const auto back = DecodeFrameKit(Encode(kit, type));
+		REQUIRE(back);
+		CHECK(*back == kit);
+	}
+	// Nothing on it is news too: every piece taken off.
+	const FrameKit bare{ 3, RUNTIME_REF, {} };
+	CHECK(DecodeFrameKit(Encode(bare, MT::kFrameKit)) == bare);
+	// Only a spawn's frame has a kit sent: a frame of a plugin is each game's own.
+	auto plugin = kit;
+	plugin.spawnId = 0x0001A2B3;
+	CHECK(!DecodeFrameKit(Encode(plugin, MT::kFrameKit)));
+	// A slot named twice, or an item no game could make, is no kit.
+	auto twice = kit;
+	twice.kit[1].slot = 0;
+	CHECK(!DecodeFrameKit(Encode(twice, MT::kFrameKit)));
+	auto noBase = kit;
+	noBase.kit[1].base = 0;
+	CHECK(!DecodeFrameKit(Encode(noBase, MT::kFrameKit)));
+	auto badHealth = kit;
+	badHealth.kit[1].health = 2.0f;
+	CHECK(!DecodeFrameKit(Encode(badHealth, MT::kFrameKit)));
+	// More than a kit holds is written as the first MAX_LENT_ITEMS. A count past it read is refused.
+	FrameKit big{ 3, RUNTIME_REF, {} };
+	for (std::uint8_t i = 0; i < MAX_LENT_ITEMS; ++i) {
+		big.kit.push_back(LentItem{ .slot = i, .base = 0x00154ABC });
+	}
+	auto bigger = big;
+	bigger.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC });
+	CHECK(DecodeFrameKit(Encode(bigger, MT::kFrameKit)) == big);
+	auto packet = Encode(big, MT::kFrameKit);
+	packet[9] = static_cast<std::uint8_t>(MAX_LENT_ITEMS + 1);
+	CHECK(!DecodeFrameKit(packet));
+	// Cut short anywhere, it is refused.
+	const auto whole = Encode(kit, MT::kFrameKit);
+	for (std::size_t size = 0; size < whole.size(); ++size) {
+		CHECK(!DecodeFrameKit(std::span(whole).first(size)));
+	}
+}
+
 TEST("protocol: a lent frame's kit, ask and return read back as they were sent")
 {
 	FrameLending lent{ 3, 2, RUNTIME_REF, LoanRefusal::kNone, {} };
@@ -2629,6 +2699,59 @@ TEST("protocol: Activation round trips and needs a shareable ref")
 	}
 }
 
+TEST("protocol: an Activation of a built piece carries its builder and what the press asks, and an old peer's reading refuses it")
+{
+	for (const auto type : { MT::kReportActivation, MT::kActivation }) {
+		for (const auto want : { BuiltWant::kPress, BuiltWant::kOpen, BuiltWant::kClosed }) {
+			const Activation in{ 2, 0xFF000123, 0x80000003, want };
+			const auto       out = DecodeActivation(Encode(in, type));
+			REQUIRE(out);
+			CHECK(*out == in);
+		}
+		auto packet = Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kOpen }, type);
+		CHECK(packet.size() == 1 + 4 + 4 + 4 + 1);
+		// What a game before it sent (no builder): refused, as it always was for a runtime reference.
+		CHECK(!DecodeActivation(std::span{ packet }.first(9)));
+		CHECK(!DecodeActivation(std::span{ packet }.first(13)));
+		// No builder, a want past the last, or a byte too many.
+		CHECK(!DecodeActivation(Encode(Activation{ 2, 0xFF000123, 0, BuiltWant::kPress }, type)));
+		auto badWant = packet;
+		badWant.back() = 4;
+		CHECK(!DecodeActivation(badWant));
+		auto longer = packet;
+		longer.push_back(0);
+		CHECK(!DecodeActivation(longer));
+		// A plugin's reference is sent as before, with no builder: what an old peer reads.
+		CHECK(Encode(Activation{ 2, 0x000A1B2C, 3, BuiltWant::kOpen }, type).size() == 1 + 4 + 4);
+	}
+}
+
+TEST("protocol: BuiltStates round trip, and refuse an empty list, a world reference, an open past 1 and a trailing byte")
+{
+	for (const auto type : { MT::kReportBuiltStates, MT::kBuiltStates }) {
+		const BuiltStates in{ 4, { { 0xFF000042, true }, { 0xFF000043, false } } };
+		const auto        out = DecodeBuiltStates(Encode(in, type));
+		REQUIRE(out);
+		CHECK(*out == in);
+		CHECK(!DecodeBuiltStates(Encode(BuiltStates{ 4, {} }, type)));
+		CHECK(!DecodeBuiltStates(Encode(BuiltStates{ 4, { { 0x0001F2A4, true } } }, type)));
+		auto badOpen = Encode(BuiltStates{ 4, { { 0xFF000042, true } } }, type);
+		badOpen.back() = 2;
+		CHECK(!DecodeBuiltStates(badOpen));
+		auto longer = Encode(in, type);
+		longer.push_back(0);
+		CHECK(!DecodeBuiltStates(longer));
+		// More than a packet holds: the first MAX_BUILT_STATE_ENTRIES go.
+		BuiltStates many{ 4, {} };
+		for (std::uint32_t i = 0; i < 300; ++i) {
+			many.entries.push_back({ 0xFF000100 + i, (i % 2) == 0 });
+		}
+		const auto cut = DecodeBuiltStates(Encode(many, type));
+		REQUIRE(cut);
+		CHECK(cut->entries.size() == MAX_BUILT_STATE_ENTRIES);
+	}
+}
+
 TEST("protocol: a RefState carries its reporter and an ActorDeath where the corpse lies")
 {
 	const RefState state{ REF_A, RefState::kYes, RefState::kNo, 7 };
@@ -3272,4 +3395,81 @@ TEST("protocol: KillMove round trips, and refuses what no game sends")
 	CHECK(!DecodeKillMove(Encode(KillMove{ 4, PLAYER_REF_ID, REF_A, 0x001EF20D }, MT::kReportKillMove)));
 	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0 }, MT::kReportKillMove)));            // no idle
 	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0xFF000123 }, MT::kReportKillMove)));   // a runtime idle
+}
+
+TEST("protocol: a press on a part of a built piece carries the part's base, for that want alone")
+{
+	for (const auto type : { MT::kReportActivation, MT::kActivation }) {
+		const Activation in{ 2, 0xFF000123, 3, BuiltWant::kPart, 0x03000BE1 };
+		auto             packet = Encode(in, type);
+		CHECK(packet.size() == 1 + 4 + 4 + 4 + 1 + 4);
+		const auto out = DecodeActivation(packet);
+		REQUIRE(out);
+		CHECK(*out == in);
+		CHECK(!DecodeActivation(std::span{ packet }.first(14)));  // no part
+		CHECK(!DecodeActivation(Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kPart, 0 }, type)));
+		CHECK(!DecodeActivation(Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kPart, 0xFF000777 }, type)));  // a form one game made
+		packet.push_back(0);
+		CHECK(!DecodeActivation(packet));
+		// The other wants are the bytes they were, whatever part says.
+		CHECK(Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kPress, 0x03000BE1 }, type).size() == 1 + 4 + 4 + 4 + 1);
+	}
+}
+
+TEST("protocol: BuiltAnims round trip, and refuse an empty list, a world reference and a name that may not go")
+{
+	for (const auto type : { MT::kReportBuiltAnims, MT::kBuiltAnims }) {
+		const BuiltAnims in{ 4, { { 0xFF000042, true, "Manufacture" }, { 0xFF000043, false, "Level03" } } };
+		const auto       packet = Encode(in, type);
+		const auto       out = DecodeBuiltAnims(packet);
+		REQUIRE(out);
+		CHECK(*out == in);
+		for (std::size_t n = 0; n < packet.size(); ++n) {
+			CHECK(!DecodeBuiltAnims(std::span{ packet }.first(n)));
+		}
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, {} }, type)));
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, { { 0x0001F2A4, true, "Halt" } } }, type)));
+		// A name that may not go is left out by the sender, and refused if a modified one sends it.
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, { { 0xFF000042, true, "" } } }, type)));
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, { { 0xFF000042, true, std::string(MAX_BUILT_ANIM_NAME + 1, 'a') } } }, type)));
+		auto bad = Encode(BuiltAnims{ 4, { { 0xFF000042, true, "Halt" } } }, type);
+		bad.back() = '\n';
+		CHECK(!DecodeBuiltAnims(bad));
+		auto longer = packet;
+		longer.push_back(0);
+		CHECK(!DecodeBuiltAnims(longer));
+		// More than a packet's worth: the rest is left off.
+		BuiltAnims many{ 4, std::vector<BuiltAnim>(MAX_BUILT_ANIM_ENTRIES + 5, BuiltAnim{ 0xFF000042, false, "Halt" }) };
+		const auto cut = DecodeBuiltAnims(Encode(many, type));
+		REQUIRE(cut);
+		CHECK(cut->entries.size() == MAX_BUILT_ANIM_ENTRIES);
+	}
+}
+
+TEST("protocol: MachineMoves and BuiltContents round trip, and refuse what no built piece could have")
+{
+	const MachineMoves in{ { { 0xFF000123, 0x0001F276, 12 }, { 0xFF000124, 0x000731A4, -4 } } };
+	const auto         moves = Encode(in);
+	CHECK(DecodeMachineMoves(moves) == in);
+	for (std::size_t n = 0; n < moves.size(); ++n) {
+		CHECK(!DecodeMachineMoves(std::span{ moves }.first(n)));
+	}
+	CHECK(!DecodeMachineMoves(Encode(MachineMoves{})));
+	for (const auto& bad : { MachineMove{ 0x000A1B2C, 0x0001F276, 1 }, MachineMove{ 0xFF000123, 0, 1 }, MachineMove{ 0xFF000123, 0x0001F276, 0 },
+			 MachineMove{ 0xFF000123, 0x0001F276, MAX_ITEM_COUNT + 1 }, MachineMove{ 0xFF000123, CONTAINER_EMPTIED, -1 } }) {
+		CHECK(!DecodeMachineMoves(Encode(MachineMoves{ { bad } })));
+	}
+	CHECK(DecodeMachineMoves(Encode(MachineMoves{ std::vector<MachineMove>(MAX_MACHINE_MOVES + 3, in.moves[0]) }))->moves.size() == MAX_MACHINE_MOVES);
+
+	const BuiltContents held{ 3, 0xFF000123, 17, true, 6, { { 0x0001F276, 12 }, { 0x000731A4, 0 } } };
+	const auto          packet = Encode(held);
+	CHECK(DecodeBuiltContents(packet) == held);
+	for (std::size_t n = 0; n < packet.size(); ++n) {
+		CHECK(!DecodeBuiltContents(std::span{ packet }.first(n)));
+	}
+	CHECK(DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, {} })));  // a piece with nothing in it
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 0, 0xFF000123, 0, true, 0, {} })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0x000A1B2C, 0, true, 0, {} })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, { { 0x0001F276, -1 } } })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, { { 0, 1 } } })));
 }
