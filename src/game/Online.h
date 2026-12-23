@@ -15,6 +15,15 @@ namespace Online
 	void ApplyChat(const Protocol::ChatLine& a_line);
 	// The last lines, oldest first ("Name: text"), for the chat box.
 	[[nodiscard]] std::vector<std::string> RecentChat();
+	// The same lines apart, with how long ago each came, for the chat box on the HUD (ChatHud).
+	struct ChatEntry
+	{
+		std::string who;
+		std::string text;
+		bool        server = false;
+		double      age = 0.0;  // seconds
+	};
+	[[nodiscard]] std::vector<ChatEntry> ChatEntries();
 
 	// ---- trading ----
 	struct Tradable

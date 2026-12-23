@@ -704,6 +704,8 @@ namespace Text
 		{ "chat.mute_hint", "Their chat and voice are not passed on for this session." },
 		{ "chat.muted", "{player} is muted." },
 		{ "chat.unmuted", "{player} is no longer muted." },
+		{ "chat.say", "Say:" },
+		{ "chat.box_hint", "Enter sends - Esc closes" },
 		{ "online.you", "You" },
 		{ "online.server", "Server" },
 		{ "online.no_travel", "No fast travel or teleporting on this server: walk there" },

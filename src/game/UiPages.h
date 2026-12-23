@@ -17,6 +17,8 @@ namespace UiPages
 
 	// Fallout 4 Online: the chat key: the panel with the chat box.
 	void OpenChat();
+	// Fallout 4 Online: Enter in the chat box (UiPanel::OpenChatLine): the line typed is sent and the box closes.
+	void ChatEnter();
 
 	// Shows the main page in the multiplayer menu of our own (MPMenu), which shows every page from then on until it closes.
 	void OpenInPanel();

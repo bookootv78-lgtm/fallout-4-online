@@ -79,6 +79,8 @@ namespace UiPanel
 		// Opened in the world: the box gives only the size, the panel goes in the middle of the stage, and the game goes on under it
 		// (the pause menu is there to pause).
 		std::atomic<bool>  centered{ false };
+		// Fallout 4 Online: opened for the chat box's keys alone (OpenChatLine): nothing of it is drawn.
+		std::atomic<bool>  quiet{ false };
 
 		// The height of the pause menu's panel box on the 1280x720 stage (read in a game, 327.13), so a panel with none to line
 		// up beside has the same scale as one that has.
@@ -224,10 +226,13 @@ namespace UiPanel
 		{
 		public:
 			Panel() :
-				number(opened.load())
+				number(opened.load()),
+				unseen(quiet.load())
 			{
-				menuFlags.set(RE::UI_MENU_FLAGS::kUsesCursor, RE::UI_MENU_FLAGS::kUsesMenuContext,
-					RE::UI_MENU_FLAGS::kDisablePauseMenu, RE::UI_MENU_FLAGS::kUpdateUsesCursor);
+				menuFlags.set(RE::UI_MENU_FLAGS::kUsesMenuContext, RE::UI_MENU_FLAGS::kDisablePauseMenu);
+				if (!unseen) {  // the chat box's keys alone: no cursor comes up over the game
+					menuFlags.set(RE::UI_MENU_FLAGS::kUsesCursor, RE::UI_MENU_FLAGS::kUpdateUsesCursor);
+				}
 				// The player's movement keys or stick, whatever they are bound to, come to the movie as Up and Down, as in the main menu.
 				menuFlags.set(RE::UI_MENU_FLAGS::kUsesMovementToDirection);
 				// Over the main or pause menu it holds what's under it. In the world the game and the HUD go on under it, so a friend's
@@ -250,8 +255,10 @@ namespace UiPanel
 				// Our objects with a size, as shader targets for the renderer (each one's bounds becomes a quad; the movie's root
 				// gave an empty one). What they draw keeps the movie's colors under a white filter (no-color draws them black). The
 				// panel's ground is the renderer's, as the main menu's is (its backgrounds are no-color, shaded with the gameplay HUD
-				// color): the movie's Background_mc only gives it its size.
-				{
+				// color): the movie's Background_mc only gives it its size. None for the chat box's keys: nothing is drawn.
+				if (unseen) {
+					menuObj.SetMember("visible", GValue(false));
+				} else {
 					for (const auto path : { "root.Panel_mc.Content_mc", "root.CommandBar_mc" }) {
 						auto target = std::make_unique<RE::BSGFxShaderFXTarget>(*uiMovie, path);
 						target->CreateAndSetFiltersToColor(std::uint8_t{ 255 }, std::uint8_t{ 255 }, std::uint8_t{ 255 }, 1.0f);
@@ -301,6 +308,12 @@ namespace UiPanel
 					if (hideWaiting.exchange(false)) {
 						Hide();
 					}
+					if (unseen) {
+						menuObj.SetMember("visible", GValue(false));  // whatever the movie did since
+						acceptWaiting = false;  // no rows to press or move among
+						typingStep = 0;
+						typingStepUp = false;
+					}
 					DrawPage();
 					if (acceptWaiting.exchange(false)) {
 						const std::array<GValue, 2> args{ GValue("Accept"), GValue(true) };
@@ -328,6 +341,18 @@ namespace UiPanel
 					const std::uint32_t code = a_event->QIDCode();
 					constexpr std::uint32_t KEY_UP = 0x26, KEY_DOWN = 0x28, PAD_UP = 0x0001, PAD_DOWN = 0x0002, PAD_A = 0x1000;  // Windows virtual keys, XInput's buttons
 					const int step = code == (keys ? KEY_UP : PAD_UP) ? -1 : code == (keys ? KEY_DOWN : PAD_DOWN) ? 1 : 0;
+					// Fallout 4 Online, the chat box: Enter sends the line, and there are no rows to move among.
+					if (unseen) {
+						if (code == (keys ? UiKeyNames::ENTER : PAD_A)) {
+							if (a_event->QJustPressed()) {
+								MainThread::Post([] { UiPages::ChatEnter(); });
+							}
+							return;
+						}
+						if (step != 0) {
+							return;
+						}
+					}
 					if (step != 0) {
 						if (a_event->QJustPressed()) {
 							typingStep = step;
@@ -501,6 +526,7 @@ namespace UiPanel
 			}
 
 			std::uint32_t number;  // which opening this menu is
+			bool          unseen;  // opened for the chat box's keys alone (OpenChatLine)
 		};
 
 		// No movie (they're built from ui/, and not in the repo): the message boxes, without opening a menu that has nothing to show.
@@ -520,8 +546,9 @@ namespace UiPanel
 			return new Panel();
 		}
 
-		void Show(float a_left, float a_top, float a_right, float a_bottom, bool a_centered)
+		void Show(float a_left, float a_top, float a_right, float a_bottom, bool a_centered, bool a_quiet = false)
 		{
+			quiet = a_quiet;
 			boxLeft = a_left;
 			boxTop = a_top;
 			boxRight = a_right;
@@ -571,6 +598,23 @@ namespace UiPanel
 		SetPlayerControls(false);
 		lookColor = Equipment::InPowerArmor(RE::PlayerCharacter::GetSingleton()) ? POWER_ARMOR_COLOR : ReadHudColor();
 		Show(0.0f, 0.0f, 0.0f, CENTERED_BOX_HEIGHT, true);
+	}
+
+	bool OpenChatLine()
+	{
+		MainThread::Assert("UiPanel::OpenChatLine");
+		std::error_code error;
+		if (!Hud::IsSettled() || !std::filesystem::exists(Platform::GamePath(std::format("Data/{}", MOVIE)), error)) {
+			return false;
+		}
+		SetPlayerControls(false);
+		Show(0.0f, 0.0f, 0.0f, CENTERED_BOX_HEIGHT, true, true);
+		return true;
+	}
+
+	bool Quiet()
+	{
+		return quiet && wanted;
 	}
 
 	void SetPage(Page a_page)
@@ -623,7 +667,7 @@ namespace UiPanel
 		// What sits in the middle of the HUD, which draws over the panel. The rest of the HUD stays, for its toasts.
 		static constexpr std::array PATHS{ "root.CenterGroup_mc.HUDCrosshair_mc", "root.CenterGroup_mc.RolloverWidget_mc", "root.CenterGroup_mc.QuickContainerWidget_mc" };
 		static bool hidden = false;
-		const bool  hide = centered && wanted;
+		const bool  hide = centered && wanted && !quiet;  // the chat box's keys alone: nothing is over the HUD
 		if (!a_hud || !a_hud->uiMovie || (!hide && !hidden)) {
 			return;
 		}
