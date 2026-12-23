@@ -32,6 +32,8 @@ namespace ChatHud
 	void RightClick(double a_u, double a_v);
 
 	// Main thread. A line typed in chat: true for "/chat ..." (ChatSettings), which sets how the box looks.
+	// "/help": the help panel shows over the talk, for a while when the box is not open.
+	void ShowHelp();
 	bool Command(const std::string& a_line);
 
 	// Main thread. Hides the talk, or shows it again (Shift + the chat key). A trade request and the line being

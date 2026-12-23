@@ -136,3 +136,8 @@ Changed: common/Server.cpp (says who joined and left, a level gained, a player g
 
 New: common/ChatModeration.h (a timed mute's minutes, a player's report to the admins, their lines), tests/ChatModerationTests.cpp.
 Changed: common/Protocol.h (kChatRemove 238: an admin took a player's lines out of chat; kChatTyping 239 and kChatTypingRelay 240: a player is typing), common/Server.cpp (!mute <n> <minutes>, a muted player is told so, !report, !reports, !del, typing passed on), common/FormTranslate.h, src/net/Session.cpp, src/game/Online.*, src/game/ChatHud.cpp, src/game/ChatHudRules.h (Report and an admin's Delete lines in a name's menu; who is typing under the talk), src/game/ChatEdit.h, src/game/UiPages.cpp, tests/ProtocolSamples.h, tests/sim/Sim.h.
+
+## Changes in Fallout 4 Online: a friends list, a help panel, and lines that show an item or a place
+
+New: src/game/ChatFriends.h (/friend, /unfriend, /friends, /item, /loc, /help; which news line is a friend coming or going), tests/ChatFriendsTests.cpp.
+Changed: src/game/Online.cpp (the friends list, kept in F4Multiplayer_friends.txt beside the ini; a friend's join or leave is always shown), src/game/ChatHud.*, src/game/ChatHudRules.h (the help panel over the talk).

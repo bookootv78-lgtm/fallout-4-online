@@ -5,6 +5,7 @@
 #include "game/ChatNotices.h"
 #include "game/ChatSettings.h"
 #include "game/ClickWatch.h"
+#include "game/Downed.h"
 #include "game/Equipment.h"
 #include "game/Hud.h"
 #include "game/Online.h"
@@ -73,7 +74,10 @@ namespace ChatHud
 		Drawn      drawn;
 		bool       dragging = false;  // the box was pressed where nothing is to click; main thread
 		// What a right click opened over the talk: a player's menu (menuPlayer's) or the ready lines.
-		enum class Menu : std::uint8_t { kNone, kName, kQuick };
+		enum class Menu : std::uint8_t { kNone, kName, kQuick, kHelp };
+		std::atomic<std::uint32_t> helpPage{ 0 };
+		Clock::time_point          helpAt{};  // when /help was typed: the panel goes after HELP_SHOWN if the box is not opened
+		constexpr auto             HELP_SHOWN = std::chrono::seconds(30);
 		std::atomic<Menu>          menu{ Menu::kNone };
 		std::atomic<std::uint32_t> menuPlayer{ 0 };
 		std::atomic<ChatChannels::Channel> tab{ ChatChannels::Channel::kAll };  // the open tab: kept while the game runs
@@ -431,6 +435,14 @@ namespace ChatHud
 		return true;
 	}
 
+	void ShowHelp()
+	{
+		helpPage = 0;
+		helpAt = Clock::now();
+		menu = Menu::kHelp;
+		lookChanged = true;
+	}
+
 	void ToggleHidden()
 	{
 		hidden = !hidden;
@@ -470,6 +482,13 @@ namespace ChatHud
 			break;
 		case ChatHudRules::Click::kBlockTrades:
 			Online::BlockTrades(hit.player);
+			break;
+		case ChatHudRules::Click::kHelp:
+			// Another page: the panel stays.
+			helpPage = hit.player < ChatHudRules::HELP_PAGES ? hit.player : 0;
+			helpAt = Clock::now();
+			menu = Menu::kHelp;
+			lookChanged = true;
 			break;
 		case ChatHudRules::Click::kReport:
 			Online::SendChat(std::format("!report {}", hit.player));
@@ -607,7 +626,8 @@ namespace ChatHud
 			ChatHudRules::Scene    scene;
 			scene.combat = player && player->IsInCombat();
 			scene.powerArmor = player && Equipment::InPowerArmor(player);
-			scene.busy = OpenMenus::AnyOpen({ OpenMenus::Menu::kDialogue, OpenMenus::Menu::kVats, OpenMenus::Menu::kFader });
+			// Down and waiting for help, the talk stays, whatever the screen does: that is when a player calls for a friend.
+			scene.busy = !Downed::IsDown() && OpenMenus::AnyOpen({ OpenMenus::Menu::kDialogue, OpenMenus::Menu::kVats, OpenMenus::Menu::kFader });
 			scene.hidden = hidden;
 			scene.tab = tab.load();
 			scene.typingNow = Online::TypingNow();
@@ -634,6 +654,8 @@ namespace ChatHud
 				over = ChatHudRules::MenuAsk(Online::PlayerName(menuPlayer), menuPlayer, Online::IsAdmin());
 			} else if (open == Menu::kQuick && typed) {
 				over = ChatHudRules::QuickAsk();
+			} else if (open == Menu::kHelp && (typed || now - helpAt < HELP_SHOWN)) {
+				over = ChatHudRules::HelpAsk(helpPage.load(), typed.has_value(), chatKey);
 			} else if (const auto inviter = Online::Invited(); inviter && !asked) {
 				over = ChatHudRules::InviteAsk(*inviter, typed.has_value(), chatKey);
 			}

@@ -2,6 +2,7 @@
 #include "game/ChatHud.h"
 #include "game/ChatNotices.h"
 #include "game/ChatSocial.h"
+#include "game/ChatFriends.h"
 #include "game/Party.h"
 #include "game/QuestSync.h"
 #include "game/Extras.h"
@@ -112,6 +113,33 @@ namespace Online
 			out << ChatSocial::FormatIgnored(quiet.ignored);
 			if (!out) {
 				REX::WARN("Online: the ignore list could not be written to {}", IGNORED_FILE);
+			}
+		}
+
+		// The friends list ("/friend amy"): names, kept in a file beside the ini as the ignore list is.
+		constexpr auto        FRIENDS_FILE = "F4Multiplayer_friends.txt";
+		std::set<std::string> friends;
+		bool                  friendsLoaded = false;
+
+		std::set<std::string>& Friends()
+		{
+			if (!friendsLoaded) {
+				friendsLoaded = true;
+				std::ifstream      in(Beside(FRIENDS_FILE), std::ios::binary);
+				std::ostringstream text;
+				text << in.rdbuf();
+				friends = ChatSocial::ParseIgnored(text.str());  // the same file form: a name a line
+				REX::INFO("Online: {} friend(s) read", friends.size());  // how many, never who
+			}
+			return friends;
+		}
+
+		void SaveFriends()
+		{
+			std::ofstream out(Beside(FRIENDS_FILE), std::ios::binary | std::ios::trunc);
+			out << ChatSocial::FormatIgnored(friends);
+			if (!out) {
+				REX::WARN("Online: the friends list could not be written to {}", FRIENDS_FILE);
 			}
 		}
 
@@ -247,6 +275,79 @@ namespace Online
 					}
 					Send(ChatSocial::RollLine(*dice, rolls));
 				}
+				break;
+			}
+			return true;
+		}
+
+		// "/friend amy", "/friends", "/item stim", "/loc", "/help": true when the line was one of these.
+		bool Friendly(const std::string& a_text)
+		{
+			auto       parsed = ChatFriends::Parse(a_text);
+			const auto named = [&](const char* a_key) { Note(Text::Format(a_key, { { "player", parsed.rest } })); };
+			auto&      list = Friends();
+			switch (parsed.kind) {
+			case ChatFriends::Kind::kNone:
+				return false;
+			case ChatFriends::Kind::kUsage:
+				Note(Text::Get("chat.friend_usage"));
+				break;
+			case ChatFriends::Kind::kFriend:
+				if (list.size() < ChatFriends::MAX_FRIENDS) {
+					list.insert(ChatSocial::Key(parsed.rest));
+					SaveFriends();
+				}
+				named("chat.friend_added");
+				break;
+			case ChatFriends::Kind::kUnfriend:
+				list.erase(ChatSocial::Key(parsed.rest));
+				SaveFriends();
+				named("chat.friend_removed");
+				break;
+			case ChatFriends::Kind::kList: {
+				std::vector<std::string> here;
+				for (const auto& player : RemotePlayers::List()) {
+					here.push_back(player.name);
+				}
+				const auto listed = ChatFriends::List(list, here);
+				if (list.empty()) {
+					Note(Text::Get("chat.friend_none"));
+				} else {
+					Note(Text::Format("chat.friend_list", { { "online", listed.online.empty() ? std::string{ "-" } : ChatFriends::Joined(listed.online) },
+						{ "offline", listed.offline.empty() ? std::string{ "-" } : ChatFriends::Joined(listed.offline) } }));
+				}
+				break;
+			}
+			case ChatFriends::Kind::kItem: {
+				const auto               carried = Tradables();
+				std::vector<std::string> names;
+				for (const auto& item : carried) {
+					names.push_back(item.name);
+				}
+				if (localId == 0) {
+					Hud::Notify(Text::Get("party.not_in_session"));
+				} else if (const auto found = ChatFriends::FindItem(names, parsed.rest)) {
+					Send(ChatFriends::ItemLine(carried[*found].name, carried[*found].count));
+				} else {
+					Note(Text::Get("chat.item_none"));
+				}
+				break;
+			}
+			case ChatFriends::Kind::kLocation: {
+				const auto  player = Player();
+				const auto  location = player ? player->currentLocation : nullptr;
+				const char* place = location ? location->GetFullName() : nullptr;
+				if (localId == 0) {
+					Hud::Notify(Text::Get("party.not_in_session"));
+				} else if (place && *place) {
+					Send(ChatFriends::LocationLine(place));
+				} else {
+					Note(Text::Get("chat.loc_none"));
+				}
+				break;
+			}
+			case ChatFriends::Kind::kHelp:
+				ChatHud::ShowHelp();
 				break;
 			}
 			return true;
@@ -401,7 +502,7 @@ namespace Online
 
 	void SendChat(const std::string& a_text)
 	{
-		if (ChatHud::Command(a_text) || Social(a_text) || Extras::Command(a_text)) {
+		if (ChatHud::Command(a_text) || Social(a_text) || Friendly(a_text) || Extras::Command(a_text)) {
 			return;  // Fallout 4 Online 0.4.0: a /command
 		}
 		if (localId == 0) {
@@ -527,7 +628,10 @@ namespace Online
 		}
 		const bool server = a_line.playerId == 0;
 		const bool self = !server && a_line.playerId == localId;
-		if (channel == ChatChannels::Channel::kEvent && LeftOut(ChatEvents::FromWire(a_line.kind))) {
+		// A friend coming or going is always shown, and marked as a line that names us is.
+		const auto came = channel == ChatChannels::Channel::kEvent && ChatEvents::FromWire(a_line.kind) == ChatEvents::Kind::kJoin ? ChatFriends::CameOrWent(a_line.text) : std::nullopt;
+		const bool friendNews = came && ChatFriends::Has(Friends(), came->name);
+		if (channel == ChatChannels::Channel::kEvent && !friendNews && LeftOut(ChatEvents::FromWire(a_line.kind))) {
 			return;  // a kind of world news our player turned off
 		}
 		const auto name = server ? std::string{} : RemotePlayers::NameOf(a_line.playerId);
@@ -549,7 +653,7 @@ namespace Online
 		const auto line = label + " " + a_line.text;
 		chat.push_back(line);
 		LogChat(label.substr(0, label.size() - 1), a_line.text);
-		const bool mention = !server && !self && !whisper && ChatNotices::Mentions(a_line.text, Session::OwnName());
+		const bool mention = friendNews || (!server && !self && !whisper && ChatNotices::Mentions(a_line.text, Session::OwnName()));
 		entries.push_back({ who, a_line.text, server, Clock::now(), a_line.playerId, mention, false, channel, to });
 		while (chat.size() > CHAT_KEPT) {
 			chat.pop_front();
