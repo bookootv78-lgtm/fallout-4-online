@@ -389,6 +389,7 @@ namespace Protocol
 		// 18 and 120 were the ping before version 43, which named only where the sender stood.
 		kChat = 84,                // Fallout 4 Online: a line of text chat the sender typed (ChatLine)
 		kTrade = 85,               // Fallout 4 Online: a step of a trade with another player (TradeMsg)
+		kChatTyping = 239,         // Fallout 4 Online: the sender is typing a line for everyone (ChatWho, the player id unused)
 		kPing = 56,                // the sender pinged what is under their crosshair: a spot, an NPC, an item or a friend
 		kReportRadiantStart = 58,  // a radiant quest started in the sender's game: who and where it sends them to (RadiantRules)
 		kReportRadiantStage = 59,  // a shared radiant quest reached a new stage in the sender's game
@@ -475,6 +476,8 @@ namespace Protocol
 		kDailyReward = 209,       // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
 		kChatTagged = 236,        // Fallout 4 Online: a chat line that is not plain talk: party, clan, trade, a whisper, the server's word (ChatTagged; common/ChatChannels.h)
 		kPlayerBadges = 237,      // Fallout 4 Online: what shows beside a player's name in chat: admin, wanted, their clan's tag, their title (PlayerBadges; common/ChatBadges.h)
+		kChatRemove = 238,        // Fallout 4 Online: an admin took a player's lines out of everyone's chat box (ChatWho)
+		kChatTypingRelay = 240,   // Fallout 4 Online: another player is typing a line for everyone (ChatWho)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -7171,6 +7174,34 @@ namespace Protocol
 		msg.tag = r.Str(MAX_BADGE_TAG);
 		msg.title = r.Str(MAX_BADGE_TITLE);
 		if (!r.Ok() || !r.AtEnd() || msg.playerId == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Fallout 4 Online, kChatTyping, kChatTypingRelay and kChatRemove: a player, and nothing more. Who is typing a line
+	// (the id is the server's to set: a game sends 0), or whose lines an admin took out of everyone's chat box.
+	struct ChatWho
+	{
+		std::uint32_t playerId = 0;
+
+		bool operator==(const ChatWho&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ChatWho& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		return w.Data();
+	}
+
+	inline std::optional<ChatWho> DecodeChatWho(std::span<const std::uint8_t> a_data)
+	{
+		Reader  r{ a_data };
+		ChatWho msg;
+		r.U8();
+		msg.playerId = r.U32();
+		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
 		}
 		return msg;

@@ -39,6 +39,15 @@ namespace Online
 	// What shows beside a player's name: what the server says of them (kPlayerBadges), their level, and whether they
 	// are in our party.
 	void ApplyBadges(const Protocol::PlayerBadges& a_badges);
+	// Another player is typing a line (kChatTypingRelay), and an admin took a player's lines out of chat (kChatRemove).
+	void ApplyTyping(const Protocol::ChatWho& a_who);
+	void ApplyRemove(const Protocol::ChatWho& a_who);
+	// Our player is typing a line for everyone: the server is told, now and then.
+	void Typing();
+	// The names of the other players typing a line now.
+	[[nodiscard]] std::vector<std::string> TypingNow();
+	// Whether the server says our player is one of its admins.
+	[[nodiscard]] bool IsAdmin();
 	[[nodiscard]] ChatBadges::Badge BadgeOf(std::uint32_t a_player);
 	// Our own player's number in the session (0: not in one).
 	[[nodiscard]] std::uint32_t LocalId();

@@ -264,6 +264,9 @@ namespace ProtocolSamples
 		}
 		s.push_back({ "ChatTagged", Encode(ChatTagged{ 2, 4, 0, 3, "psst" }), D(DecodeChatTagged) });  // Fallout 4 Online
 		s.push_back({ "PlayerBadges", Encode(PlayerBadges{ 2, 3, "BOS", "Veteran" }), D(DecodePlayerBadges) });  // Fallout 4 Online
+		for (const auto type : { MT::kChatTyping, MT::kChatTypingRelay, MT::kChatRemove }) {
+			s.push_back({ "ChatWho", Encode(ChatWho{ 2 }, type), D(DecodeChatWho) });  // Fallout 4 Online
+		}
 		s.push_back({ "StarterPack", Encode(StarterPack{ 7 }), D(DecodeStarterPack) });
 		s.push_back({ "DailyReward", Encode(DailyReward{ 75, 3 }), D(DecodeDailyReward) });  // Fallout 4 Online
 		for (const auto type : { MT::kTrade, MT::kTradeUpdate }) {
@@ -533,6 +536,7 @@ namespace ProtocolSamples
 		case MT::kReportTime:
 		case MT::kPing:
 		case MT::kChat:
+		case MT::kChatTyping:
 		case MT::kTrade:
 		case MT::kReportXp:
 		case MT::kHeartbeat:
@@ -603,6 +607,8 @@ namespace ProtocolSamples
 		case MT::kChatRelay:
 		case MT::kChatTagged:
 		case MT::kPlayerBadges:
+		case MT::kChatTypingRelay:
+		case MT::kChatRemove:
 		case MT::kTradeUpdate:
 		case MT::kStarterPack:
 		case MT::kPartyXp:

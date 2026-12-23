@@ -50,6 +50,11 @@ namespace Online
 		ChatChannels::Channel                  sendChannel = ChatChannels::Channel::kAll;  // the chat box's open tab
 		std::string                            lastWhisper;  // who whispered to us last, by name ("/r" answers them)
 		std::map<std::uint32_t, Protocol::PlayerBadges> badges;  // what the server says shows beside each player's name
+		// Who is typing a line, and when we last heard so; when we last told the server our player is.
+		std::map<std::uint32_t, Clock::time_point> typingHeard;
+		Clock::time_point                          typingSaid{};
+		constexpr auto TYPING_SHOWN = std::chrono::seconds(4);
+		constexpr auto TYPING_SAID_EVERY = std::chrono::seconds(3);
 		// Players whose trade requests are declined unseen (BlockTrades), by name: an id is another player's after
 		// they leave. Kept until the game is closed.
 		std::set<std::string>                  tradeBlocked;
@@ -388,6 +393,7 @@ namespace Online
 			invited.reset();
 			lastWhisper.clear();
 			badges.clear();
+			typingHeard.clear();
 		}
 		localId = a_id;
 		++serial;
@@ -433,6 +439,57 @@ namespace Online
 			badges[a_badges.playerId] = a_badges;
 		}
 		++serial;  // the chat box and the players list show it
+	}
+
+	void ApplyTyping(const Protocol::ChatWho& a_who)
+	{
+		if (a_who.playerId == 0 || a_who.playerId == localId || Quiet().Hides(RemotePlayers::NameOf(a_who.playerId))) {
+			return;
+		}
+		typingHeard[a_who.playerId] = Clock::now();
+	}
+
+	void ApplyRemove(const Protocol::ChatWho& a_who)
+	{
+		// The dialog's list and the chat box's lines go together, one of each for a line.
+		for (std::size_t i = entries.size(); i-- > 0;) {
+			if (a_who.playerId != 0 && entries[i].player == a_who.playerId) {
+				entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(i));
+				if (i < chat.size()) {
+					chat.erase(chat.begin() + static_cast<std::ptrdiff_t>(i));
+				}
+			}
+		}
+		++serial;
+	}
+
+	void Typing()
+	{
+		const auto now = Clock::now();
+		if (localId == 0 || now - typingSaid < TYPING_SAID_EVERY) {
+			return;
+		}
+		typingSaid = now;
+		outgoing.push_back(Protocol::Encode(Protocol::ChatWho{ 0 }, Protocol::MessageType::kChatTyping));
+	}
+
+	std::vector<std::string> TypingNow()
+	{
+		std::vector<std::string> names;
+		const auto               now = Clock::now();
+		std::erase_if(typingHeard, [&](const auto& a_entry) { return now - a_entry.second >= TYPING_SHOWN; });
+		for (const auto& [id, at] : typingHeard) {
+			if (auto name = RemotePlayers::NameOf(id); !name.empty()) {
+				names.push_back(std::move(name));
+			}
+		}
+		return names;
+	}
+
+	bool IsAdmin()
+	{
+		const auto mine = badges.find(localId);
+		return localId != 0 && mine != badges.end() && (mine->second.flags & ChatBadges::kAdmin) != 0;
 	}
 
 	std::uint32_t LocalId()
@@ -533,6 +590,7 @@ namespace Online
 		if (!server && !self && Quiet().Hides(RemotePlayers::NameOf(a_line.playerId))) {
 			return;  // muted or ignored: not shown, not heard, not logged
 		}
+		typingHeard.erase(a_line.playerId);  // their line is here
 		const auto who = server ? Text::Get("online.server") : NameOf(a_line.playerId);
 		// "/me waves" from any player is shown as what they did: "* amy waves".
 		// The clan tag and title the server writes before a line show beside the name instead (ChatBadges).

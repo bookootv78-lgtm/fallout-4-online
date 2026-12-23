@@ -40,6 +40,15 @@ namespace ChatEdit
 
 	inline constexpr std::string_view REPLY = "/r ";  // what Tab on an empty line types
 
+	// Whether a line being typed is talk the others will read: something typed, and not a command for the game ("/w
+	// amy ...", "/chat ...") or the server ("!daily"). "/me" and the channels' "/p" are talk too, but say nothing here:
+	// who is typing is only said of plain lines.
+	[[nodiscard]] inline bool IsTalk(std::string_view a_text)
+	{
+		const auto first = a_text.find_first_not_of(' ');
+		return first != std::string_view::npos && a_text[first] != '/' && a_text[first] != '!';
+	}
+
 	struct State
 	{
 		std::string              text;

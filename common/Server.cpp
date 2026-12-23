@@ -30,6 +30,7 @@
 #include "ChatBadges.h"
 #include "ChatChannels.h"
 #include "ChatEvents.h"
+#include "ChatModeration.h"
 #include "PartyInvite.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
@@ -405,6 +406,12 @@ namespace
 		bool                           muted = false;
 		bool                           lfg = false;  // Fallout 4 Online: looking for a group (!lfg), shown beside their name
 		Clock::time_point              downSaidAt{};  // Fallout 4 Online: when chat was last told they went down (ChatEvents)
+		// Fallout 4 Online (common/ChatModeration.h): when an admin's timed mute ends (none: no end, or not muted), when
+		// they were last told they are muted, when they last reported someone, and when their typing was last passed on.
+		std::optional<Clock::time_point> mutedUntil;
+		Clock::time_point                mutedToldAt{};
+		Clock::time_point                reportedAt{};
+		Clock::time_point                typingAt{};
 		Protocol::PlayerBadges         badgesSent;  // what the others were last told shows beside their name (tickBadges); nothing until told
 		Clock::time_point              shieldToldAt{};  // a hit on a shielded player was refused and they were told (OnlineExtras::Shield)
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
@@ -1513,6 +1520,8 @@ void Server::Run()
 	// is said at the first look after a start.
 	std::array<std::uint64_t, OnlineExtras::STAT_NAMES.size()> boardLeaders{};
 	bool                                                       boardLeadersKnown = false;
+	// Fallout 4 Online: players' reports of each other, for the admins (common/ChatModeration.h). This run's only.
+	ChatModeration::Reports reports;
 	// The season on at the last look (none: not looked yet).
 	std::optional<const OnlineSocial::Season*> seasonSeen;
 	// The host's game has said what settlements it owns at least once: one more after that is a settlement taken.
@@ -6016,15 +6025,33 @@ void Server::Run()
 	const auto chatCaller = [&](const Player& a_player) {
 		return ChatCommands::Caller{ a_player.id, a_player.helloId, a_player.name, a_player.admin };
 	};
+	// Fallout 4 Online: a player is typing a line for everyone: the others' chat boxes say so. Passed on now and then,
+	// never for a muted player.
+	const auto handleTyping = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		const auto now = Clock::now();
+		if (!a_player.welcomed || a_player.muted || !Protocol::DecodeChatWho(a_data) || now - a_player.typingAt < ChatModeration::TYPING_EVERY) {
+			return;
+		}
+		a_player.typingAt = now;
+		broadcast(Protocol::Encode(Protocol::ChatWho{ a_player.id }, Protocol::MessageType::kChatTypingRelay), false, a_player.key);
+	};
 	const auto handleChat = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!a_player.welcomed) {
 			return;
 		}
 		auto line = Protocol::DecodeChatLine(a_data);
-		if (!line || a_player.muted) {
+		if (!line) {
 			return;
 		}
 		const auto now = Clock::now();
+		if (a_player.muted) {
+			// Nothing of theirs is read; they are told so, now and then, so they don't talk to nobody.
+			if (now - a_player.mutedToldAt >= ChatModeration::MUTED_TOLD_EVERY) {
+				a_player.mutedToldAt = now;
+				serverLine(a_player.id, ChatModeration::StillMuted(a_player.mutedUntil ? std::optional{ std::chrono::duration_cast<std::chrono::seconds>(*a_player.mutedUntil - now).count() } : std::nullopt));
+			}
+			return;
+		}
 		std::erase_if(a_player.chatTimes, [&](Clock::time_point a_at) { return now - a_at >= Protocol::CHAT_WINDOW; });
 		if (a_player.chatTimes.size() >= Protocol::CHAT_BURST) {
 			return;  // too many lines too fast: this one is dropped
@@ -6434,6 +6461,15 @@ void Server::Run()
 		extrasSecond = a_now;
 		const auto wall = wallNow();
 		sendServerLines(serverEvents.Tick(wall, [&](std::uint64_t a_identity, const std::string& a_name) { leaderboard.EventWin(a_identity, a_name); }));
+		// A timed mute that ran out.
+		for (auto& [key, player] : players) {
+			if (player.muted && player.mutedUntil && a_now >= *player.mutedUntil) {
+				player.muted = false;
+				player.mutedUntil.reset();
+				log(std::format("server: player {}'s mute ran out", player.id));
+				serverLine(player.id, std::string{ ChatModeration::UNMUTED });
+			}
+		}
 		// The leaderboard's first places: a new name at the top of a list is news.
 		for (std::size_t i = 0; i < OnlineExtras::STAT_NAMES.size(); ++i) {
 			const auto top = leaderboard.Top(OnlineExtras::STAT_NAMES[i].second, 1);
@@ -6532,27 +6568,88 @@ void Server::Run()
 		return { { a_caller.id, "You are an admin now, on this PC from now on. !help lists your commands." } };
 	});
 	const auto adminOnPlayer = [&](std::string_view a_what, const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
-		const auto id = OnlineServer::Number(a_args);
+		const auto about = ChatModeration::ParseAbout(a_args);
+		const auto id = about ? std::optional{ about->player } : std::nullopt;
 		const auto target = id ? playerById(*id) : nullptr;
 		if (!target || !target->welcomed || target->kicked) {
 			return { { a_caller.id, "No such player (!players lists their numbers)." } };
 		}
-		if (target->admin && a_what != "unmute") {
+		if (target->admin && a_what != "unmute" && a_what != "del") {
 			return { { a_caller.id, "That player is an admin." } };
 		}
 		const auto name = OnlineServer::CleanName(target->name);
-		if (a_what == "mute" || a_what == "unmute") {
-			target->muted = a_what == "mute";
-			log(std::format("server: player {} {} by an admin (player {})", target->id, target->muted ? "muted" : "unmuted", a_caller.id));
-			return { { a_caller.id, std::format("{} {}.", name, target->muted ? "is muted" : "can chat again") } };
+		if (a_what == "mute") {
+			// "!mute 3" until an admin ends it, "!mute 3 10" for ten minutes.
+			const auto minutes = ChatModeration::MuteMinutes(about->rest);
+			if (!minutes) {
+				return { { a_caller.id, std::format("!mute <n> <minutes>: 1 to {} minutes, or none for a mute until !unmute.", ChatModeration::MAX_MUTE_MINUTES) } };
+			}
+			target->muted = true;
+			target->mutedUntil = *minutes != 0 ? std::optional{ Clock::now() + std::chrono::minutes(*minutes) } : std::nullopt;
+			target->mutedToldAt = Clock::now();
+			log(std::format("server: player {} muted by an admin (player {}){}", target->id, a_caller.id, *minutes != 0 ? std::format(" for {} min", *minutes) : std::string{}));
+			return { { a_caller.id, ChatModeration::MutedFor(name, *minutes) }, { target->id, ChatModeration::YouAreMuted(*minutes) } };
+		}
+		if (a_what == "unmute") {
+			const bool was = target->muted;
+			target->muted = false;
+			target->mutedUntil.reset();
+			log(std::format("server: player {} unmuted by an admin (player {})", target->id, a_caller.id));
+			ChatCommands::Replies out{ { a_caller.id, std::format("{} can chat again.", name) } };
+			if (was) {
+				out.push_back({ target->id, std::string{ ChatModeration::UNMUTED } });
+			}
+			return out;
+		}
+		if (a_what == "del") {
+			// Their lines go out of everyone's chat box (their own too).
+			broadcast(Protocol::Encode(Protocol::ChatWho{ target->id }, Protocol::MessageType::kChatRemove), true, 0);
+			log(std::format("server: an admin (player {}) took player {}'s lines out of chat", a_caller.id, target->id));
+			return { { a_caller.id, std::format("{}'s lines are gone from everyone's chat.", name) } };
 		}
 		log(std::format("server: admin player {} asks to {} player {}", a_caller.id, a_what, target->id));
 		Console(std::format("{} {}", a_what, target->id));
 		return { { a_caller.id, std::format("{} {}.", name, a_what == "ban" ? "is banned" : "is kicked") } };
 	};
-	for (const std::string_view what : { "kick", "ban", "mute", "unmute" }) {
-		chatCommands.Add(what, std::format("!{} <n>", what), [&, what](const ChatCommands::Caller& a_caller, std::string_view a_args) { return adminOnPlayer(what, a_caller, a_args); }, true);
+	for (const std::string_view what : { "kick", "ban", "mute", "unmute", "del" }) {
+		chatCommands.Add(what, what == "mute" ? std::string{ "!mute <n> <minutes> (no minutes: until !unmute)" } : what == "del" ? std::string{ "!del <n> (take their lines out of everyone's chat)" } : std::format("!{} <n>", what),
+			[&, what](const ChatCommands::Caller& a_caller, std::string_view a_args) { return adminOnPlayer(what, a_caller, a_args); }, true);
 	}
+	// Fallout 4 Online: a player tells the admins of another (common/ChatModeration.h): the admins here now read it
+	// at once, and !reports lists this run's.
+	chatCommands.Add("report", "!report <n> <why> (tell the admins about a player)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
+		const auto about = ChatModeration::ParseAbout(a_args);
+		const auto target = about ? playerById(about->player) : nullptr;
+		const auto caller = playerById(a_caller.id);
+		if (!target || !target->welcomed || !caller) {
+			return { { a_caller.id, "!report <n> <why>: no such player (!players lists their numbers)." } };
+		}
+		if (target->id == a_caller.id) {
+			return { { a_caller.id, "[Report] That's you." } };
+		}
+		const auto now = Clock::now();
+		if (caller->reportedAt != Clock::time_point{} && now - caller->reportedAt < ChatModeration::REPORT_EVERY) {
+			return { { a_caller.id, "[Report] One report a minute: the admins have your last one." } };
+		}
+		caller->reportedAt = now;
+		ChatModeration::Report report{ a_caller.id, target->id, OnlineServer::CleanName(a_caller.name), OnlineServer::CleanName(target->name), std::string{ about->rest.substr(0, ChatModeration::MAX_REASON) } };
+		log(std::format("server: player {} reported player {}", a_caller.id, target->id));
+		ChatCommands::Replies out{ { a_caller.id, std::format("[Report] The admins are told about {}. /mute {} hides their chat from you now.", report.aboutName, report.aboutName) } };
+		for (const auto& [key, player] : players) {
+			if (player.welcomed && player.admin && player.id != a_caller.id) {
+				out.push_back({ player.id, ChatModeration::ReportLine(report) });
+			}
+		}
+		reports.Add(std::move(report));
+		return out;
+	});
+	chatCommands.Add("reports", "!reports (players' reports since the server started)", [&](const ChatCommands::Caller& a_caller, std::string_view) -> ChatCommands::Replies {
+		ChatCommands::Replies out;
+		for (auto& line : reports.Lines()) {
+			out.push_back({ a_caller.id, std::move(line) });
+		}
+		return out;
+	}, true);
 	if (options.pvp) {
 		chatCommands.Add("pvp", "!pvp on|off (fight other players)", [&](const ChatCommands::Caller& a_caller, std::string_view a_args) -> ChatCommands::Replies {
 			const auto now = Clock::now();
@@ -7625,6 +7722,7 @@ void Server::Run()
 		case HostAction::kUnmute:
 			if (const auto target = playerById(a_command.playerId); target && !target->local) {
 				target->muted = a_command.action == HostAction::kMute;
+				target->mutedUntil.reset();  // the host's mute has no end, and its unmute ends an admin's timed one
 				log(std::format("server: player {} {} by {}", target->id, target->muted ? "muted" : "unmuted", a_by));
 			}
 			return Protocol::HostResult::kNone;
@@ -8086,6 +8184,9 @@ void Server::Run()
 			break;
 		case MessageType::kChat:
 			handleChat(a_player, a_data);
+			break;
+		case MessageType::kChatTyping:
+			handleTyping(a_player, a_data);
 			break;
 		case MessageType::kTrade:
 			handleTrade(a_player, a_data);

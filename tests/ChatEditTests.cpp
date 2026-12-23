@@ -249,3 +249,15 @@ TEST("chat line: Tab on an empty line starts a whisper back, and the channel wor
 		CHECK(std::ranges::count(ChatEdit::COMMANDS, std::string_view{ word }) == 1);
 	}
 }
+
+TEST("chat edit: plain talk is told from a command for the game or the server")
+{
+	CHECK(ChatEdit::IsTalk("hello"));
+	CHECK(ChatEdit::IsTalk("  hello"));
+	CHECK(ChatEdit::IsTalk("1/2"));
+	CHECK(!ChatEdit::IsTalk(""));
+	CHECK(!ChatEdit::IsTalk("   "));
+	CHECK(!ChatEdit::IsTalk("/w amy psst"));
+	CHECK(!ChatEdit::IsTalk("!daily"));
+	CHECK(!ChatEdit::IsTalk(" /chat hide"));
+}

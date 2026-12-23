@@ -471,6 +471,12 @@ namespace ChatHud
 		case ChatHudRules::Click::kBlockTrades:
 			Online::BlockTrades(hit.player);
 			break;
+		case ChatHudRules::Click::kReport:
+			Online::SendChat(std::format("!report {}", hit.player));
+			break;
+		case ChatHudRules::Click::kDelete:
+			Online::SendChat(std::format("!del {}", hit.player));
+			break;
 		case ChatHudRules::Click::kClose:
 			break;
 		case ChatHudRules::Click::kTab:
@@ -604,6 +610,7 @@ namespace ChatHud
 			scene.busy = OpenMenus::AnyOpen({ OpenMenus::Menu::kDialogue, OpenMenus::Menu::kVats, OpenMenus::Menu::kFader });
 			scene.hidden = hidden;
 			scene.tab = tab.load();
+			scene.typingNow = Online::TypingNow();
 			// The one-time tip, a few seconds into the first session the box shows in.
 			if (!joinedAt) {
 				joinedAt = now;
@@ -624,7 +631,7 @@ namespace ChatHud
 			std::optional<ChatHudRules::Ask> over;
 			const auto                       chatKey = UiKeyNames::Display(settings.keyChat);
 			if (const auto open = menu.load(); open == Menu::kName && typed) {
-				over = ChatHudRules::MenuAsk(Online::PlayerName(menuPlayer), menuPlayer);
+				over = ChatHudRules::MenuAsk(Online::PlayerName(menuPlayer), menuPlayer, Online::IsAdmin());
 			} else if (open == Menu::kQuick && typed) {
 				over = ChatHudRules::QuickAsk();
 			} else if (const auto inviter = Online::Invited(); inviter && !asked) {

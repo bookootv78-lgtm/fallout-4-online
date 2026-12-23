@@ -603,6 +603,9 @@ namespace FormTranslate
 		case MessageType::kChatRelay:
 		case MessageType::kChatTagged:
 		case MessageType::kPlayerBadges:
+		case MessageType::kChatTyping:
+		case MessageType::kChatTypingRelay:
+		case MessageType::kChatRemove:
 		case MessageType::kPartyMembers:  // Fallout 4 Online: player ids only
 		case MessageType::kDailyReward:   // Fallout 4 Online: caps only
 		case MessageType::kStarterPack:

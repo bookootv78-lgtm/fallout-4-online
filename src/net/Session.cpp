@@ -1093,6 +1093,16 @@ namespace Session
 					Online::ApplyChat(*msg);
 				}
 				break;
+			case MessageType::kChatTypingRelay:  // Fallout 4 Online: another player is typing a line
+				if (const auto msg = Protocol::DecodeChatWho(a_data)) {
+					Online::ApplyTyping(*msg);
+				}
+				break;
+			case MessageType::kChatRemove:  // Fallout 4 Online: an admin took a player's lines out of chat
+				if (const auto msg = Protocol::DecodeChatWho(a_data)) {
+					Online::ApplyRemove(*msg);
+				}
+				break;
 			case MessageType::kPlayerBadges:  // Fallout 4 Online: what shows beside a player's name in chat (common/ChatBadges.h)
 				if (const auto msg = Protocol::DecodePlayerBadges(a_data)) {
 					Online::ApplyBadges(*msg);

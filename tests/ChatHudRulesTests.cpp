@@ -164,7 +164,14 @@ TEST("chat box: a trade request shows over the talk until answered, with buttons
 	// A name's menu: five buttons, more than one row of the box holds, each with the player it is about.
 	const auto menu = ChatHudRules::MenuAsk("amy", 7);
 	CHECK(menu.text == "amy");
-	CHECK((menu.buttons == std::vector<std::string>{ "Trade", "Whisper", "Invite to party", "Mute", "Block trades", "Close" }));
+	CHECK((menu.buttons == std::vector<std::string>{ "Trade", "Whisper", "Invite to party", "Mute", "Block trades", "Report", "Close" }));
+	// An admin's menu can also take the player's lines out of everyone's chat.
+	const auto adminMenu = ChatHudRules::MenuAsk("amy", 7, true);
+	CHECK((adminMenu.buttons == std::vector<std::string>{ "Trade", "Whisper", "Invite to party", "Mute", "Block trades", "Report", "Delete lines", "Close" }));
+	CHECK(adminMenu.clicks.size() == adminMenu.buttons.size());
+	CHECK(adminMenu.clicks[5] == ChatHudRules::Click::kReport);
+	CHECK(adminMenu.clicks[6] == ChatHudRules::Click::kDelete);
+	CHECK(adminMenu.clicks[7] == ChatHudRules::Click::kClose);
 	CHECK(menu.clicks.size() == menu.buttons.size());
 	CHECK(menu.clicks[1] == ChatHudRules::Click::kWhisper);
 	// (The rows are measured without Whisper: five buttons, two rows.)
@@ -441,4 +448,26 @@ TEST("chat box: a name shows its player's level, title, tag and marks, in gold f
 	CHECK(bare->lines[0].name == "amy:");
 	CHECK(bare->lines[0].color == 0);
 	CHECK(bare->lines[1].color == ChatBadges::GOLD);
+}
+
+TEST("chat box: who is typing shows under the talk, by itself when there is no talk, and not while the talk is hidden")
+{
+	CHECK(ChatHudRules::TypingNote({}).empty());
+	CHECK(ChatHudRules::TypingNote({ "amy" }) == "amy is typing...");
+	CHECK(ChatHudRules::TypingNote({ "amy", "bob" }) == "amy and bob are typing...");
+	CHECK(ChatHudRules::TypingNote({ "amy", "bob", "carol" }) == "Several players are typing...");
+	ChatHudRules::Scene scene;
+	scene.typingNow = { "amy" };
+	const auto alone = ChatHudRules::BuildTyping({}, std::nullopt, false, {}, "Y", {}, scene);
+	REQUIRE(alone);
+	CHECK(alone->lines.empty());
+	CHECK(alone->badge == "amy is typing...");
+	const auto open = ChatHudRules::BuildTyping({ { "bob", "hi", false, 1.0, 8 } }, ChatHudRules::Typing{}, true, {}, "Y", {}, scene);
+	REQUIRE(open);
+	CHECK(open->badge == "amy is typing...");
+	scene.hidden = true;
+	CHECK(!ChatHudRules::BuildTyping({}, std::nullopt, false, {}, "Y", {}, scene));
+	scene.hidden = false;
+	scene.busy = true;
+	CHECK(!ChatHudRules::BuildTyping({}, std::nullopt, false, {}, "Y", {}, scene));
 }

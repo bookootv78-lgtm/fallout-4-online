@@ -83,7 +83,23 @@ namespace ChatHudRules
 		bool hidden = false;      // the player hid the talk (Shift + the chat key)
 		std::size_t unread = 0;   // other players' lines that came since (Unread)
 		ChatChannels::Channel tab = ChatChannels::Channel::kAll;  // the tab that is open: what shows while typing, and where a line goes
+		std::vector<std::string> typingNow;  // the other players typing a line now (their names)
 	};
+
+	// "amy is typing...", under the talk.
+	[[nodiscard]] inline std::string TypingNote(const std::vector<std::string>& a_names)
+	{
+		if (a_names.empty()) {
+			return {};
+		}
+		if (a_names.size() == 1) {
+			return ::Text::Format("chat.typing_one", { { "player", PlayersHudRules::Cut(a_names[0]) } });
+		}
+		if (a_names.size() == 2) {
+			return ::Text::Format("chat.typing_two", { { "player", PlayersHudRules::Cut(a_names[0]) }, { "other", PlayersHudRules::Cut(a_names[1]) } });
+		}
+		return ::Text::Get("chat.typing_many");
+	}
 
 	// The tabs along the top of the open box, left to right.
 	inline constexpr std::array<ChatChannels::Channel, 5> TABS{ ChatChannels::Channel::kAll, ChatChannels::Channel::kParty, ChatChannels::Channel::kClan, ChatChannels::Channel::kTrade,
@@ -239,6 +255,8 @@ namespace ChatHudRules
 		kQuick,        // a ready line ("Thanks"): which one is the target's number
 		kTab,          // a tab along the top: which one is the target's number
 		kWhisper,      // the name menu: start a whisper to that player
+		kReport,       // the name menu: tell the admins about that player
+		kDelete,       // the name menu, an admin's: take that player's lines out of everyone's chat
 	};
 
 	// A trade request that waits for our answer, shown over the talk.
@@ -256,13 +274,23 @@ namespace ChatHudRules
 	inline constexpr std::size_t QUICK_LINES = 4;
 
 	// The menu a right click on a player's name opens: over the talk, where a trade request shows.
-	[[nodiscard]] inline Ask MenuAsk(const std::string& a_name, std::uint32_t a_player)
+	// a_admin: our player is a server admin, whose menu can also take the player's lines out of everyone's chat.
+	[[nodiscard]] inline Ask MenuAsk(const std::string& a_name, std::uint32_t a_player, bool a_admin = false)
 	{
 		Ask ask;
 		ask.text = PlayersHudRules::Cut(a_name);
 		ask.buttons = { ::Text::Get("chat.menu_trade"), ::Text::Get("chat.menu_whisper"), ::Text::Get("chat.menu_invite"), ::Text::Get("chat.menu_mute"), ::Text::Get("chat.menu_block"),
 			::Text::Get("chat.menu_close") };
 		ask.clicks = { Click::kTrade, Click::kWhisper, Click::kInvite, Click::kMute, Click::kBlockTrades, Click::kClose };
+		// Report, and an admin's Delete lines, go in before Close.
+		const auto add = [&](const char* a_key, Click a_click) {
+			ask.buttons.insert(ask.buttons.end() - 1, ::Text::Get(a_key));
+			ask.clicks.insert(ask.clicks.end() - 1, a_click);
+		};
+		add("chat.menu_report", Click::kReport);
+		if (a_admin) {
+			add("chat.menu_delete", Click::kDelete);
+		}
 		ask.player = a_player;
 		return ask;
 	}
@@ -433,6 +461,8 @@ namespace ChatHudRules
 		std::string badge;
 		if (a_scene.hidden && !a_typed && a_scene.unread > 0) {
 			badge = ::Text::Format("chat.unread", { { "count", std::to_string(a_scene.unread) }, { "key", a_chatKey } });
+		} else if (!a_scene.hidden && !a_scene.busy) {
+			badge = Clean(TypingNote(a_scene.typingNow));  // in the same place under the talk: who is typing now
 		}
 		if (lines.empty() && !a_typed && a_asking.empty() && badge.empty() && !a_over) {
 			return std::nullopt;
