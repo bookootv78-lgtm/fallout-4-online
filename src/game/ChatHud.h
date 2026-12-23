@@ -24,6 +24,17 @@ namespace ChatHud
 	// blocks. True when the request was accepted: the trade's own page is to open.
 	bool Click(double a_u, double a_v);
 
+	// Main thread. The mouse button let go, with the box open: a box pressed where nothing is to click and let go in
+	// another quarter of the screen moves to that corner (kept in the ini).
+	void Release(double a_u, double a_v);
+
+	// Main thread. A line typed in chat: true for "/chat ..." (ChatSettings), which sets how the box looks.
+	bool Command(const std::string& a_line);
+
+	// Main thread. Hides the talk, or shows it again (Shift + the chat key). A trade request and the line being
+	// typed show all the same.
+	void ToggleHidden();
+
 	// Whether chat shows in the box: the HUD has not refused to draw it. Any thread.
 	[[nodiscard]] bool Working();
 }

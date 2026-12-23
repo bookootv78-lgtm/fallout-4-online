@@ -182,7 +182,7 @@ namespace Online
 
 	void SendChat(const std::string& a_text)
 	{
-		if (Extras::Command(a_text)) {
+		if (ChatHud::Command(a_text) || Extras::Command(a_text)) {
 			return;  // Fallout 4 Online 0.4.0: a /command
 		}
 		if (localId == 0) {
@@ -214,6 +214,23 @@ namespace Online
 		if (!ChatHud::Working()) {
 			Hud::Notify(line);
 		}
+	}
+
+	void Note(const std::string& a_text)
+	{
+		// In the chat box where there is one (in a session, on a HUD that draws it); else the HUD's own messages.
+		if (localId == 0 || !ChatHud::Working()) {
+			Hud::Notify(a_text);
+			return;
+		}
+		const auto who = Text::Get("chat.note");
+		chat.push_back(std::format("{}: {}", who, a_text));
+		entries.push_back({ who, a_text, true, Clock::now(), 0 });
+		while (chat.size() > CHAT_KEPT) {
+			chat.pop_front();
+			entries.pop_front();
+		}
+		++serial;
 	}
 
 	std::vector<ChatEntry> ChatEntries()

@@ -174,6 +174,17 @@ namespace Config
 		bool        tips = true;
 		// Fallout 4 Online: in a session, who is online (names and levels) in red in the HUD's top-left corner (PlayersHud).
 		bool        playersOnline = true;
+		// Fallout 4 Online: how the chat box looks (ChatHud; set in game with /chat, or dragged to a corner). Size and
+		// text: 0 small, 1 normal, 2 large. Opacity of the plate in percent. Seconds a line stays up. Corner: 0 bottom
+		// left, 1 top left, 2 top right, 3 bottom right.
+		std::uint8_t  chatSize = 1;
+		std::uint8_t  chatTextSize = 1;
+		std::uint8_t  chatOpacity = 55;
+		std::uint16_t chatSeconds = 20;
+		std::uint8_t  chatCorner = 0;
+		bool          chatHudColor = false;    // the HUD's own color in place of red
+		bool          chatTimestamps = false;
+		bool          chatCompact = false;
 		// Fallout 4 Online 0.4.0: photo mode (HUD hidden, free camera), F11 by default (it was F9, the game's own quickload,
 		// which could load a save instead).
 		std::uint32_t keyPhoto = 0x7A;

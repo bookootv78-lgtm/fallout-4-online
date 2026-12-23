@@ -13,6 +13,8 @@ namespace Online
 	// Sends a line to everyone in the session (our own comes back from the server like everyone's).
 	void SendChat(const std::string& a_text);
 	void ApplyChat(const Protocol::ChatLine& a_line);
+	// A line for our own chat box only, from the mod itself (a setting changed): never sent.
+	void Note(const std::string& a_text);
 	// The last lines, oldest first ("Name: text"), for the chat box.
 	[[nodiscard]] std::vector<std::string> RecentChat();
 	// The same lines apart, with how long ago each came, for the chat box on the HUD (ChatHud).

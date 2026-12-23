@@ -347,6 +347,25 @@ namespace Config
 				a_settings.tips = detail::ParseBool(value);
 			} else if (key == "bPlayersOnline") {
 				a_settings.playersOnline = detail::ParseBool(value);
+			} else if (key == "iChatSize" || key == "iChatTextSize" || key == "iChatCorner" || key == "iChatOpacity" || key == "iChatSeconds") {
+				// Fallout 4 Online: the chat box's look. Out of range, the nearest it can be; not a number, as it was.
+				auto&         out = key == "iChatSize" ? a_settings.chatSize : key == "iChatTextSize" ? a_settings.chatTextSize : key == "iChatCorner" ? a_settings.chatCorner : a_settings.chatOpacity;
+				const auto    most = key == "iChatCorner" ? 3U : key == "iChatOpacity" ? 100U : key == "iChatSeconds" ? 120U : 2U;
+				const auto    least = key == "iChatSeconds" ? 5U : 0U;
+				std::uint32_t parsed = key == "iChatSeconds" ? a_settings.chatSeconds : out;
+				detail::ParseInt(value, parsed);
+				parsed = std::clamp(parsed, least, most);
+				if (key == "iChatSeconds") {
+					a_settings.chatSeconds = static_cast<std::uint16_t>(parsed);
+				} else {
+					out = static_cast<std::uint8_t>(parsed);
+				}
+			} else if (key == "bChatHudColor") {
+				a_settings.chatHudColor = detail::ParseBool(value);
+			} else if (key == "bChatTimestamps") {
+				a_settings.chatTimestamps = detail::ParseBool(value);
+			} else if (key == "bChatCompact") {
+				a_settings.chatCompact = detail::ParseBool(value);
 			} else if (key == "bAutoStart") {
 				a_settings.autoStart = detail::ParseBool(value);
 			} else if (key == "bOnlineOnly") {
