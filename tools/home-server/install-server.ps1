@@ -66,6 +66,8 @@ $publicArgs = "--welcome-file welcome.txt --companions-file companions.txt --cha
 if ($RestartAt -ne "") { $publicArgs += " --restart-at $RestartAt" }
 if (Test-Path "$Dir\mod-rules.txt") { $publicArgs += " --mod-rules mod-rules.txt" }
 if (Test-Path "$Dir\bots.txt") { $publicArgs += " --bots-file bots.txt" }
+# The looks approved for stand-ins (README.txt): a bot player shown as a mod's character.
+if (Test-Path "$Dir\looks.txt") { $publicArgs += " --looks-file looks.txt" }
 # Fallout 4 Online extras: the leaderboard, the status file and the web port (TCP, same number: status page, crash reports).
 $extrasArgs = "--leaderboard-file leaderboard.txt --status-file status.json --web-port $Port --reports-dir crash-reports"
 $serverArgs = "--port $Port --max-players $MaxPlayers --session-file session.dat --ban-file bans.txt $Rules $publicArgs $extrasArgs $ExtraArgs".Trim()
