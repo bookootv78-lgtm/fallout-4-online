@@ -1894,6 +1894,9 @@ namespace Sim
 		case MT::kChatTagged:  // Fallout 4 Online: a chat line on a channel
 			unless(Protocol::DecodeChatTagged(a_data).has_value());
 			break;
+		case MT::kPlayerBadges:  // Fallout 4 Online: what shows beside a player's name in chat
+			unless(Protocol::DecodePlayerBadges(a_data).has_value());
+			break;
 		default:
 			unless(false);  // nothing a player's game knows
 			break;
