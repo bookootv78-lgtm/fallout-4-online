@@ -43,7 +43,7 @@ namespace ChatHudRules
 	inline constexpr double FADE = 2.0;                 // seconds a line takes to fade out at the end of its time
 	inline constexpr double SLIDE = 0.25;               // and to slide in as it comes
 	inline constexpr double SLIDE_DISTANCE = 18.0;
-	inline constexpr std::size_t COMPACT_LINES = 3;
+	inline constexpr std::size_t COMPACT_LINES = 1;         // compact: only the newest line
 	inline constexpr std::uint32_t RED = 0xFF3B3B;      // the players list's red (PlayersHud)
 
 	// Which corner of the screen the box sits in.
@@ -64,7 +64,7 @@ namespace ChatHudRules
 		std::uint16_t seconds = 20;  // how long a line stays up when nobody is typing
 		Corner        corner = Corner::kBottomLeft;
 		bool          timestamps = false;
-		bool          compact = false;  // idle: the last few lines on a faint plate
+		bool          compact = false;  // idle: only the newest line, on a faint plate
 		std::uint32_t accent = RED;     // the bar's and the names' color (the HUD's own with bChatHudColor)
 
 		bool operator==(const Look&) const = default;

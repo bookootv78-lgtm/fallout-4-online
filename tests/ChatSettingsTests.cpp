@@ -171,13 +171,14 @@ TEST("chat looks: a line stays as long as the player set, fades out at the end a
 	CHECK(!ChatHudRules::Animating({}, false));
 }
 
-TEST("chat looks: timestamps go before the name, compact keeps three lines on a faint plate, the plate is as dark as set")
+TEST("chat looks: timestamps go before the name, compact keeps one line on a faint plate, the plate is as dark as set")
 {
 	const auto talk = Talk(8);
 	CHECK(Idle(talk)->lines[0].stamp.empty());
 	const auto stamped = Idle(talk, Look{ .timestamps = true });
 	CHECK(stamped->lines[0].stamp == "14:05");
 	CHECK(stamped->lines[0].Whole() == "14:05 amy: line 2");
+	CHECK(Idle(talk, Look{ .compact = true })->lines[0].text == "line 7");  // the newest
 	CHECK(stamped->lines[0].Before() == "14:05 ");
 	const auto compact = Idle(talk, Look{ .compact = true });
 	CHECK(compact->lines.size() == ChatHudRules::COMPACT_LINES);
@@ -193,8 +194,8 @@ TEST("chat looks: timestamps go before the name, compact keeps three lines on a 
 	CHECK(Open(talk, Look{ .opacity = 0 })->plate == 0.78);   // the line being typed must read on any ground
 	CHECK(Open(talk, Look{ .opacity = 100 })->plate == 1.0);
 	// A compact box is shorter than the same lines in a whole one.
-	const std::vector<double> heights(3, 20.0);
-	CHECK(ChatHudRules::LayOut(*compact, 0, 0, heights, 0, 0).height < ChatHudRules::LayOut(*Idle(Talk(3)), 0, 0, heights, 0, 0).height);
+	const std::vector<double> heights(1, 20.0);
+	CHECK(ChatHudRules::LayOut(*compact, 0, 0, heights, 0, 0).height < ChatHudRules::LayOut(*Idle(Talk(1)), 0, 0, heights, 0, 0).height);
 	// The softer color is the same one, nearer white.
 	CHECK(ChatHudRules::Soften(0x000000) == 0x727272);
 	CHECK(ChatHudRules::Soften(0xFFFFFF) == 0xFFFFFF);
