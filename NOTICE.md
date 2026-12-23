@@ -126,3 +126,8 @@ Changed: common/Protocol.h (kChatTagged 236: a chat line on a channel, with who 
 
 New: common/ChatBadges.h (a name with its player's level, title, clan tag and marks; each name's own color; the server's tag and title taken off the talk), tests/ChatBadgesTests.cpp.
 Changed: common/Protocol.h (kPlayerBadges 237: a player's admin, wanted and looking-for-group flags with their clan tag and title), common/Server.cpp (tells every game when one changes, and a joiner of all; !lfg), common/FormTranslate.h, src/net/Session.cpp, src/game/Online.*, src/game/ChatHud.cpp, src/game/ChatHudRules.h, src/game/ChatSettings.h (/chat details, /chat tint), src/game/PlayersHud.cpp, src/game/PlayersHudRules.h, src/Config.h, src/ConfigRead.h, src/game/UiSettingsRows.h, dist/F4Multiplayer.ini, tests/ProtocolSamples.h.
+
+## Changes in Fallout 4 Online (next minor version): the world's news in chat
+
+New: common/ChatEvents.h (the kinds of news, the words a player turns each off by, the server's lines, a restart's warnings), tests/ChatEventsTests.cpp.
+Changed: common/Server.cpp (says who joined and left, a level gained, a player going down, kill counts, a new first place on the leaderboard, a season starting or ending, a settlement taken; the console's restart <minutes | off> warns of a restart), src/game/Online.cpp (leaves out the kinds its player turned off), src/game/ChatSettings.h (/chat events), src/Config.h, src/ConfigRead.h, src/game/UiSettingsRows.h, dist/F4Multiplayer.ini.
