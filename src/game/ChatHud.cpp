@@ -204,7 +204,7 @@ namespace ChatHud
 				tabWidths.push_back(block->width);
 				tabs.push_back(std::move(*block));
 			}
-			const std::vector<Click> tabClicks(tabs.size(), Click::kTab);
+			const std::vector<ChatHudRules::Click> tabClicks(tabs.size(), ChatHudRules::Click::kTab);
 			std::optional<Block> ask;
 			std::optional<Block> askHint;
 			std::vector<Block>   buttons;
