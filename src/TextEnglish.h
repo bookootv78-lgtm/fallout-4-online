@@ -710,6 +710,7 @@ namespace Text
 		{ "chat.trade_ask_hint", "Press {key} to answer" },
 		{ "chat.trade_block", "Block" },
 		{ "chat.trade_blocked", "Trade requests from {player} are blocked until you restart the game." },
+		{ "chat.box_scrolled", "Older messages - Page Down for the newest" },
 		{ "chat.box_hint_trade", "Enter sends - Esc closes - click a name to trade" },
 		{ "online.you", "You" },
 		{ "online.server", "Server" },

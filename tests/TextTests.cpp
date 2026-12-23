@@ -932,6 +932,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "chat.trade_ask_hint", { { "key", "X" } }, "Press X to answer" },
 		{ "chat.trade_block", {}, "Block" },
 		{ "chat.trade_blocked", { { "player", "X" } }, "Trade requests from X are blocked until you restart the game." },
+		{ "chat.box_scrolled", {}, "Older messages - Page Down for the newest" },
 		{ "chat.box_hint_trade", {}, "Enter sends - Esc closes - click a name to trade" },
 		{ "online.you", {}, "You" },
 		{ "online.server", {}, "Server" },

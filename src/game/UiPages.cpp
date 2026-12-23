@@ -1,6 +1,7 @@
 #include "game/UiPages.h"
 #include "game/Online.h"
 #include "game/AltStart.h"
+#include "game/ChatEdit.h"
 #include "game/ChatHud.h"
 
 #include "BugReport.h"
@@ -1109,9 +1110,36 @@ namespace UiPages
 			return inPanel && UiPanel::Quiet();
 		}
 
+		ChatEdit::State chatEdit;  // the line typed there, with its cursor, the lines sent before and the scroll
+
+		// The names Tab finishes: everyone in the session.
+		std::vector<std::string> ChatNames()
+		{
+			std::vector<std::string> names;
+			for (const auto& player : RemotePlayers::List()) {
+				names.push_back(player.name);
+			}
+			return names;
+		}
+
+		// What ChatHud draws of the line: the text either side of the cursor, and under it the commands that match
+		// what is typed so far and, near the limit, how much room is left.
+		ChatHudRules::Typing ChatTyping()
+		{
+			std::string note;
+			for (const auto& command : ChatEdit::Suggestions(chatEdit)) {
+				note += (note.empty() ? "" : "   ") + command;
+			}
+			if (const auto counter = ChatEdit::Counter(chatEdit, Protocol::MAX_CHAT_LENGTH); !counter.empty()) {
+				note += (note.empty() ? "" : "   ") + counter;
+			}
+			const auto cursor = (std::min)(chatEdit.cursor, chatEdit.text.size());
+			return { chatEdit.text.substr(0, cursor), chatEdit.text.substr(cursor), std::move(note), chatEdit.scroll };
+		}
+
 		void CloseChatBox()
 		{
-			typedChat.clear();
+			ChatEdit::Close(chatEdit);  // Esc keeps what was typed for the next time
 			typing = Typing::kNone;
 			inPanel = false;
 			UiPanel::Close();
@@ -1901,7 +1929,7 @@ namespace UiPages
 		if (!InChatBox() || typing != Typing::kChat) {
 			return;
 		}
-		auto line = std::exchange(typedChat, {});
+		auto line = ChatEdit::Send(chatEdit);
 		CloseChatBox();
 		Online::SendChat(line);
 	}
@@ -1950,6 +1978,14 @@ namespace UiPages
 		if (!inPanel || typing == Typing::kNone) {
 			return;
 		}
+		if (typing == Typing::kChat && InChatBox()) {  // Fallout 4 Online: the chat box; ChatHud draws the line (Frame)
+			if (a_key == UiKeyNames::BACKSPACE || ChatEdit::Edits(a_key)) {
+				ChatEdit::Key(chatEdit, a_key, ChatNames(), Protocol::MAX_CHAT_LENGTH, Online::ChatEntries().size());
+			} else {
+				ChatEdit::Type(chatEdit, a_character, Protocol::MAX_CHAT_LENGTH);
+			}
+			return;
+		}
 		if (typing == Typing::kChat) {  // Fallout 4 Online
 			if (a_key == UiKeyNames::BACKSPACE) {
 				if (typedChat.empty()) {
@@ -1958,9 +1994,6 @@ namespace UiPages
 				typedChat.pop_back();
 			} else if (!AddChatTyped(typedChat, a_character)) {
 				return;
-			}
-			if (InChatBox()) {
-				return;  // ChatHud draws it
 			}
 			nextPage.keepRow = true;
 			ShowChatInput();
@@ -2005,7 +2038,11 @@ namespace UiPages
 		const auto text = ReadClipboard();  // nothing of it is logged
 		if (typing == Typing::kChat) {  // Fallout 4 Online: the first line, what fits
 			for (const unsigned char c : std::string_view{ text }.substr(0, text.find_first_of("\r\n"))) {
-				AddChatTyped(typedChat, c);
+				if (InChatBox()) {
+					ChatEdit::Type(chatEdit, c, Protocol::MAX_CHAT_LENGTH);
+				} else {
+					AddChatTyped(typedChat, c);
+				}
 			}
 			if (InChatBox()) {
 				return;  // ChatHud draws it
@@ -2078,7 +2115,7 @@ namespace UiPages
 	void Frame()
 	{
 		// Fallout 4 Online: the chat box shows the line being typed while it has the keyboard, and not a frame longer.
-		ChatHud::SetTyping(InChatBox() && typing == Typing::kChat && UiPanel::Showing() ? std::optional{ typedChat } : std::nullopt);
+		ChatHud::SetTyping(InChatBox() && typing == Typing::kChat && UiPanel::Showing() ? std::optional{ ChatTyping() } : std::nullopt);
 		// The panel went (the game closed it for a load, say): the pages with it.
 		if (inPanel && !UiPanel::Showing()) {
 			REX::INFO("Menu: the panel has gone");

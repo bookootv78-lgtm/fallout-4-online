@@ -30,7 +30,7 @@ namespace ChatHud
 		std::mutex                 textLock;
 		std::optional<Panel>       latest;   // none = hidden
 		std::optional<Panel>       written;  // what the HUD shows (HUD's update only)
-		std::optional<std::string> typed;    // main thread
+		std::optional<ChatHudRules::Typing> typed;  // main thread
 		bool                       typedChanged = false;
 		std::uint32_t              builtSerial = 0;
 		Clock::time_point          built{};
@@ -316,7 +316,7 @@ namespace ChatHud
 		return false;
 	}
 
-	void SetTyping(const std::optional<std::string>& a_typed)
+	void SetTyping(const std::optional<ChatHudRules::Typing>& a_typed)
 	{
 		if (typed != a_typed) {
 			typed = a_typed;
@@ -341,7 +341,7 @@ namespace ChatHud
 				entries.push_back({ std::move(entry.who), std::move(entry.text), entry.server, entry.age, entry.player, entry.self });
 			}
 			const auto asked = Online::Asked();
-			panel = ChatHudRules::Build(entries, typed, Cursor(), asked ? Online::PlayerName(asked->second) : std::string{}, UiKeyNames::Display(Config::Get().keyChat));
+			panel = ChatHudRules::BuildTyping(entries, typed, Cursor(), asked ? Online::PlayerName(asked->second) : std::string{}, UiKeyNames::Display(Config::Get().keyChat));
 		}
 		std::scoped_lock l{ textLock };
 		latest = std::move(panel);

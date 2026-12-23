@@ -17,7 +17,7 @@ namespace Online
 		using Clock = std::chrono::steady_clock;
 		constexpr std::uint32_t CAPS = 0x0000000F;             // Caps001, Fallout4.esm
 		constexpr std::uint32_t FEATURED_ITEM_KEYWORD = 0x001B3FAC;  // bobbleheads and magazines
-		constexpr std::size_t   CHAT_KEPT = 30;
+		constexpr std::size_t   CHAT_KEPT = 60;
 		constexpr auto          COMMIT_GIVE_UP = 30s;  // a take with no word since is undone (the server's wait is 10 s)
 
 		std::uint32_t                          localId = 0;
