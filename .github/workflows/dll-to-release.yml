@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: "48424809663"
-      TAG: dll-fix-first-server-test
+      RUN_ID: "51321917295"
+      TAG: bot-ai-players-diamond-city
     steps:
       - name: Fetch the artifact
-        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-fix-first-server-test -D out && ls -la out
+        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-feature-ai-players-diamond-city -D out && ls -la out
       - name: Draft release with the plugin
         run: |
           gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y 2>/dev/null || true
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Plugin build $TAG" --notes "Build run $RUN_ID" \
-            $(find out -name F4Multiplayer.dll -o -name F4Multiplayer.pdb -o -name F4MPServer.exe -o -name tests.log)
+            $(find out -name F4Multiplayer.dll -o -name F4Multiplayer.pdb -o -name F4MPServer.exe -o -name F4MPBot.exe -o -name tests.log)
