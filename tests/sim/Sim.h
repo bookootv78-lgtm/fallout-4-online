@@ -1891,6 +1891,9 @@ namespace Sim
 		case MT::kBenchNumbers:  // the host's game left: its settlements' figures are forgotten
 			unless(Protocol::DecodeBenchNumbers(a_data).has_value());
 			break;
+		case MT::kChatTagged:  // Fallout 4 Online: a chat line on a channel
+			unless(Protocol::DecodeChatTagged(a_data).has_value());
+			break;
 		default:
 			unless(false);  // nothing a player's game knows
 			break;
