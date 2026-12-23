@@ -90,6 +90,13 @@ TEST("chat social: a /me line is shown as what the player did, and the server's 
 {
 	CHECK(ChatSocial::ActionOf("/me waves") == std::optional<std::string>{ "waves" });
 	CHECK(ChatSocial::ActionOf("/ME  dances a jig ") == std::optional<std::string>{ "dances a jig" });
+	// As the server passes it on, with the speaker's clan tag and title before it.
+	CHECK(ChatSocial::ActionOf("[Veteran] /me waves") == std::optional<std::string>{ "waves" });
+	CHECK(ChatSocial::ActionOf("[Vault] [Veteran] /me waves") == std::optional<std::string>{ "waves" });
+	CHECK(ChatSocial::ActionOf(OnlineSocial::WithTitle("Vault", OnlineSocial::WithTitle("Legend", "/me bows"))) == std::optional<std::string>{ "bows" });
+	CHECK(!ChatSocial::ActionOf("[a] [b] [c] /me waves"));
+	CHECK(!ChatSocial::ActionOf("[Veteran] hello /me waves"));
+	CHECK(!ChatSocial::ActionOf("[unclosed /me waves"));
 	for (const auto line : { "/me", "/me ", "/me    ", "waves", "/mean it", " /me waves", "" }) {
 		CHECK(!ChatSocial::ActionOf(line));
 	}

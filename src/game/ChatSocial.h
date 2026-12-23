@@ -180,9 +180,17 @@ namespace ChatSocial
 
 	// ---- /me ------------------------------------------------------------------------------------------------------
 
-	// A chat line that is an action ("/me waves"): what was done, or none for an ordinary line.
+	// A chat line that is an action ("/me waves"): what was done, or none for an ordinary line. The server puts the
+	// speaker's clan tag and title before what they typed ("[Vault] [Veteran] /me waves"): those are passed over.
 	[[nodiscard]] inline std::optional<std::string> ActionOf(std::string_view a_text)
 	{
+		for (int tags = 0; tags < 2 && a_text.starts_with('['); ++tags) {
+			const auto close = a_text.find("] ");
+			if (close == std::string_view::npos || close > 40) {
+				break;
+			}
+			a_text.remove_prefix(close + 2);
+		}
 		if (a_text.size() > 4 && (a_text.starts_with("/me ") || a_text.starts_with("/ME ") || a_text.starts_with("/Me "))) {
 			if (auto action = Trim(a_text.substr(4)); !action.empty()) {
 				return action;
