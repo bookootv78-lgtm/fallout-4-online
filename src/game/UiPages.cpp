@@ -2008,6 +2008,10 @@ namespace UiPages
 				ChatEdit::Key(chatEdit, a_key, ChatNames(), Protocol::MAX_CHAT_LENGTH, Online::ChatEntries().size());
 			} else {
 				ChatEdit::Type(chatEdit, a_character, Protocol::MAX_CHAT_LENGTH);
+				// Plain talk being typed: the others' chat boxes say so. Not a command, and not a whisper.
+				if (ChatEdit::IsTalk(chatEdit.text)) {
+					Online::Typing();
+				}
 			}
 			return;
 		}

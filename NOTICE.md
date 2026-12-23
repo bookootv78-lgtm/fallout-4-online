@@ -131,3 +131,8 @@ Changed: common/Protocol.h (kPlayerBadges 237: a player's admin, wanted and look
 
 New: common/ChatEvents.h (the kinds of news, the words a player turns each off by, the server's lines, a restart's warnings), tests/ChatEventsTests.cpp.
 Changed: common/Server.cpp (says who joined and left, a level gained, a player going down, kill counts, a new first place on the leaderboard, a season starting or ending, a settlement taken; the console's restart <minutes | off> warns of a restart), src/game/Online.cpp (leaves out the kinds its player turned off), src/game/ChatSettings.h (/chat events), src/Config.h, src/ConfigRead.h, src/game/UiSettingsRows.h, dist/F4Multiplayer.ini.
+
+## Changes in Fallout 4 Online (next minor version): keeping chat in order, and who is typing
+
+New: common/ChatModeration.h (a timed mute's minutes, a player's report to the admins, their lines), tests/ChatModerationTests.cpp.
+Changed: common/Protocol.h (kChatRemove 238: an admin took a player's lines out of chat; kChatTyping 239 and kChatTypingRelay 240: a player is typing), common/Server.cpp (!mute <n> <minutes>, a muted player is told so, !report, !reports, !del, typing passed on), common/FormTranslate.h, src/net/Session.cpp, src/game/Online.*, src/game/ChatHud.cpp, src/game/ChatHudRules.h (Report and an admin's Delete lines in a name's menu; who is typing under the talk), src/game/ChatEdit.h, src/game/UiPages.cpp, tests/ProtocolSamples.h, tests/sim/Sim.h.
