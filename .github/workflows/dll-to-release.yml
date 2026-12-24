@@ -15,8 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: "51432941020"
-      TAG: dll-chat-ai-8c8db9c
+      RUN_ID: "51466475433"
+      TAG: dll-chat-ai-76f5f37
     steps:
       - name: Fetch the artifact
         run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n build-test-chat-with-ai -D out && ls -la out
