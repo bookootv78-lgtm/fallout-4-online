@@ -148,3 +148,23 @@ TEST("bot social: no two of five bot players answer at the same moment")
 	}
 	CHECK(turns.size() == 5);
 }
+
+TEST("bot social: a line is owed to the text chat while anyone who wrote there lately is too far to hear")
+{
+	BotSocial::ChatWriters writers;
+	const auto             now = BotSocial::Clock::now();
+	const std::set<std::uint32_t> near{ 2, 3 };  // the bot players beside us
+	const auto hears = [&](const std::uint32_t a_player) { return near.contains(a_player); };
+	CHECK(!writers.OwedInChat(now, hears));  // nobody wrote
+	writers.Wrote(7, now);                   // a player across the map says hi
+	CHECK(writers.OwedInChat(now + 1s, hears));
+	writers.Wrote(2, now + 9s);              // a bot player beside us answers: the player far away is still owed
+	CHECK(writers.OwedInChat(now + 10s, hears));
+	CHECK(writers.OwedInChat(now + 89s, hears));
+	CHECK(!writers.OwedInChat(now + 91s, hears));  // long ago: no more
+	writers.Wrote(3, now + 100s);            // only someone near wrote: aloud is enough
+	CHECK(!writers.OwedInChat(now + 101s, hears));
+	writers.Wrote(7, now + 102s);
+	writers.Left(7);                         // who asked left
+	CHECK(!writers.OwedInChat(now + 103s, hears));
+}

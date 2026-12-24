@@ -246,4 +246,23 @@ namespace BotSocial
 		const float dx = a_speaker.x - a_other.x, dy = a_speaker.y - a_other.y, dz = a_speaker.z - a_other.z;
 		return dx * dx + dy * dy + dz * dz <= EARSHOT * EARSHOT;
 	}
+
+	// Who wrote in the text chat lately. A line said aloud is owed to the text chat as well while ANY of them is too far
+	// to hear it: not only whoever wrote last (a bot player standing beside us that answered in between is near, and
+	// the player across the map who asked would then read nothing of what comes after).
+	struct ChatWriters
+	{
+		std::map<std::uint32_t, Clock::time_point> wrote;  // when each player last wrote in the text chat
+
+		void Wrote(std::uint32_t a_player, Clock::time_point a_now) { wrote[a_player] = a_now; }
+		void Left(std::uint32_t a_player) { wrote.erase(a_player); }
+
+		// a_hears(player): whether that player is near enough to hear us (false for one we know no place of).
+		template <class Hears>
+		[[nodiscard]] bool OwedInChat(Clock::time_point a_now, Hears&& a_hears)
+		{
+			std::erase_if(wrote, [&](const auto& a_entry) { return a_now - a_entry.second >= CHAT_OWED_FOR; });
+			return std::ranges::any_of(wrote, [&](const auto& a_entry) { return !a_hears(a_entry.first); });
+		}
+	};
 }

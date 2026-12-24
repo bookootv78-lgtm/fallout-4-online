@@ -181,8 +181,7 @@ int main(int argc, char* argv[])
 	bool          chatAnswers = true;  // --chat-answers 0: --social says nothing of its own in the text chat
 	int           answerIfSilent = 8;  // --answer-if-silent: seconds; with --chat-answers 0, the bot's own answer when nobody spoke for it
 	BotSocial::Silence silence;
-	std::uint32_t lastChatFrom = 0;    // who wrote in the text chat last (not us, not the server)
-	std::chrono::steady_clock::time_point lastChatAt{};
+	BotSocial::ChatWriters chatWriters;  // who wrote in the text chat lately (not us, not the server)
 	std::string   opinionsFile;        // --opinions-file: who the bot dislikes
 	std::vector<std::string> friends;  // --friends: the other bots, asked into a party
 	Protocol::PlayerHit hitPlayer;    // tell this player an NPC hit them (playerId 0 = none)
@@ -629,8 +628,7 @@ int main(int argc, char* argv[])
 										chatWaiting.push_back(BotSocial::AnswerToInvite(opinions, *inviter));
 									}
 								} else if (msg->playerId != ourId) {
-									lastChatFrom = msg->playerId;
-									lastChatAt = std::chrono::steady_clock::now();
+									chatWriters.Wrote(msg->playerId, std::chrono::steady_clock::now());
 									silence.Heard(msg->playerId);
 									const auto heardAt = std::chrono::steady_clock::now();
 									auto answer = !chatAnswers && (answerIfSilent == 0 || linesFile.empty()) ? std::nullopt : chat.Answer(msg->playerId, fromName, msg->text, ourId, heardAt, [&] {
@@ -845,6 +843,7 @@ int main(int argc, char* argv[])
 							heardEvent("leave", msg->playerId, names.contains(msg->playerId) ? names[msg->playerId] : std::string{});
 							names.erase(msg->playerId);
 							heard.erase(msg->playerId);
+							chatWriters.Left(msg->playerId);
 							if (followId == msg->playerId) {
 								followId = 0;
 								std::cout << "follow: they left; waiting here" << std::endl;
@@ -1046,11 +1045,13 @@ int main(int argc, char* argv[])
 					const auto& them = a_entry.second;
 					return a_entry.first != ourId && BotSocial::Hears(here, { them.cell, them.worldspace, them.x, them.y, them.z });
 				});
-				// Whoever wrote in the text chat last, a short while ago, and is too far to hear: the answer is owed there
-				// too (near enough counts the other bot players; a player across the map who typed "hi" heard nothing).
-				const auto asker = heard.find(lastChatFrom);
-				const bool owedInChat = social && lastChatFrom != 0 && std::chrono::steady_clock::now() - lastChatAt < BotSocial::CHAT_OWED_FOR &&
-				                        (asker == heard.end() || !BotSocial::Hears(here, { asker->second.cell, asker->second.worldspace, asker->second.x, asker->second.y, asker->second.z }));
+				// Anyone who wrote in the text chat a short while ago and is too far to hear: the line is owed there too
+				// (near enough counts the other bot players; a player across the map who typed "hi" heard nothing). Anyone,
+				// not only who wrote last: a bot player beside us that answered in between does not hide who asked.
+				const bool owedInChat = social && chatWriters.OwedInChat(std::chrono::steady_clock::now(), [&](const std::uint32_t a_player) {
+					const auto them = heard.find(a_player);
+					return them != heard.end() && BotSocial::Hears(here, { them->second.cell, them->second.worldspace, them->second.x, them->second.y, them->second.z });
+				});
 				if (social && someoneNear && owedInChat) {
 					chatWaiting.push_back(line.text);
 					std::cout << "who asked is out of earshot: also typed '" << line.text << "'" << std::endl;
