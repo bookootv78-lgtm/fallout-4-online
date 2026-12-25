@@ -400,8 +400,10 @@ namespace Protocol
 	//   241, 242  what a player's ping means, or that it is gone (kPingWord, kPingWordOf)
 	//   243, 244  who may build at the host's settlements (kSetBuilders, kBuildRight)
 	//   245       the next free value. The type is one byte, so 255 is the last.
-	// Fallout 4 Online (this fork): 90-98 are its own (kChat 90 ... kDailyReward 98), in a gap upstream F4Multiplayer
-	// left unused. They moved from 84/85 and 203-209 (0.32.0), then from 236-245 (0.37.0), each time upstream reached them.
+	// Fallout 4 Online (this fork): its own types sit in gaps upstream F4Multiplayer left unused. Client -> server 90-92
+	// (kChat 90, kTrade 91, kReportPartyStage 92); server -> client, which must be kWelcome (101) or above, 143, 144 and
+	// 147-150 (kChatRelay 143, kTradeUpdate 144, kStarterPack 147, kPartyStage 148, kPartyMembers 149, kDailyReward 150).
+	// They moved from 84/85 and 203-209 (0.32.0), then from 236-245 (0.37.0), each time upstream reached them.
 	// Check this list against upstream's after every upstream merge.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
@@ -545,13 +547,13 @@ namespace Protocol
 		kRemoved = 154,           // the host removed you (kicked or banned); the connection closes after it
 		kHostInfo = 155,          // to the host's own game: the session's lock, password and ban list (HostInfo)
 		kPinged = 156,            // another player pinged something
-		kChatRelay = 93,          // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
-		kTradeUpdate = 94,        // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
-		kStarterPack = 95,        // Fallout 4 Online: the starter pack the server gave our character, its own (StarterPack; common/ServerCharacters.h)
+		kChatRelay = 143,          // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
+		kTradeUpdate = 144,        // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
+		kStarterPack = 147,        // Fallout 4 Online: the starter pack the server gave our character, its own (StarterPack; common/ServerCharacters.h)
 		kReportPartyStage = 92,   // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
-		kPartyStage = 96,         // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
-		kPartyMembers = 97,       // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
-		kDailyReward = 98,        // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
+		kPartyStage = 148,         // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
+		kPartyMembers = 149,       // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
+		kDailyReward = 150,        // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills

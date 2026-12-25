@@ -363,7 +363,8 @@ TEST("session rules: bCreatureKillMoves is the host's rule, on unless the ini sa
 	CHECK(HostRules::Describe(rules).find("creatureKillMoves=false") != std::string::npos);
 	CHECK(!rules.creatureKillMoves);
 	rules.creatureKillMoves = true;
-	CHECK(rules == Protocol::SessionRules{});
+	// Fallout 4 Online: the ini's own defaults differ from the protocol's (bleed out 30 s, group difficulty 25%).
+	CHECK(rules == HostRules::FromSettings(Config::Settings{}));
 }
 
 TEST("session rules: per-player loot is told to a joiner after the rules for being down, revive off or not")
