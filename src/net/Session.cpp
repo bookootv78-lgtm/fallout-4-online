@@ -39,11 +39,14 @@
 #include "CallGuardSetup.h"
 #include "CrashWatch.h"
 #include "game/Compass.h"
+#include "game/CreatureKills.h"
+#include "game/GrabSync.h"
 #include "game/KillMoveSync.h"
 #include "game/SyncAnimProbe.h"
 #include "game/ExitInventory.h"
 #include "game/FadeWatch.h"
 #include "game/FrameLoans.h"
+#include "game/GameClock.h"
 #include "game/LinkOutbox.h"
 #include "game/MenuBadges.h"
 #include "game/FriendMap.h"
@@ -53,6 +56,9 @@
 #include "game/Extras.h"
 #include "game/Karma.h"
 #include "game/SettlementAttacks.h"
+#include "game/SettlementGoals.h"
+#include "game/RadioTogether.h"
+#include "game/RealHits.h"
 #include "game/RealTime.h"
 #include "game/Conversations.h"
 #include "game/CopyWatch.h"
@@ -100,6 +106,7 @@
 #include "game/Spawns.h"
 #include "game/Storage.h"
 #include "game/Story.h"
+#include "game/StoryShare.h"
 #include "game/TerminalSync.h"
 #include "game/Traps.h"
 #include "game/UiKeyNames.h"
@@ -107,6 +114,7 @@
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
 #include "Log.h"
+#include "net/BlastCasts.h"
 #include "net/HostStart.h"
 #include "net/Identity.h"
 #include "net/JoinPassword.h"
@@ -176,9 +184,16 @@ namespace Session
 		// host), counted so the menu sees a new one; and the host removed us, or refused us for a ban (Leave after the poll).
 		std::optional<Protocol::HostInfo> hostInfo;
 		std::uint32_t                     hostInfoSerial = 0;
+		// The host's game: whom the host chose to build, by player id, of those here (kBuildRight), and a count of the changes.
+		std::map<std::uint32_t, bool>     buildersHere;
+		std::uint32_t                     buildersSerial = 0;
 		std::set<std::uint32_t>           joinersToldOf;  // the waiting joiners (HostInfo::Waiting::id) the HUD already said so for
 		// The hello we sent the connection that is up, kept to say again with the answer to a password challenge (kChallenge).
 		Protocol::Hello                   sentHello;
+		// Our answers to the password's challenges, and whether the server proved the password back on this connection: a
+		// server that asked and didn't is not the host whose password we have, and none of its session is taken.
+		JoinProof::Joiner                 joiner;
+		bool                              unprovenAfterPoll = false;
 		// The password typed for this join by address (the menu's "Type the host's password"): kept in memory only, for the
 		// address it was typed for, never written to the ini or the log, and never our own host password. Forgotten once that
 		// server says it is wrong (net/JoinPassword.h).
@@ -188,6 +203,13 @@ namespace Session
 		std::string       lastHostError;      // what went wrong the last time (said once, not at every try)
 		// bHost is written only once hosting works, and a start leaves a marker until then (HostStart.h).
 		HostStart::Tracker hostStart;
+
+		// Who we are to a server: a number for each Steam account that plays on this PC. Without Steam there is no account to
+		// go by.
+		std::uint64_t OurIdentity()
+		{
+			return Identity::Get(steamMode ? Steam::LocalId() : 0);
+		}
 
 		std::optional<std::filesystem::path> HostMarker()
 		{
@@ -369,10 +391,20 @@ namespace Session
 		std::uint32_t hitsTaken = 0;
 		std::uint32_t hitsIgnored = 0;
 		std::uint32_t hitsUnseen = 0;      // taken though our copy of the NPC wasn't there to see (PlayerHits): the reporter was near
-		LogPace::Pace ignoredHitLog, unseenHitLog;
+		LogPace::Pace ignoredHitLog, unseenHitLog, heldHitLog;
+		BlastCasts    blastCasts;  // explosions' enchantments waiting to be cast on our player (CastBlasts)
 		std::unordered_set<std::uint32_t> farHitLogged;  // players a hit from past PlayerHits::HIT_REACH was ignored from (logged once each)
 		float         lastHitMult = 1.0f;  // how much the last hit was scaled (difficulty, VATS)
-		float         hitsDealt = 0.0f;    // the health the hits taken cost our player, all told
+		float         hitsDealt = 0.0f;    // the health the hits taken cost our player, all told (one made real: before our difficulty)
+
+		// Our copy of the NPC a hit names, if we have one.
+		RE::Actor* LocalAttacker(std::uint32_t a_attacker)
+		{
+			// A friend's spawn (made in their game at runtime) is here as our copy of it, if we placed one; so is a plugin's
+			// NPC our game has no reference of (Spawns::Absent: a random encounter's Mr Gutsy out of its holding cell).
+			const auto local = a_attacker ? NpcSync::LocalRef(a_attacker) : 0;
+			return local ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
+		}
 
 		// Our copy of the NPC that hit our stand-in, as our world has it (PlayerHits::Attacker): there to see (loaded,
 		// alive, in our cell or worldspace, within weapon range), or why not.
@@ -381,10 +413,7 @@ namespace Session
 			if (a_attacker == 0) {
 				return PlayerHits::Attacker::kUnnamed;  // an NPC of a plugin our game (or the session's table) lacks
 			}
-			// A friend's spawn (made in their game at runtime) is here as our copy of it, if we placed one; so is a plugin's
-			// NPC our game has no reference of (Spawns::Absent: a random encounter's Mr Gutsy out of its holding cell).
-			const auto local = NpcSync::LocalRef(a_attacker);
-			const auto actor = local ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
+			const auto actor = LocalAttacker(a_attacker);
 			if (!actor || !actor->Get3D()) {
 				return PlayerHits::Attacker::kNotHere;
 			}
@@ -411,36 +440,6 @@ namespace Session
 		}
 
 		// Something hit our stand-in in another player's world.
-		float GameSettingFloat(const char* a_name, float a_default)
-		{
-			const auto settings = RE::GameSettingCollection::GetSingleton();
-			const auto setting = settings ? settings->GetSetting(a_name) : nullptr;
-			return setting && setting->GetType() == RE::Setting::SETTING_TYPE::kFloat ? setting->GetFloat() : a_default;
-		}
-
-		// The hit landed on our stand-in in a friend's game, where nothing knew our difficulty or
-		// that we're in VATS. Scale it the way our own game scales damage to the player.
-		float DamageTakenMult(RE::PlayerCharacter* a_player, bool a_byPlayer)
-		{
-			static constexpr std::array<const char*, 7> DIFFICULTY{ "fDiffMultHPToPCVE", "fDiffMultHPToPCE", "fDiffMultHPToPCN", "fDiffMultHPToPCH",
-				"fDiffMultHPToPCVH", "fDiffMultHPToPCSV", "fDiffMultHPToPCTSV" };
-			float mult = 1.0f;
-			// Friendly fire is applied as the shooter's hit event gave it: that number comes before the shooter's
-			// difficulty multipliers of damage to NPCs (fDiffMultHPByPC*: on the rig, 2026-11-10, dividing them by 3
-			// for group difficulty changed a hit on a stand-in not at all), and the taker's are for NPCs' hits.
-			if (!a_byPlayer) {
-				const auto level = std::clamp(static_cast<int>(a_player->GetDifficultyLevel()), 0, static_cast<int>(DIFFICULTY.size()) - 1);
-				mult *= GameSettingFloat(DIFFICULTY[level], 1.0f);
-			}
-			const auto vats = RE::VATS::GetSingleton();
-			if (OpenMenus::Open(OpenMenus::Menu::kVats)) {
-				mult *= GameSettingFloat("fVATSPlayerMenuDamageMult", 1.0f);
-			} else if (vats && vats->mode.any(RE::VATS::VATS_MODE_ENUM::kPlayback)) {
-				mult *= GameSettingFloat("fVATSPlayerDamageMult", 0.1f);
-			}
-			return mult;
-		}
-
 		void ApplyDamageToPlayer(const Protocol::PlayerHit& a_hit)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -448,8 +447,18 @@ namespace Session
 			if (!WorldSync::InWorld() || !player || !values || !values->health || player->IsDead(false) || a_hit.damage <= 0.0f) {
 				return;
 			}
-			if (GamePaused() || Story::InOpening()) {
+			if (const bool paused = GamePaused(); paused || Story::InOpening()) {
 				++hitsIgnored;
+				// Said, paced: a game brought to Vault 111 by console is in the opening and drops every hit (three rig runs
+				// went by with no hit and no word of why, 2026-11-21).
+				if (heldHitLog.Due(Clock::now())) {
+					REX::INFO("Session: a hit by {:08X} on our stand-in in player {}'s game ignored: {} ({} such since the last line)", a_hit.attacker, a_hit.playerId,
+						paused ? "our game is paused (a menu)" : "we are in the game's opening (Vault 111 before Out of Time)", heldHitLog.Since());
+				}
+				return;
+			}
+			// The creature's kill move plays on our player: that is the blow (KillPairs.h).
+			if (!a_hit.byPlayer && GrabSync::LeavesOut(a_hit.attacker)) {
 				return;
 			}
 			// The NPC that hit our stand-in there may not be here to see: dead here (the session had it dead, the host's
@@ -463,7 +472,8 @@ namespace Session
 				facts.reporterApart = reporter->GetDistance(player->data.location);
 			}
 			const auto now = Clock::now();
-			switch (PlayerHits::Judge(facts)) {
+			const auto verdict = PlayerHits::Judge(facts);
+			switch (verdict) {
 			case PlayerHits::Verdict::kFarOff:
 				++hitsIgnored;
 				if (farHitLogged.insert(a_hit.playerId).second) {
@@ -491,12 +501,44 @@ namespace Session
 				break;
 			}
 			++hitsTaken;
-			lastHitMult = DamageTakenMult(player, a_hit.byPlayer);
+			// An NPC's hit with its copy here to strike with is made a real hit on our player (RealHits): our perks,
+			// armor, limbs and stagger apply, and the engine scales it by our difficulty and VATS itself.
+			if (PlayerHits::MakeReal(verdict, a_hit.byPlayer, a_hit.kind)) {
+				if (const auto health = RealHits::Strike(player, LocalAttacker(a_hit.attacker), a_hit)) {
+					lastHitMult = 1.0f;
+					hitsDealt += *health;  // before our difficulty, which the engine applies as the hit lands
+					// An explosion that went off there alone: its own enchantment is cast in a moment (CastBlasts).
+					if (a_hit.kind == Protocol::HitKind::kExplosion && RealHits::BlastHasEffect(a_hit.explosion)) {
+						blastCasts.Hear({ a_hit.playerId, a_hit.blast, a_hit.explosion, a_hit.attacker }, GameClock::Now());
+					}
+					return;
+				}
+			}
+			lastHitMult = RealHits::TakenMult(player, a_hit.byPlayer);
 			const float damage = (std::min)(a_hit.damage * lastHitMult, 1000.0f);
 			static_cast<RE::ActorValueOwner&>(*player).ModActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, *values->health, -damage);
 			hitsDealt += damage;
 			REX::DEBUG("Session: a hit by {:08X} from player {} taken ({}; damage {:.1f} x {:.2f} = {:.1f})", a_hit.attacker, a_hit.playerId, PlayerHits::Name(facts.attacker), a_hit.damage,
 				lastHitMult, damage);
+		}
+
+		// The enchantments of explosions that went off in a friend's game alone and struck our stand-in there, cast on our
+		// player once each, when none like it is about here (BlastCasts). Every frame.
+		void CastBlasts()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!WorldSync::InWorld() || !player || player->IsDead(false) || Story::InOpening()) {
+				blastCasts.Clear();
+				return;
+			}
+			for (const auto& cast : blastCasts.Late(GameClock::Now(), WeaponFire::ExplosionHere)) {
+				REX::WARN("Session: an explosion {:08X} is here after we cast the one player {}'s game kept: if it is our copy of it, its effect came twice", cast.base, cast.reporter);
+			}
+			for (const auto& cast : blastCasts.Due(GameClock::Now(), WeaponFire::ExplosionHere)) {
+				if (AttackerState(player, cast.attacker) == PlayerHits::Attacker::kHere) {
+					RealHits::CastBlast(player, LocalAttacker(cast.attacker), cast.base);
+				}
+			}
 		}
 
 		// What the HUD says of our mods compared with the host's (ModDiff::Tracker decides when): the plugins only one of us
@@ -590,6 +632,7 @@ namespace Session
 				if (result.kind == FormTranslate::Result::Kind::kDropped) {
 					Storage::Unsent(a_packet);  // a move of ours at a friend's storage that can't go is undone
 					WorldSync::Unsent(a_packet);  // ...and one at a container a player built
+					WorkshopSync::Unsent(a_packet, result.unmapped.empty() ? 0 : result.unmapped.front());  // ...and a request of the host is answered here
 					return;
 				}
 				WorldSync::Sent(a_packet);
@@ -628,6 +671,10 @@ namespace Session
 			}
 			return joinPassword.For(serverAddress);
 		}
+
+		// Whether the server's welcome or wait may be taken. A password typed for a join by address has to be proved by that
+		// server; our own server never asks us, and a Steam friend's session may have none.
+		bool MayEnter() { return joiner.MayEnter(!hostedServer && client == &udpClient && !joinPassword.For(serverAddress).empty()); }
 
 		void HandlePacket(std::span<const std::uint8_t> a_data);
 
@@ -678,6 +725,10 @@ namespace Session
 				if (welcomed) {
 					break;  // one welcome per connection: a second would reset the world counters mid-session
 				}
+				if (!MayEnter()) {
+					unprovenAfterPoll = true;  // it never proved the password we answered with, or typed
+					break;
+				}
 				if (const auto msg = Protocol::DecodeWelcome(a_data)) {
 					if (SessionSteps::OnWelcome(binding, WorldSync::Loot(), hostedServer != nullptr, *msg) == CharacterBinding::Step::kLeave) {
 						leaveAfterPoll = true;  // nothing more of this connection is taken (see Frame)
@@ -705,7 +756,9 @@ namespace Session
 					Party::SetLocalPlayer(localId);
 					Online::SetLocalPlayer(localId);  // Fallout 4 Online
 					RadiantSync::SetLocalPlayer(localId);
+					StoryShare::SetLocalPlayer(localId);
 					EncounterRuns::SetLocalPlayer(localId);
+					Spawns::OnWelcome();  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
 					AltStart::OnWelcome(msg->hostId);  // Fallout 4 Online: a new character goes to the host
 					NoTravel::OnWelcome(msg->hostId == 0 && hostedServer == nullptr);  // Fallout 4 Online: no fast travel on a dedicated server
@@ -715,7 +768,7 @@ namespace Session
 					Story::SetShared(msg->sharedStory);
 					RadiantSync::OnWelcome(msg->sessionId);  // after the story's sharing: the runs this world shared in the session
 					HostRules::Set(msg->rules, msg->sessionId);
-					WorkshopSync::OnWelcome(msg->hostId);  // whose game the shared workshop asks (none on a dedicated server)
+					WorkshopSync::OnWelcome(msg->hostId, msg->playerId, !empty.world);  // whose game the shared workshop asks (none on a dedicated server)
 					RollHook::OnWelcome(msg->sessionId, msg->rules.npcLevel);  // its level follows (kSessionWorld)
 					Storage::OnWelcome(msg->rules.sharedStorage, hostedServer != nullptr, msg->sessionId);
 					SettlementAttacks::OnWelcome(hostedServer != nullptr);
@@ -791,9 +844,9 @@ namespace Session
 				break;
 			case MessageType::kChallenge:
 				// The server wants the password proved: our hello again, with the answer in it (the password never leaves).
+				// The answer is tied to this connection, and the server must prove the password back (kPasswordProof).
 				if (const auto msg = Protocol::DecodeChallenge(a_data); msg && !welcomed) {
-					const auto key = JoinProof::DeriveKey(AnswerPassword(), msg->salt);
-					const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt;
+					const auto answer = joiner.Answer(AnswerPassword(), msg->salt, msg->nonce, client->ChannelBinding());
 					if (answer) {
 						auto hello = sentHello;
 						hello.password.clear();
@@ -805,11 +858,21 @@ namespace Session
 						}
 					} else {
 						REX::WARN("Session: the password challenge could not be answered");
+						unprovenAfterPoll = unprovenAfterPoll || joiner.AskedTooOften();
 					}
+				}
+				break;
+			case MessageType::kPasswordProof:
+				if (const auto msg = Protocol::DecodePasswordProof(a_data); msg && !welcomed && !joiner.OnServerProof(msg->proof)) {
+					unprovenAfterPoll = true;  // not the proof of the password we answered with
 				}
 				break;
 			case MessageType::kJoinWait:
 				if (Protocol::DecodeJoinWait(a_data) && !welcomed) {
+					if (!MayEnter()) {
+						unprovenAfterPoll = true;
+						break;
+					}
 					Notify("session.join_waiting");
 				}
 				break;
@@ -818,6 +881,17 @@ namespace Session
 				if (const auto msg = Protocol::DecodeRemoved(a_data)) {
 					Notify(msg->reason == Protocol::RemovedReason::kBanned ? "session.banned" : "session.kicked");
 					removedAfterPoll = true;
+				}
+				break;
+			case MessageType::kBuildRight:
+				// Our own right to build at the host's settlements; the host's game hears everyone's, for its menu.
+				if (const auto msg = Protocol::DecodeBuildRight(a_data); msg && welcomed) {
+					if (msg->playerId == localId) {
+						WorkshopSync::OnBuildRight(msg->mayBuild);
+					} else if (hostedServer) {
+						buildersHere[msg->playerId] = msg->chosen;
+						++buildersSerial;
+					}
 				}
 				break;
 			case MessageType::kHostInfo:
@@ -847,6 +921,7 @@ namespace Session
 					WorkshopSync::OnPlayerJoined();  // our pieces' power, for their copies of them
 					REX::INFO("Session: player {} joined", msg->playerId);
 					RadiantSync::OnPlayerJoined();  // our radiants' runs, for them
+					StoryShare::OnPlayerJoined();  // a story quest this game refused to start is asked again
 					EncounterRuns::OnPlayerJoined();  // our encounters' runs, for them
 					RackDisplays::OnPlayerJoined();   // our racks' weapons, for them
 					Hud::Notify(Text::Format("session.player_joined", { { "player", name } }));
@@ -868,13 +943,16 @@ namespace Session
 				if (const auto msg = Protocol::DecodePlayerLeft(a_data)) {
 					const auto name = RemotePlayers::NameOf(msg->playerId);
 					RemotePlayers::Remove(msg->playerId);
+					buildersSerial += static_cast<std::uint32_t>(buildersHere.erase(msg->playerId));
 					Party::OnPlayerLeft(msg->playerId);
 					FrameLoans::OnPlayerLeft(msg->playerId);
 					Voice::OnPlayerLeft(msg->playerId);
 					WorkshopSync::OnPlayerLeft(msg->playerId);  // their copies' power, shown no more
 					MovedObjects::OnPlayerLeft(msg->playerId);
 					EncounterRuns::OnPlayerLeft(msg->playerId);  // their encounters' runs we follow end here
+					StoryShare::OnPlayerLeft(msg->playerId);
 					RadiantSync::OnPlayerLeft(msg->playerId);    // their radiants' runs we follow with their actors are followed no more
+					QuestSync::OnPlayerLeft(msg->playerId);      // their stages still waiting here are nobody's now
 					RackDisplays::OnPlayerLeft(msg->playerId);  // their racks' weapons go
 					REX::INFO("Session: player {} left", msg->playerId);
 					Hud::Notify(name.empty() ? Text::Get("session.someone_left") : Text::Format("session.player_left", { { "player", name } }));
@@ -1006,17 +1084,45 @@ namespace Session
 					QuestSync::SetParty(msg->playerIds);
 				}
 				break;
+			case MessageType::kStoryPlan:
+				if (const auto msg = Protocol::DecodeStoryQuest(a_data)) {
+					StoryShare::OnPlan(*msg);
+				}
+				break;
+			case MessageType::kStoryAsk:
+				if (const auto msg = Protocol::DecodeStoryOffer(a_data)) {
+					if (msg->changed != 0) {
+						StoryShare::OnChanged(msg->changed);
+					} else {
+						StoryShare::OnAsk();
+					}
+				}
+				break;
+			case MessageType::kStoryMove:
+				if (const auto msg = Protocol::DecodeStoryMove(a_data)) {
+					StoryShare::OnMove(*msg);
+				}
+				break;
+			case MessageType::kStoryPicks:
+				if (const auto msg = Protocol::DecodeStoryPicks(a_data)) {
+					StoryShare::OnPicks(*msg);
+				}
+				break;
 			case MessageType::kRadiantStarted:
 				if (const auto msg = Protocol::DecodeRadiantStart(a_data)) {
 					if (!EncounterRuns::OnStart(*msg)) {  // an encounter's run, or a radiant's
-						RadiantSync::OnStart(*msg);
+						if (!StoryShare::Keeps(*msg)) {
+							RadiantSync::OnStart(*msg);
+						}
 					}
 				}
 				break;
 			case MessageType::kRadiantStage:
 				if (const auto msg = Protocol::DecodeRadiantStage(a_data)) {
 					if (!EncounterRuns::OnStage(*msg)) {
-						RadiantSync::OnStage(*msg);
+						if (!StoryShare::Keeps(*msg)) {
+							RadiantSync::OnStage(*msg);
+						}
 					}
 				}
 				break;
@@ -1066,6 +1172,11 @@ namespace Session
 			case MessageType::kSpawned:
 				if (const auto msg = Protocol::DecodeSpawn(a_data)) {
 					Spawns::Add(*msg);
+				}
+				break;
+			case MessageType::kQuestAliasDeaths:
+				if (const auto msg = Protocol::DecodeQuestAliasDeaths(a_data)) {
+					Spawns::OnAliasDeaths(*msg);
 				}
 				break;
 			case MessageType::kLoanAsked:
@@ -1133,6 +1244,11 @@ namespace Session
 					Online::ApplyTrade(*msg);
 				}
 				break;
+			case MessageType::kPingWordOf:
+				if (const auto msg = Protocol::DecodePingWord(a_data)) {
+					Party::ApplyPingWord(*msg);
+				}
+				break;
 			case MessageType::kPartyXp:
 				if (const auto msg = Protocol::DecodeXpGain(a_data)) {
 					Party::ApplyXp(*msg);
@@ -1159,11 +1275,19 @@ namespace Session
 					Gifts::OnList(*msg);  // each takes its own: the gifts, and the loose drops but one our take of a gift waits for
 					std::erase_if(msg->drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holder == 0 && Gifts::Claiming(a_drop.dropId); });
 					Drops::OnList(*msg);
+					if (msg->last) {
+						WorkshopSync::OnCaughtUp();  // sent after the welcome's building, on the same ordered link
+					}
 				}
 				break;
 			case MessageType::kMarkersFound:
 				if (const auto msg = Protocol::DecodeMarkers(a_data)) {
 					MapShare::Apply(*msg);
+				}
+				break;
+			case MessageType::kRadio:
+				if (const auto msg = Protocol::DecodeRadioState(a_data)) {
+					RadioTogether::OnWord(*msg);
 				}
 				break;
 			case MessageType::kLineSpoken:
@@ -1298,6 +1422,16 @@ namespace Session
 			case MessageType::kKillMove:
 				if (const auto msg = Protocol::DecodeKillMove(a_data)) {
 					KillMoveSync::Apply(*msg);
+				}
+				break;
+			case MessageType::kPlayerGrab:
+				if (const auto msg = Protocol::DecodePlayerGrab(a_data)) {
+					GrabSync::Apply(*msg, localId);
+				}
+				break;
+			case MessageType::kPlayerVitals:
+				if (const auto msg = Protocol::DecodePlayerVitals(a_data)) {
+					CreatureKills::OnVitals(*msg);
 				}
 				break;
 			case MessageType::kShotFired:
@@ -1487,6 +1621,8 @@ namespace Session
 			welcomed = false;
 			hostMods.OnDisconnected();  // an ask out on this connection gets no answer
 			hostInfo.reset();
+			buildersHere.clear();
+			++buildersSerial;
 			forms = {};                 // our own IDs again, until the next session's table
 			tableThisConnection = false;
 			unwelcomedLogged = false;
@@ -1521,6 +1657,7 @@ namespace Session
 			DeathPenalty::Reset();
 			WorkshopSync::Reset();
 			Conversations::Reset();
+			RadioTogether::Reset();
 			Companions::Reset();
 			Karma::Reset();
 			SettlementAttacks::Reset();  // our mirrors of the host's attacks end, defused, while the world is still ours to change
@@ -1528,9 +1665,12 @@ namespace Session
 			MovedObjects::Reset();
 			Destructibles::Reset();
 			KillMoveSync::BeforeSaveOrLoad();  // replays let go: no copy stays held in a solo game
+			GrabSync::BeforeSaveOrLoad(false);  // nor our player, nor a stand-in, in a grab
 			TerminalSync::Reset();
 			// Nothing of the session reaches a solo game: no stage still waiting is set, and the story is our own.
 			QuestSync::OnSessionEnded();
+			StoryShare::OnSessionEnded();
+			SettlementGoals::OnSessionEnded();  // each settlement goal's percent is our own game's again
 			QuestRewards::OnSessionEnded();
 			Story::SetShared(false);
 			HostRules::Clear();  // out of a session, nothing of the host's rules applies
@@ -1557,6 +1697,7 @@ namespace Session
 			client->Disconnect();
 			client->Poll();
 			OnDisconnected();
+			blastCasts.Clear();
 			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
 			WorkshopSync::OnSessionLeft();  // nothing asked of the last session's host is asked again (a link failure alone keeps it)
 			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
@@ -1581,6 +1722,9 @@ namespace Session
 			// A friend's invite accepted (or Join Game) while we host: Steam turned it down, and only the log said so.
 			if (Steam::TakeRefusedJoin()) {
 				Notify("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
+			}
+			if (Steam::TakeFailedJoin()) {
+				Notify("session.cant_enter");
 			}
 			const auto target = Steam::TakeJoinTarget();
 			if (!target) {
@@ -1736,10 +1880,11 @@ namespace Session
 		options.approveJoins = true;  // a joiner by address waits for our word; Steam friends are not asked about
 		// With Steam, friends never connect over UDP, so only our own game may (no firewall prompt).
 		options.udpLoopbackOnly = steamMode;
-		options.hostIdentity = Identity::Get();  // our Hello says this: the server knows our connection as the host's
+		options.hostIdentity = OurIdentity();  // our Hello says this: the server knows our connection as the host's
 		options.friendlyFire = settings.friendlyFire;
 		options.sharedStory = settings.sharedStory;
 		options.rules = HostRules::FromSettings(settings);
+		options.sharedRadio = settings.sharedRadio;
 		options.groupVatsSpeed = TimeScaleBook::GroupSpeed(settings.groupVatsSlowdown, settings.groupVatsSpeed);
 		options.ignoredPlugins = settings.ignoredPlugins;
 		const auto character = CurrentCharacter();
@@ -1774,7 +1919,7 @@ namespace Session
 			return Text::Format("host.err_port", { { "port", settings.port } });
 		}
 		if (steamMode) {
-			Steam::StartHosting(settings.maxPlayers);
+			Steam::StartHosting(settings.maxPlayers, settings.forceSteamRelay);
 		}
 		// bDirectJoin: the port opens on this PC's addresses too (a failure leaves Steam hosting as it was, and says so).
 		if (steamMode && settings.directJoin) {
@@ -1888,6 +2033,26 @@ namespace Session
 		return true;
 	}
 
+	bool SendBuilders(std::vector<Protocol::SetBuilders::Change> a_changes)
+	{
+		if (!hostedServer || !welcomed) {
+			return false;
+		}
+		SendOut(Protocol::Encode(Protocol::SetBuilders{ static_cast<Protocol::BuildRule>(Config::Get().whoBuilds), std::move(a_changes) }), true);
+		return true;
+	}
+
+	bool IsChosenBuilder(std::uint32_t a_player)
+	{
+		const auto it = buildersHere.find(a_player);
+		return it != buildersHere.end() && it->second;
+	}
+
+	std::uint32_t BuildersSerial()
+	{
+		return buildersSerial;
+	}
+
 	void AskHostControls()
 	{
 		if (hostedServer && welcomed) {
@@ -1990,13 +2155,14 @@ namespace Session
 		PERF_NEXT(perf, "Packets");
 		// Events first: reconnecting must not happen before a disconnect has been handled.
 		for (auto& event : client->Poll()) {
-			if (leaveAfterPoll) {
-				break;
+			if (leaveAfterPoll || unprovenAfterPoll) {
+				break;  // nothing more of this connection is taken
 			}
 			switch (event.type) {
 			case ClientConnection::Event::Type::kConnected:
 				{
 					lastFailure = ClientConnection::Failure::kNone;
+					joiner.Reset();
 					const auto& settings = Config::Get();
 					Protocol::Hello hello;
 					hello.contentHash = contentHash;
@@ -2013,7 +2179,7 @@ namespace Session
 					}
 					hello.appearance = settings.myAppearance ? settings.myAppearance : DefaultAppearance();
 					hello.world = SessionSteps::OnHello(binding, WorldSync::Loot(), CurrentCharacter());
-					hello.identity = Identity::Get();
+					hello.identity = OurIdentity();
 					hello.plugins = plugins;
 					hello.dlls = LoadedDlls();  // Fallout 4 Online
 					hello.dllsSent = true;
@@ -2064,6 +2230,15 @@ namespace Session
 			REX::INFO("Session: the host removed us or refused us for a ban; not reconnecting");
 			Leave();
 		}
+		if (std::exchange(unprovenAfterPoll, false)) {
+			// Someone who doesn't have the password answers at that address (or the host changed it): not joined, not retried.
+			REX::WARN("Session: the server did not prove it has the session's password; left, not reconnecting");
+			if (!joiner.WasAsked()) {
+				joinPassword.NotAsked(serverAddress);  // the host may have taken the password off: joining again is the player's choice
+			}
+			Leave();
+			Notify("session.server_unproven");
+		}
 
 		PERF_NEXT(perf, "Hosting");
 		// Once a second, hosting follows the character that is loaded (CharacterBinding::Tracker::Check). Steam's lobby
@@ -2110,7 +2285,12 @@ namespace Session
 		if (!serverAddress.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && now >= nextConnectAttempt && InGame()) {
 			nextConnectAttempt = now + RECONNECT_DELAY;
 			CallGuardSetup::LookForHooks("connecting");  // a hook put on the network functions since the last look
-			client->Connect(serverAddress, Config::Get().port);
+			if (const auto host = SteamTransport::ParseAddress(serverAddress); host != 0 && !Steam::Reach(host, Config::Get().forceSteamRelay)) {
+				Leave();
+				Notify("session.no_relay");
+			} else {
+				client->Connect(serverAddress, Config::Get().port);
+			}
 		}
 
 		PERF_NEXT(perf, "OurState");
@@ -2144,11 +2324,19 @@ namespace Session
 		}
 		const auto npcShots = WeaponFire::TakeNpcShots();
 		const auto killMoves = KillMoveSync::TakeReports();  // taken out of a session too, so none waits for one
+		const auto grabs = GrabSync::TakeReports(localId);
+		const auto vitals = CreatureKills::TakeVitals();
 		const auto sound = shots.aims.empty() ? 0 : WeaponFire::ShotSound(RE::PlayerCharacter::GetSingleton());
 		const auto projectile = shots.fires == 0 ? 0 : WeaponFire::ShotProjectile(RE::PlayerCharacter::GetSingleton());
 		if (welcomed) {
 			for (const auto& move : killMoves) {
 				SendOut(Protocol::Encode(move, Protocol::MessageType::kReportKillMove), true);
+			}
+			for (const auto& grab : grabs) {
+				SendOut(Protocol::Encode(grab, Protocol::MessageType::kReportPlayerGrab), true);
+			}
+			if (vitals) {
+				SendOut(Protocol::Encode(*vitals, Protocol::MessageType::kReportVitals), true);
 			}
 			for (std::size_t i = 0; i < shots.aims.size(); ++i) {
 				const auto& aim = shots.aims[i];
@@ -2172,6 +2360,7 @@ namespace Session
 		// The explosions our player and our NPCs set off: the others set them off at the same spot. Reliable, unlike shots:
 		// the game that runs an NPC one reaches deals its blow there, and a lost report was a blow dealt nowhere.
 		WeaponFire::Frame();
+		CastBlasts();
 		for (const auto& explosion : WeaponFire::TakeExplosions()) {
 			if (welcomed) {
 				SendOut(Protocol::Encode(explosion, Protocol::MessageType::kReportExplosion), true);
@@ -2281,7 +2470,14 @@ namespace Session
 			}
 		}
 		PERF_NEXT(perf, "QuestSync");
+		StoryShare::Frame(welcomed, hostedServer && hostedServer->Running());
+		for (auto& packet : StoryShare::TakeOutgoing()) {  // the plan ahead of its quests' stages
+			if (welcomed) {
+				SendOut(std::move(packet), true);
+			}
+		}
 		QuestSync::Frame(welcomed, hostedServer && hostedServer->Running());
+		SettlementGoals::Frame(welcomed);
 		if (welcomed) {
 			TerminalSync::Frame();
 		}
@@ -2410,6 +2606,15 @@ namespace Session
 				SendOut(std::move(packet), true);
 			}
 		}
+		PERF_NEXT(perf, "RadioTogether");
+		if (welcomed && InGame() && !Story::InOpening()) {
+			RadioTogether::Frame(GamePaused());
+		}
+		for (auto& packet : RadioTogether::TakeOutgoing()) {
+			if (welcomed) {
+				SendOut(std::move(packet), true);
+			}
+		}
 		PERF_NEXT(perf, "MovedObjects");
 		MovedObjects::Frame(welcomed && !Story::InOpening());
 		for (auto& packet : MovedObjects::TakeOutgoing()) {
@@ -2446,6 +2651,7 @@ namespace Session
 			FadeWatch::Frame();
 			SyncAnimProbe::Frame();  // dev channel only: the probe's later reads
 			KillMoveSync::Frame();   // friends' kill moves played here, let go as they end
+			GrabSync::Frame();       // creatures' grabs of players, ours and friends', followed to their end
 			Equipment::ClimbFrame(); // a stand-in's climb into its power armor or out of it (RemotePlayers), or the dev channel's paclimb
 		}
 		PERF_NEXT(perf, "Puppets");
@@ -2490,7 +2696,13 @@ namespace Session
 		};
 		step("the loot", [] { WorldSync::FlushLoot(); });
 		step("the lifted protections", [] { WorldSync::PutBackProtections(); });  // no save holds a protection lifted for a kill
+		step("the held NPCs", [] { WorldSync::PutBackHeldForStart(); });  // no save holds one still for a quest's start
 		step("the storage", [] { Storage::BeforeSaveOrLoad(); });  // no save holds the session's things in a friend's copy
+		if (a_load) {
+			step("the held quest starts", [] { StoryShare::BeforeLoad(); });  // none of the save's scripts is held before its world is there
+		} else {
+			step("the held quest starts", [] { StoryShare::BeforeSave(); });  // no save holds a script that waits for a friend's picks
+		}
 		step("the world events", [] { SendWorldEvents(); });
 		// Before a save, what of ours can stays in the world, drawn as it is, and is kept out of the save all the same
 		// (SaveGuard::KeepThroughSave): a friend no longer vanishes for a moment at every save. The rest goes, as before a load.
@@ -2527,7 +2739,9 @@ namespace Session
 		step("the moved objects", [] { MovedObjects::BeforeSaveOrLoad(); });
 		step("the destructibles", [] { Destructibles::BeforeSaveOrLoad(); });
 		step("the kill moves", [] { KillMoveSync::BeforeSaveOrLoad(); });  // replays let go: no copy is saved held for one
+		step("the grabs", [save] { GrabSync::BeforeSaveOrLoad(save); });  // our player is out of any grab before a save
 		step("the waived prices", [] { QuestSync::BeforeSaveOrLoad(); });  // no save holds a friend's purchase's price at 0
+		step("the settlement goals", [] { SettlementGoals::BeforeSaveOrLoad(); });  // no save holds the session's percent of one
 		// The session file is never older than our save. (A load asks too; it costs a write.)
 		step("the session file", [] {
 			if (hostedServer) {
@@ -2562,6 +2776,8 @@ namespace Session
 		WorldSync::Reset();
 		worldOut.Clear();  // what our world did while the link was down (sent before the load if we were in): of the world before it
 		QuestSync::Rebaseline();
+		StoryShare::OnGameLoaded();
+		SettlementGoals::OnGameLoaded();
 		QuestRewards::OnGameLoaded(a_newGame, CurrentCharacter());
 		Storage::OnGameLoaded();
 		Achievements::OnGameLoaded();
@@ -2588,6 +2804,7 @@ namespace Session
 		RackDisplays::OnGameLoaded();
 		NpcSync::OnGameLoaded();  // its mod calls of the world before
 		QuestWatch::OnGameLoaded();  // the loaded world's quest actors are logged afresh
+		blastCasts.Clear();
 		WeaponFire::OnGameLoaded();  // a ghost of ours a save brought comes off, once in a session
 		MenuBadges::Release();       // a new game comes with no pre-load message: nothing of the badge's is from the world before
 		if (a_newGame) {
@@ -2637,8 +2854,8 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + NoTravel::Describe() + " " + DeathPenalty::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
-		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + NoTravel::Describe() + " " + DeathPenalty::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
+		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + RealHits::Describe() + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 
 	std::optional<ModDiff::Difference> HostMods()

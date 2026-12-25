@@ -7,6 +7,8 @@
 //           [--shoot-rate N]  (shots a second, at most 30, the sends a second; default 2)
 //           [--shoot-mods HEX,HEX]  (the mods on that gun, a legendary one among them)
 //           [--shoot-in 1]  (it faces the middle of its circle, where the lane has the player stand, and shoots at them)
+//           [--hit-spawn SHARE:N]  (each of its next N shots reports that share of its health off the first NPC another game
+//           made at runtime and shares, as a game whose player hit it does)
 //           [--status-health PERCENT] [--ping 1] [--xp N]  [--time HOUR --weather HEX [--time-step HOURS]]  (health in the status sent after joining, an "over here", a kill XP report)
 //           [--quest QUESTHEX:STAGE [--quest QUESTHEX:STAGE ...] [--quest-gap SECONDS]]  (reports these quest stages once
 //                               welcomed, in this order, 5 seconds or the gap apart; QuestArgs.h)
@@ -15,6 +17,11 @@
 //           [--voice-echo 1]  (sends every piece of voice it hears back as its own)
 //           [--voice-silence 1]  (talks: Steam voice packets holding 100 ms of silence, 10 a second)
 //           [--marker REFHEX]  (reports discovering this map marker once welcomed)
+//           [--quest QUESTHEX:STAGE] [--story-move QUESTHEX:SOURCEHEX]  (reports a stage once welcomed; says a scene or a line of that quest took the bot to where it stands)
+//           [--run-stage QUESTHEX:STAGE]  (reports that stage of the first run of that repeatable quest it is told of, 2 s after)
+//           [--run-give QUESTHEX:ALIAS=LFORMHEX,ALIAS=RFORMHEX,...]  (once it has the plan, gives that repeatable job itself, with these picks: L a
+//                location, R a reference, form 0 an alias left empty. All a real run has, or a game rightly stops it: aliases may fill each other)
+//           [--story-picks QUESTHEX:ALIAS=LFORMHEX,...]  (once it has the plan, says it started that story quest with these picks, written as for --run-give)
 //           [--talk REFHEX]  (claims this NPC as if talking to it, every 2 s)
 //           [--say REFHEX]  (reports a line said by this NPC every 3 s; 0 = the bot itself)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
@@ -55,7 +62,9 @@
 #include "Protocol.h"
 #include "QuestArgs.h"
 #include "Replay.h"
+#include "StoryWire.h"
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -69,6 +78,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace
@@ -165,15 +175,23 @@ int main(int argc, char* argv[])
 	double        shootRate = 2.0;  // ... this many times a second
 	std::vector<Protocol::ItemMod> shootMods;  // ... with these mods on it
 	bool          shootIn = false;  // ... facing the middle of its circle
+	float         hitShare = 0.0f;  // --hit-spawn: this share of its health off the first NPC the session shares as made at runtime, ...
+	std::uint32_t hitsLeft = 0;     // ... with each of the next so many shots
+	std::uint32_t hitSeq = 0;
+	std::uint32_t hitRef = 0;       // that NPC
 	int           statusHealth = 100;
 	bool          statusDowned = false;
 	bool          statusOpening = false;  // status says the bot hasn't left Vault 111 yet
 	std::uint64_t identity = 0;           // Hello::identity: the same value comes back as the same player
 	bool          voiceEcho = false;
 	bool          voiceSilence = false;
+	Protocol::StoryMove storyMove;  // report that a scene or a line takes the bot away (source 0 = none): begun once welcomed, landed 5 s later
+	std::optional<std::chrono::steady_clock::time_point> storyLands;
 	std::uint32_t markerRef = 0;
 	std::uint64_t voiceBytes = 0;
 	std::uint32_t reviveTarget = 0;
+	bool          reviveSent = false;
+	constexpr std::uint32_t REVIVE_AFTER = 30;  // states sent first (1 s): the server refuses a help-up from a player it has no place for
 	bool          sendPing = false;
 	float         xpGain = 0.0f;
 	std::uint32_t questDone = 0;
@@ -187,6 +205,14 @@ int main(int argc, char* argv[])
 	std::uint32_t pickupRef = 0;      // report picking up this world item once welcomed
 	Protocol::RefState doorState;     // report this door state once welcomed (refId 0 = none)
 	QuestArgs::Schedule questStages;  // --quest: the stages to report once welcomed, a gap apart (QuestArgs.h)
+	Protocol::QuestStage runStage;    // report this stage of the first run told of that repeatable quest (quest 0 = none)
+	std::vector<Protocol::RadiantStart>                  runs;        // the runs told of, each once
+	std::optional<std::chrono::steady_clock::time_point> runStageAt;
+	Protocol::RadiantStart     runGive;       // the job to give, with its picks (quest 0 = none)
+	Protocol::StoryPicks   storyPicks;    // what this game picked for a story quest it started (quest 0 = none)
+	std::uint32_t                         me = 0;    // our player number, from the welcome
+	std::optional<Protocol::RadiantStart> runGiven;  // the job given, with the stages done since: sent again when somebody joins, as a game does
+	std::optional<std::chrono::steady_clock::time_point> runGiveAt;
 	std::uint32_t ownRef = 0;         // take over this NPC and walk it around the circle instead of ourselves
 	bool          npcSlow = false;    // --own NPC sends 10 states a second (far from everyone) instead of 20
 	std::uint32_t talkRef = 0;        // keeps trying to take this NPC over as if talking to it (every 2 s)
@@ -275,6 +301,32 @@ int main(int argc, char* argv[])
 			if (gap) {
 				questStages.SetGap(*gap);
 			}
+		} else if (key == "--run-stage") {
+			// quest:stage, hex:decimal
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), runStage.quest, 16) && ParseNumber(value.substr(colon + 1), runStage.stage);
+		} else if (key == "--run-give" || key == "--story-picks") {
+			// quest:alias=Lform,..., the quest and forms hex, the aliases decimal
+			auto&      given = key == "--run-give" ? runGive.quest : storyPicks.quest;
+			auto&      fills = key == "--run-give" ? runGive.fills : storyPicks.fills;
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), given, 16);
+			for (auto rest = ok ? value.substr(colon + 1) : std::string_view{}; ok && !rest.empty();) {
+				const auto comma = rest.find(',');
+				const auto pick = rest.substr(0, comma);
+				const auto equals = pick.find('=');
+				Protocol::RadiantFill fill;
+				ok = equals != std::string_view::npos && equals + 2 < pick.size() && (pick[equals + 1] == 'L' || pick[equals + 1] == 'R') && ParseNumber(pick.substr(0, equals), fill.alias) &&
+				     ParseNumber(pick.substr(equals + 2), fill.form, 16);
+				fill.kind = ok && pick[equals + 1] == 'L' ? 1 : 0;
+				fills.push_back(fill);
+				rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+			}
+			ok = ok && !fills.empty();
+		} else if (key == "--story-move") {
+			// quest:source, both hex: that quest's scene or line takes the bot to where it stands
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), storyMove.quest, 16) && ParseNumber(value.substr(colon + 1), storyMove.source, 16);
 		} else if (key == "--talk") {
 			ok = ParseNumber(value, talkRef, 16);
 		} else if (key == "--say") {
@@ -347,6 +399,9 @@ int main(int argc, char* argv[])
 				shootMods.push_back({ .mod = mod, .index = 0, .rank = 1 });
 				at = end + 1;
 			}
+		} else if (key == "--hit-spawn") {
+			const auto colon = value.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(value.substr(0, colon), hitShare) && hitShare > 0.0f && hitShare <= 1.0f && ParseNumber(value.substr(colon + 1), hitsLeft);
 		} else if (key == "--shoot-in") {
 			shootIn = value == "1";
 		} else if (key == "--shoot-rate") {
@@ -481,11 +536,14 @@ int main(int argc, char* argv[])
 			}
 		}
 	};
+	// The connection's encryption (common/SecureLink.h): the hello goes once the server's handshake came. A new one for
+	// each connection (--rejoin-loop).
+	SecureLink::ClientLink link;
 	// The quest stage due now, if any (--quest)
 	const auto reportQuestStage = [&](Clock::time_point a_now) {
 		if (const auto stage = questStages.Take(a_now)) {
 			std::cout << std::format("reporting quest stage {:08X} {}", stage->quest, stage->stage) << std::endl;
-			Net::Send(peer, Protocol::Encode(*stage, Protocol::MessageType::kReportQuestStage), true);
+			Net::Send(peer, link, Protocol::Encode(*stage, Protocol::MessageType::kReportQuestStage), true);
 		}
 	};
 	const auto start = Clock::now();
@@ -497,31 +555,47 @@ int main(int argc, char* argv[])
 	bool       everWelcomed = false;  // (--rejoin-loop can end waiting for a welcome)
 	std::uint32_t sequence = 0;
 	Protocol::Hello sentHello;  // kept to say again with the answer to a password challenge
+	JoinProof::Joiner      joiner;  // the password's answer, and the server's proof of it
 
 	for (;;) {
 		ENetEvent event;
 		while (enet_host_service(host, &event, 5) > 0) {
 			switch (event.type) {
 			case ENET_EVENT_TYPE_CONNECT:
-				std::cout << "connected, sending hello\n";
-				sentHello = Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .appearance = appearance, .world = world, .identity = identity };
-				Net::Send(peer, Protocol::Encode(sentHello), true);
+				link = SecureLink::ClientLink{};
+				joiner.Reset();
+				for (const auto& packet : link.Start()) {
+					Net::SendRaw(peer, Protocol::CHANNEL_RELIABLE, packet, true);
+				}
 				break;
 			case ENET_EVENT_TYPE_RECEIVE:
 				{
-					const std::span<const std::uint8_t> data{ event.packet->data, event.packet->dataLength };
+					auto step = link.Receive(event.channelID, { event.packet->data, event.packet->dataLength });
+					enet_packet_destroy(event.packet);
+					if (step.opened) {
+						std::cout << "connected, sending hello\n";
+						sentHello = Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .appearance = appearance, .world = world, .identity = identity };
+						Net::Send(peer, link, Protocol::Encode(sentHello), true);
+					}
+					if (!step.packet) {
+						break;
+					}
+					const std::span<const std::uint8_t> data{ *step.packet };
 					switch (Protocol::PeekType(data).value_or(Protocol::MessageType{})) {
 					case Protocol::MessageType::kChallenge:
 						// A server holding a password wants it proved: the hello again, with the answer in place of the password.
 						if (const auto msg = Protocol::DecodeChallenge(data)) {
-							const auto key = JoinProof::DeriveKey(password, msg->salt);
-							const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt;
-							if (answer) {
+							if (const auto answer = joiner.Answer(password, msg->salt, msg->nonce, link.Binding())) {
 								auto hello = sentHello;
 								hello.password.clear();
 								hello.proof.assign(answer->begin(), answer->end());
-								Net::Send(peer, Protocol::Encode(hello), true);
+								Net::Send(peer, link, Protocol::Encode(hello), true);
 							}
+						}
+						break;
+					case Protocol::MessageType::kPasswordProof:
+						if (const auto msg = Protocol::DecodePasswordProof(data)) {
+							std::cout << (joiner.OnServerProof(msg->proof) ? "the server proved the password\n" : "the server's password proof is wrong\n");
 						}
 						break;
 					case Protocol::MessageType::kActivation:
@@ -530,74 +604,83 @@ int main(int argc, char* argv[])
 						}
 						break;
 					case Protocol::MessageType::kWelcome:
+						if (!joiner.MayEnter(!password.empty())) {
+							std::cout << "the server did not prove the password; leaving\n";
+							return 6;
+						}
 						if (const auto msg = Protocol::DecodeWelcome(data)) {
 							std::cout << "welcomed as player " << msg->playerId << " in session " << std::hex << msg->sessionId << std::dec << (msg->friendlyFire ? " (friendly fire)" : "") << (msg->sharedStory ? " (shared story)" : "") << std::endl;
 							welcomed = true;
+							me = msg->playerId;
 							everWelcomed = true;
 							if (shootWeapon) {
-								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon }, shootMods.empty() ? std::vector<Protocol::ItemMods>{} : std::vector<Protocol::ItemMods>{ { shootWeapon, 0, shootMods } } }, Protocol::MessageType::kEquipment), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon }, shootMods.empty() ? std::vector<Protocol::ItemMods>{} : std::vector<Protocol::ItemMods>{ { shootWeapon, 0, shootMods } } }, Protocol::MessageType::kEquipment), true);
 							}
-							Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
+							Net::Send(peer, link, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
 							if (climb) {
 								climbStatus = { 0, 0x0001F228, cell, static_cast<std::uint8_t>(statusHealth), 7 };
 								climbSteps = ClimbArgs::Script(*climb);
 								climbFrom = climbStatusAt = climbFrameAt = Clock::now();
 							}
-							if (reviveTarget) {
-								Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
-							}
 							if (sendPing) {
-								Net::Send(peer, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
 							}
 							// A frame made during play, as a game shares one (src/game/Spawns.cpp): its spawn, then its kit, both
 							// reliable on one channel, so the server holds the spawn before the kit naming it comes.
 							if (frame) {
-								Net::Send(peer, Protocol::Encode(Protocol::Spawn{ 0, frame->spawnId, frame->base, cell, cell ? 0 : worldspace, cx + 150.0f, cy, cz, 0.0f }, Protocol::MessageType::kReportSpawn), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::Spawn{ 0, frame->spawnId, frame->base, cell, cell ? 0 : worldspace, cx + 150.0f, cy, cz, 0.0f }, Protocol::MessageType::kReportSpawn), true);
 								std::cout << std::format("frame shared: spawn {:08X} base {:08X}", frame->spawnId, frame->base) << std::endl;
 								frameSharedAt = Clock::now();
 								if (frameKit) {
-									Net::Send(peer, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, *frameKit }, Protocol::MessageType::kReportFrameKit), true);
+									Net::Send(peer, link, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, *frameKit }, Protocol::MessageType::kReportFrameKit), true);
 									std::cout << "frame kit sent: " << frameKit->size() << " items" << std::endl;
 								}
 							}
 							if (xpGain > 0.0f) {
-								Net::Send(peer, Protocol::Encode(Protocol::XpGain{ 0, xpGain }, Protocol::MessageType::kReportXp), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::XpGain{ 0, xpGain }, Protocol::MessageType::kReportXp), true);
 							}
 							if (markerRef) {
-								Net::Send(peer, Protocol::Encode(Protocol::MarkersFound{ 0, { { markerRef, 3 } } }, Protocol::MessageType::kReportMarkers), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::MarkersFound{ 0, { { markerRef, 3 } } }, Protocol::MessageType::kReportMarkers), true);
 							}
 							if (questDone) {
-								Net::Send(peer, Protocol::Encode(Protocol::QuestDone{ 0, questDone }, Protocol::MessageType::kReportQuestDone), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::QuestDone{ 0, questDone }, Protocol::MessageType::kReportQuestDone), true);
+							}
+							if (storyMove.source) {
+								storyMove.serial = 1;
+								storyMove.step = Protocol::StoryStep::kBegun;
+								Net::Send(peer, link, Protocol::Encode(storyMove, Protocol::MessageType::kReportStoryMove), true);
+								storyLands = Clock::now() + std::chrono::seconds(5);
+								std::cout << "story move begun" << std::endl;
 							}
 							questStages.Begin(Clock::now());
 							reportQuestStage(Clock::now());
 							if (ownRef) {
 								std::cout << "claiming npc\n";
-								Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { ownRef, Protocol::ClaimReason::kCompanion } }), true);
+								Net::Send(peer, link, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { ownRef, Protocol::ClaimReason::kCompanion } }), true);
 							}
 							if (doorState.refId) {
 								std::cout << "reporting door state\n";
-								Net::Send(peer, Protocol::Encode(doorState, Protocol::MessageType::kReportRefState), true);
+								Net::Send(peer, link, Protocol::Encode(doorState, Protocol::MessageType::kReportRefState), true);
 							}
 							if (pickupRef) {
 								std::cout << "reporting pickup\n";
-								Net::Send(peer, Protocol::Encode(Protocol::RefPickedUp{ pickupRef }, Protocol::MessageType::kReportPickup), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::RefPickedUp{ pickupRef }, Protocol::MessageType::kReportPickup), true);
 							}
 							if (lootContainer) {
 								std::cout << "reporting container change\n";
-								Net::Send(peer, Protocol::Encode(Protocol::ContainerChange{ lootContainer, lootItem, lootCount }, Protocol::MessageType::kReportContainer), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::ContainerChange{ lootContainer, lootItem, lootCount }, Protocol::MessageType::kReportContainer), true);
 							}
 							if (healthRef) {
 								std::cout << "reporting health of " << std::hex << healthRef << std::dec << " = " << healthValue << '\n';
-								Net::Send(peer, Protocol::Encode(Protocol::ActorHealth{ healthRef, healthValue }, Protocol::MessageType::kReportHealth), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::ActorHealth{ healthRef, healthValue }, Protocol::MessageType::kReportHealth), true);
 							}
 							if (killRef) {
 								std::cout << "reporting kill of " << std::hex << killRef << std::dec << '\n';
-								Net::Send(peer, Protocol::Encode(Protocol::ActorDeath{ killRef, 0, true }, Protocol::MessageType::kReportDeath), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::ActorDeath{ killRef, 0, true }, Protocol::MessageType::kReportDeath), true);
 							}
 							if (foundDeadRef) {
 								std::cout << "reporting " << std::hex << foundDeadRef << std::dec << " found dead\n";
-								Net::Send(peer, Protocol::Encode(Protocol::ActorDeath{ .refId = foundDeadRef, .foundDead = true }, Protocol::MessageType::kReportDeath), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::ActorDeath{ .refId = foundDeadRef, .foundDead = true }, Protocol::MessageType::kReportDeath), true);
 							}
 						}
 						break;
@@ -609,12 +692,16 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kPlayerJoined:
 						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
 							std::cout << "player joined: " << msg->playerId << " " << msg->name << std::endl;
+							if (runGiven) {
+								Net::Send(peer, link, Protocol::Encode(*runGiven, Protocol::MessageType::kReportRadiantStart), true);
+								std::cout << std::format("job {:08X}: given again, with {} stage(s)", runGiven->quest, runGiven->stages.size()) << std::endl;
+							}
 							// Players already here are announced right after our Welcome, so this
 							// covers a target who joined before us as well as one who joins later.
 							if (hitPlayer.playerId == msg->playerId && !hitSent) {
 								hitSent = true;
 								std::cout << "reporting player hit" << std::endl;
-								Net::Send(peer, Protocol::Encode(hitPlayer, Protocol::MessageType::kPlayerHit), true);
+								Net::Send(peer, link, Protocol::Encode(hitPlayer, Protocol::MessageType::kPlayerHit), true);
 							}
 						}
 						break;
@@ -664,6 +751,62 @@ int main(int argc, char* argv[])
 							std::cout << "quest stage: " << std::hex << msg->quest << std::dec << " " << msg->stage << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kStoryPlan:
+						if (const auto msg = Protocol::DecodeStoryQuest(data)) {
+							std::cout << (msg->IsEnd() ? std::format("story plan {}: {} quests in all", msg->plan, msg->count) :
+							                             std::format("story plan {}: {:x} with {} stages and {} scenes and lines", msg->plan, msg->quest, msg->stages.size(), msg->talks.size()))
+									  << std::endl;
+							if (msg->IsEnd() && runGive.quest != 0) {
+								runGiveAt = Clock::now() + std::chrono::seconds(3);
+							}
+							if (msg->IsEnd() && storyPicks.quest != 0) {
+								Net::Send(peer, link, Protocol::Encode(std::exchange(storyPicks, {}), Protocol::MessageType::kReportStoryPicks), true);
+							}
+						}
+						break;
+					case Protocol::MessageType::kStoryPicks:
+						if (const auto msg = Protocol::DecodeStoryPicks(data)) {
+							std::string picks;
+							for (const auto& fill : msg->fills) {
+								picks += std::format(" {}={:08X}", fill.alias, fill.form);
+							}
+							std::cout << std::format("story picks {:08X} of player {}:{}", msg->quest, msg->playerId, picks) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kRadiantStarted:
+						if (const auto msg = Protocol::DecodeRadiantStart(data)) {
+							std::string fills;
+							for (const auto& fill : msg->fills) {
+								fills += std::format(" {}={:08X}", fill.alias, fill.form);
+							}
+							std::string stages;
+							for (const auto stage : msg->stages) {
+								stages += std::format(" {}", stage);
+							}
+							const bool known = std::ranges::any_of(runs, [&](const auto& run) { return run.quest == msg->quest && run.playerId == msg->playerId && run.serial == msg->serial; });
+							std::cout << std::format("job {:08X} run {}/{}{}: picks{}; stages{}", msg->quest, msg->playerId, msg->serial, known ? " again" : "", fills, stages) << std::endl;
+							if (!known) {
+								runs.push_back(*msg);
+								if (msg->quest == runStage.quest && !runStageAt) {
+									runStageAt = Clock::now() + std::chrono::seconds(2);
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kRadiantStage:
+						if (const auto msg = Protocol::DecodeRadiantStage(data)) {
+							if (runGiven && msg->quest == runGiven->quest && msg->origin == me && msg->serial == runGiven->serial && !std::ranges::contains(runGiven->stages, msg->stage)) {
+								// By number, as a game sends the stages done in it (QuestStageLayout::Done), not in the order they were done.
+								runGiven->stages.insert(std::ranges::upper_bound(runGiven->stages, msg->stage), msg->stage);
+							}
+							std::cout << std::format("job {:08X} run {}/{} stage {} by player {}", msg->quest, msg->origin, msg->serial, msg->stage, msg->playerId) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kStoryMove:
+						if (const auto msg = Protocol::DecodeStoryMove(data)) {
+							std::cout << std::format("story move: player {} source {:x} step {}", msg->playerId, msg->source, static_cast<int>(msg->step)) << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kPlayerStatus:
 						if (const auto msg = Protocol::DecodePlayerStatus(data)) {
 							std::cout << "status: player " << msg->playerId << " hp " << int(msg->health) << " level " << msg->level << std::hex << " location " << msg->location << " cell " << msg->cell << std::dec << (msg->downed ? " downed" : "") << std::endl;
@@ -706,7 +849,7 @@ int main(int argc, char* argv[])
 							voiceBytes += msg->data.size();
 							if (voiceEcho) {
 								msg->playerId = 0;
-								Net::Send(peer, Protocol::Encode(*msg, Protocol::MessageType::kVoice), false);
+								Net::Send(peer, link, Protocol::Encode(*msg, Protocol::MessageType::kVoice), false);
 							}
 						}
 						break;
@@ -780,6 +923,9 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kSpawned:
 						if (const auto msg = Protocol::DecodeSpawn(data)) {
 							std::cout << std::format("spawned: player {} ref {:08X} base {:08X}", msg->playerId, msg->refId, msg->base) << std::endl;
+							if (!hitRef) {
+								hitRef = msg->refId;
+							}
 						}
 						break;
 					case Protocol::MessageType::kFrameKit:
@@ -821,7 +967,6 @@ int main(int argc, char* argv[])
 					default:
 						break;
 					}
-					enet_packet_destroy(event.packet);
 				}
 				break;
 			case ENET_EVENT_TYPE_DISCONNECT:
@@ -854,7 +999,7 @@ int main(int argc, char* argv[])
 		if (welcomed && takeBackFrom && takeBackHeard && now - *takeBackHeard >= std::chrono::seconds(takeBackAfter)) {
 			const Protocol::ContainerChange take{ takeBackFrom->container, takeBackItem, -takeBackCount, takeBackFrom->builder };
 			std::cout << "asking for the " << takeBackCount << " of " << std::hex << takeBackItem << " put in " << take.container << std::dec << " back" << std::endl;
-			Net::Send(peer, Protocol::Encode(take, Protocol::MessageType::kReportContainer), true);
+			Net::Send(peer, link, Protocol::Encode(take, Protocol::MessageType::kReportContainer), true);
 			takeBackFrom.reset();
 		}
 		if (welcomed && ownPiece && !ownPieceAt) {
@@ -862,28 +1007,54 @@ int main(int argc, char* argv[])
 			ownPiece->x += cx;
 			ownPiece->y += cy;
 			ownPiece->z += cz;
-			Net::Send(peer, Protocol::Encode(ownPiece->Placed(), Protocol::MessageType::kReportWorkshopItem), true);
-			Net::Send(peer, Protocol::Encode(ownPiece->Powered(), Protocol::MessageType::kReportWorkshopPower), true);
+			Net::Send(peer, link, Protocol::Encode(ownPiece->Placed(), Protocol::MessageType::kReportWorkshopItem), true);
+			Net::Send(peer, link, Protocol::Encode(ownPiece->Powered(), Protocol::MessageType::kReportWorkshopPower), true);
 			std::cout << std::format("own piece built: ref {:08X} base {:08X}", OwnPiece::REF, ownPiece->base) << std::endl;
 		}
 		if (welcomed && ownPieceAt && ownPiece->scrapSeconds > 0) {
 			if (!ownPieceMoved && now - *ownPieceAt >= std::chrono::seconds(ownPiece->moveSeconds)) {
 				ownPieceMoved = true;
-				Net::Send(peer, Protocol::Encode(ownPiece->Moved(), Protocol::MessageType::kReportWorkshopItem), true);
+				Net::Send(peer, link, Protocol::Encode(ownPiece->Moved(), Protocol::MessageType::kReportWorkshopItem), true);
 				std::cout << "own piece moved" << std::endl;
 			}
 			if (!ownPieceScrapped && now - *ownPieceAt >= std::chrono::seconds(ownPiece->scrapSeconds)) {
 				ownPieceScrapped = true;
-				Net::Send(peer, Protocol::Encode(ownPiece->Scrapped(), Protocol::MessageType::kReportWorkshopItem), true);
+				Net::Send(peer, link, Protocol::Encode(ownPiece->Scrapped(), Protocol::MessageType::kReportWorkshopItem), true);
 				std::cout << "own piece scrapped" << std::endl;
 			}
 		}
 		for (auto& due : builtPresses) {
 			if (welcomed && !due.done && due.at && now >= *due.at) {
 				due.done = true;
-				Net::Send(peer, Protocol::Encode(due.say, Protocol::MessageType::kReportActivation), true);
+				Net::Send(peer, link, Protocol::Encode(due.say, Protocol::MessageType::kReportActivation), true);
 				std::cout << std::format("pressed built: player {} ref {:08X} want {}", due.say.builder, due.say.refId, static_cast<int>(due.say.want)) << std::endl;
 			}
+		}
+		if (welcomed && storyLands && now >= *storyLands) {
+			storyLands.reset();
+			storyMove.step = Protocol::StoryStep::kLanded;
+			storyMove.cell = cell;
+			storyMove.worldspace = cell ? 0 : worldspace;
+			storyMove.x = cx;
+			storyMove.y = cy;
+			storyMove.z = cz;
+			Net::Send(peer, link, Protocol::Encode(storyMove, Protocol::MessageType::kReportStoryMove), true);
+			std::cout << "story move landed" << std::endl;
+		}
+
+		if (welcomed && runStageAt && now >= *runStageAt) {
+			runStageAt.reset();
+			const auto run = std::ranges::find(runs, runStage.quest, &Protocol::RadiantStart::quest);
+			Net::Send(peer, link, Protocol::Encode(Protocol::RadiantStage{ 0, run->quest, run->playerId, run->serial, runStage.stage }, Protocol::MessageType::kReportRadiantStage), true);
+			std::cout << std::format("job {:08X} run {}/{}: stage {} reported", run->quest, run->playerId, run->serial, runStage.stage) << std::endl;
+			runStage.quest = 0;
+		}
+		if (welcomed && runGiveAt && now >= *runGiveAt) {
+			runGiveAt.reset();
+			runGive.serial = 1;
+			Net::Send(peer, link, Protocol::Encode(runGive, Protocol::MessageType::kReportRadiantStart), true);
+			std::cout << std::format("job {:08X}: given by the bot", runGive.quest) << std::endl;
+			runGiven = std::exchange(runGive, {});
 		}
 
 		// --quest: the stages after the first, each a gap after the one before it
@@ -893,7 +1064,7 @@ int main(int argc, char* argv[])
 
 		// --frame-kit-later: the frame's pieces after a change, as a game sends them again when its frame's change
 		if (welcomed && frame && frameKitLater && frameSharedAt && now - *frameSharedAt >= std::chrono::seconds(frameKitLater->seconds)) {
-			Net::Send(peer, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, frameKitLater->kit }, Protocol::MessageType::kReportFrameKit), true);
+			Net::Send(peer, link, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, frameKitLater->kit }, Protocol::MessageType::kReportFrameKit), true);
 			std::cout << "frame kit sent: " << frameKitLater->kit.size() << " items (later)" << std::endl;
 			frameKitLater.reset();
 		}
@@ -906,13 +1077,13 @@ int main(int argc, char* argv[])
 				const auto tell = climbSteps.front().tell;
 				climbSteps.erase(climbSteps.begin());
 				const auto sendStatus = [&](std::string_view a_said) {
-					Net::Send(peer, Protocol::Encode(climbStatus, Protocol::MessageType::kReportStatus), true);
+					Net::Send(peer, link, Protocol::Encode(climbStatus, Protocol::MessageType::kReportStatus), true);
 					climbStatusAt = now;
 					std::cout << "climb: " << a_said << std::endl;
 				};
 				const auto sendKit = [&](std::vector<Protocol::LentItem> a_kit) {
 					std::cout << "frame kit sent: " << a_kit.size() << " items (climb)" << std::endl;
-					Net::Send(peer, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, std::move(a_kit) }, Protocol::MessageType::kReportFrameKit), true);
+					Net::Send(peer, link, Protocol::Encode(Protocol::FrameKit{ 0, frame->spawnId, std::move(a_kit) }, Protocol::MessageType::kReportFrameKit), true);
 				};
 				switch (tell) {
 				case Tell::kGear:
@@ -921,7 +1092,7 @@ int main(int argc, char* argv[])
 				case Tell::kGearOut:
 					{
 						const auto items = ClimbArgs::Items(climbGear, *frameKit, tell);
-						Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, items }, Protocol::MessageType::kEquipment), true);
+						Net::Send(peer, link, Protocol::Encode(Protocol::Equipment{ 0, items }, Protocol::MessageType::kEquipment), true);
 						std::cout << "climb: gear told, " << items.size() << " items" << std::endl;
 					}
 					break;
@@ -934,7 +1105,7 @@ int main(int argc, char* argv[])
 					sendKit(ClimbArgs::CoreOnly(*frameKit));
 					break;
 				case Tell::kFrameGone:
-					Net::Send(peer, Protocol::EncodeRelease({ frame->spawnId }), true);
+					Net::Send(peer, link, Protocol::EncodeRelease({ frame->spawnId }), true);
 					std::cout << "climb: in, the frame let go of" << std::endl;
 					break;
 				case Tell::kLeaving:
@@ -948,7 +1119,7 @@ int main(int argc, char* argv[])
 					sendStatus("out");
 					break;
 				case Tell::kFrameAgain:
-					Net::Send(peer, Protocol::Encode(Protocol::Spawn{ 0, frame->spawnId, frame->base, cell, cell ? 0 : worldspace, cx + 150.0f, cy, cz, 0.0f }, Protocol::MessageType::kReportSpawn), true);
+					Net::Send(peer, link, Protocol::Encode(Protocol::Spawn{ 0, frame->spawnId, frame->base, cell, cell ? 0 : worldspace, cx + 150.0f, cy, cz, 0.0f }, Protocol::MessageType::kReportSpawn), true);
 					std::cout << std::format("frame shared: spawn {:08X} base {:08X} (climb)", frame->spawnId, frame->base) << std::endl;
 					break;
 				case Tell::kKitAgain:
@@ -958,7 +1129,7 @@ int main(int argc, char* argv[])
 			}
 			if (now - climbStatusAt >= std::chrono::seconds(2)) {
 				climbStatusAt = now;
-				Net::Send(peer, Protocol::Encode(climbStatus, Protocol::MessageType::kReportStatus), true);
+				Net::Send(peer, link, Protocol::Encode(climbStatus, Protocol::MessageType::kReportStatus), true);
 			}
 			if (ClimbArgs::Shared(*climb, at) && now - climbFrameAt >= std::chrono::seconds(1)) {
 				climbFrameAt = now;
@@ -969,13 +1140,13 @@ int main(int argc, char* argv[])
 				stands.x = cx + 150.0f;
 				stands.y = cy;
 				stands.z = cz;
-				Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorState>{ stands }, Protocol::MessageType::kActorStates), false);
+				Net::Send(peer, link, Protocol::Encode(std::vector<Protocol::ActorState>{ stands }, Protocol::MessageType::kActorStates), false);
 			}
 		}
 
 		if (welcomed && voiceSilence && now >= nextVoice) {
 			nextVoice = now + std::chrono::milliseconds(100);
-			Net::Send(peer, Protocol::Encode(Protocol::VoiceData{ 0, SilencePacket(2400) }, Protocol::MessageType::kVoice), false);
+			Net::Send(peer, link, Protocol::Encode(Protocol::VoiceData{ 0, SilencePacket(2400) }, Protocol::MessageType::kVoice), false);
 		}
 
 		if (welcomed && now >= nextSend) {
@@ -1039,6 +1210,11 @@ int main(int argc, char* argv[])
 					std::cout << "replay done: " << replay.size() << " samples over " << replay.back().ms << " ms" << std::endl;
 				}
 			}
+			if (reviveTarget && !reviveSent && sequence >= REVIVE_AFTER) {
+				reviveSent = true;
+				Net::Send(peer, link, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
+				std::cout << "helped up player " << reviveTarget << std::endl;
+			}
 			// --climb: by the frame, which faces north at --x + 150
 			if (climb) {
 				const auto place = ClimbArgs::Where(*climb, std::chrono::duration_cast<ClimbArgs::Ms>(now - climbFrom));
@@ -1054,7 +1230,7 @@ int main(int argc, char* argv[])
 			const bool shoot = shootWeapon && !walking && std::floor((sequence + 1) * shootRate / 30.0) > std::floor(sequence * shootRate / 30.0);
 			if (timeHour >= 0.0f && sequence % 150 == 1) {
 				const float hour = static_cast<float>(std::fmod(timeDays, 1.0) * 24.0);
-				Net::Send(peer, Protocol::Encode(Protocol::WorldTime{ 0, hour, static_cast<float>(timeDays), worldspace, timeWeather }, Protocol::MessageType::kReportTime), false);
+				Net::Send(peer, link, Protocol::Encode(Protocol::WorldTime{ 0, hour, static_cast<float>(timeDays), worldspace, timeWeather }, Protocol::MessageType::kReportTime), false);
 				timeDays += timeStep / 24.0;
 			}
 			if (shootWeapon) {
@@ -1062,13 +1238,21 @@ int main(int argc, char* argv[])
 			}
 			if (sayRef && sequence % 90 == 5) {
 				const auto text = std::format("Test line {} - can you hear me?", ++linesSaid);
-				Net::Send(peer, Protocol::Encode(Protocol::Line{ 0, *sayRef, text }, Protocol::MessageType::kReportLine), true);
+				Net::Send(peer, link, Protocol::Encode(Protocol::Line{ 0, *sayRef, text }, Protocol::MessageType::kReportLine), true);
 			}
 			if (talkRef && sequence % 60 == 1) {
-				Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { talkRef, Protocol::ClaimReason::kInteract } }), true);
+				Net::Send(peer, link, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { talkRef, Protocol::ClaimReason::kInteract } }), true);
 			}
 			if (shoot) {
-				Net::Send(peer, Protocol::Encode(Protocol::Shot{ 0, ownRef }, Protocol::MessageType::kReportShot), false);
+				Net::Send(peer, link, Protocol::Encode(Protocol::Shot{ 0, ownRef }, Protocol::MessageType::kReportShot), false);
+				if (hitRef && hitsLeft) {
+					// As a game whose player hit its copy of the NPC: a numbered damage, for the game that runs it to take off.
+					--hitsLeft;
+					Net::Send(peer, link, Protocol::Encode(Protocol::ActorHealth{ .refId = hitRef, .health = hitShare, .seq = ++hitSeq }, Protocol::MessageType::kReportDamage), true);
+					if (!hitsLeft) {
+						std::cout << "hits: all " << hitSeq << " on " << std::hex << hitRef << std::dec << " reported" << std::endl;
+					}
+				}
 			}
 			if (flood != Flood::kNone && floodSent < floodCount) {
 				if (flood == Flood::kClaims) {
@@ -1076,16 +1260,16 @@ int main(int argc, char* argv[])
 					for (; claims.size() < FLOOD_CLAIMS_PER_PACKET && floodSent < floodCount; ++floodSent) {
 						claims.push_back({ floodFrom + floodSent, Protocol::ClaimReason::kUnowned });
 					}
-					Net::Send(peer, Protocol::Encode(claims), true);
+					Net::Send(peer, link, Protocol::Encode(claims), true);
 				}
 				for (std::uint32_t n = 0; flood != Flood::kClaims && n < FLOOD_PER_SEND && floodSent < floodCount; ++n, ++floodSent) {
 					const auto ref = floodFrom + floodSent;
 					if (flood == Flood::kKills) {
-						Net::Send(peer, Protocol::Encode(Protocol::ActorDeath{ ref, 0, true }, Protocol::MessageType::kReportDeath), true);
+						Net::Send(peer, link, Protocol::Encode(Protocol::ActorDeath{ ref, 0, true }, Protocol::MessageType::kReportDeath), true);
 					} else if (flood == Flood::kLoot) {
-						Net::Send(peer, Protocol::Encode(Protocol::ContainerChange{ ref, 0x0000000F, -1 }, Protocol::MessageType::kReportContainer), true);
+						Net::Send(peer, link, Protocol::Encode(Protocol::ContainerChange{ ref, 0x0000000F, -1 }, Protocol::MessageType::kReportContainer), true);
 					} else {
-						Net::Send(peer, Protocol::Encode(Protocol::RefPickedUp{ ref }, Protocol::MessageType::kReportPickup), true);
+						Net::Send(peer, link, Protocol::Encode(Protocol::RefPickedUp{ ref }, Protocol::MessageType::kReportPickup), true);
 					}
 				}
 				if (floodSent == floodCount) {
@@ -1108,11 +1292,11 @@ int main(int argc, char* argv[])
 				npc.sentMs = state.sentMs;  // sampled with our own state: the copies draw it by our clock (MirrorClock.h)
 				// Like the game: 20 a second near players (2 of every 3 sends), else 10.
 				if (npcSlow ? sequence % 3 == 0 : sequence % 3 != 0) {
-					Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorState>{ npc }, Protocol::MessageType::kActorStates), false);
+					Net::Send(peer, link, Protocol::Encode(std::vector<Protocol::ActorState>{ npc }, Protocol::MessageType::kActorStates), false);
 				}
 				state.x = state.y = 0.0f;
 			}
-			Net::Send(peer, Protocol::Encode(state), false);
+			Net::Send(peer, link, Protocol::Encode(state), false);
 		}
 	}
 

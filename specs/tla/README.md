@@ -1092,6 +1092,8 @@ Suggested fix (`"reaction"`): tell the script's reaction from the player's own p
 stage's script set during the set itself (the call that runs it) and reporting anything else; the model's fix reports
 all own play.
 
+Fixed in the code since: such a stage is held for 5 s and reported unless a friend has it by then (`StageLog::QuickSteps`).
+
 Rig repro: a quest with two stages a player can do in quick succession (pick up two quest items lying side by side, or
 an item next to the quest giver). The host does the first by its own play; the VM, standing at the second, does it as
 soon as its log says `QuestSync: set <quest> ... stage <N>` (within 3 s, real input: `key` to the VM). YES when the
@@ -1106,6 +1108,9 @@ set there: its script (items, XP, objectives it starts) never runs in the host's
 
 Suggested fix (`"carry"`): a stage's report carries the stages done before it in the reporter's game (as the session's
 list carries them for a joiner), and a game sets the missing ones first, in order.
+
+Fixed in the code since: a joiner's first report of a quest in a session goes out after the stages done below it
+(`StageLog::FirstReports`), as reports of their own, so nothing changes on the wire.
 
 Rig repro: two saves at different points of one quest: the VM's a stage ahead (a stage that adds an item or starts an
 objective, so its script shows). The VM joins and does the next stage by play. YES when the host's log has
@@ -3627,6 +3632,9 @@ same for a build asked of the host, fixed by PR 789's resend; a move or scrap of
 Suggested fix (`"resend"`, `WorkshopMoves_FixResend.cfg`, passes): keep the last report of each piece of the world that
 did not reach the server (made while not welcomed, or sent into a link that failed: the same `LinkOutbox` the requests
 use) and send it after the next welcome, as newer than what the welcome brought (`OursNewer` over the welcome's items).
+
+Fixed in the code (`src/game/WorkshopResend.h`, not run in a game yet), with one difference from the model's fix: a piece
+someone else moved or scrapped while the link was down stays theirs, and the friend's follows it.
 
 Rig recipe: the VM's player in workshop mode at Sanctuary, a pre-placed piece in their hands; `net drop` on the VM, and
 the player puts the piece down at once (within the 5 s before the rejoin). YES when, after the rejoin's welcome, the host's

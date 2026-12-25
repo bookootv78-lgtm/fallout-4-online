@@ -7,9 +7,12 @@
 #include "ServerFixture.h"
 
 #include "game/BuiltWalk.h"
+#include "game/SharedWorkshop.h"
+#include "game/UnlinkedPiece.h"
 #include "game/WorkshopApply.h"
 #include "game/WorkshopInbox.h"
 #include "game/WorkshopMove.h"
+#include "game/WorkshopResend.h"
 
 #include <algorithm>
 #include <cmath>
@@ -128,8 +131,41 @@ namespace
 		// WorkshopSync's scrap waits while the piece's cell isn't attached (scrapDeferred); off, the stand-in scraps at once.
 		bool scrapNeedsCell = false;
 
+		// What our reference is to the workbench and to the engine; one not named here is linked, as a bed or a crop is.
+		std::map<std::uint32_t, UnlinkedPiece::Facts> facts;
+		std::set<std::uint32_t>                       scripted;
+		std::set<std::uint32_t>                       held;  // in our player's hands in workshop mode
+		UnlinkedPiece::HeldScraps                     heldScraps;
+		std::uint32_t                                 host = 0;  // whose reports are the host's game's
+
+		UnlinkedPiece::Judgement Judged(std::uint32_t a_ref) const
+		{
+			const auto it = facts.find(a_ref);
+			return it != facts.end() ? UnlinkedPiece::Judge(it->second) : UnlinkedPiece::Judgement{ UnlinkedPiece::Take::kLinked };
+		}
+
+		// A loose piece the settlement came with, as a patio chair is.
+		void OwnLoose(std::uint32_t a_ref, float a_x)
+		{
+			Own(a_ref, a_x);
+			facts[a_ref] = { .link = UnlinkedPiece::Link::kNone, .sameBase = true, .piece = true, .sameSpace = true, .canScrap = true, .area = RemoteEdits::Verdict::kApply };
+		}
+
 		bool ScrapWorldRef(const Protocol::WorkshopItem& a_item)
 		{
+			if (held.contains(a_item.refId)) {
+				heldScraps.Note(a_item.refId);
+				return false;
+			}
+			if (const auto it = facts.find(a_item.refId); it != facts.end()) {
+				switch (SharedWorkshop::OnWorldScrapped(host != 0 && a_item.playerId == host, it->second.link, it->second.canScrap, false, scripted.contains(a_item.refId))) {
+				case SharedWorkshop::WorldScrapped::kSwitchOff:
+				case SharedWorkshop::WorldScrapped::kTakeOut:
+					break;
+				default:
+					return true;  // left standing
+				}
+			}
 			if (const auto it = own.find(a_item.refId); it != own.end()) {
 				const auto& at = world.at(it->second).at.position;
 				if (scrapNeedsCell && !loaded.contains(WorkshopCells::Exterior(COMMONWEALTH, at[0], at[1]))) {
@@ -151,7 +187,21 @@ namespace
 		{
 			const auto it = own.find(a_item.refId);
 			const bool buildable = it != own.end() && WorkshopApply::Shared(true, world.at(it->second).base == FRAME);  // WorkshopSync::Buildable
-			return buildable && !unmovable.contains(a_item.refId) ? std::optional<Copy>{ it->second } : std::nullopt;
+			const auto take = Judged(a_item.refId).take;
+			const bool may = take == UnlinkedPiece::Take::kLinked || take == UnlinkedPiece::Take::kTakeIn;
+			return buildable && may && !unmovable.contains(a_item.refId) ? std::optional<Copy>{ it->second } : std::nullopt;
+		}
+
+		bool OwnWaits(const Protocol::WorkshopItem& a_item) const { return Judged(a_item.refId).take == UnlinkedPiece::Take::kWait; }
+
+		bool LinkOwn(Copy, const Protocol::WorkshopItem& a_item)
+		{
+			const auto it = facts.find(a_item.refId);
+			if (it == facts.end() || it->second.link != UnlinkedPiece::Link::kNone) {
+				return false;
+			}
+			it->second.link = UnlinkedPiece::Link::kThisBench;
+			return true;
 		}
 
 		// A piece the settlement came with, at the spot.
@@ -310,6 +360,9 @@ namespace
 		void Frame()
 		{
 			++frames;
+			for (const auto ref : heldScraps.PutDown([this](std::uint32_t a_ref) { return held.contains(a_ref); })) {
+				inbox.Retry(inbox.Pending().For(ref));
+			}
 			const auto done = inbox.Drain(WorkshopInbox::APPLY_PER_FRAME, WorkshopInbox::APPLY_TIME_PER_FRAME, [this] { return now; },
 				[this](const Key& a_key, const Protocol::WorkshopItem& a_item) {
 					now += placeCost();
@@ -1465,6 +1518,167 @@ TEST("workshop session: a piece of the world a friend moves moves in your world,
 	CHECK(carol.world.empty());
 }
 
+TEST("workshop session: a loose piece a settlement came with, moved by the host or by a friend, moves in every game, is linked there, and goes with a later scrap; a late joiner has it so too")
+{
+	constexpr std::uint32_t CHAIR = 0x0010A99A;  // a patio chair no plugin links to the workbench
+	Fixture                 f;
+	const auto              alice = JoinAs(f, 1, "Alice");  // the host
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto host = GameAt(100.0f);
+	auto bob = GameAt(100.0f);
+	host.OwnLoose(CHAIR, 100.0f);
+	bob.OwnLoose(CHAIR, 100.0f);
+	host.host = bob.host = alice;
+	bob.Receive(Received(f, 2));
+
+	// The friend moves it: the host's moves, and is that workbench's from then on, so the scrap they ask for finds it.
+	f.fake->Deliver(2, Report(Wall(CHAIR, 150.0f)));
+	host.Receive(Received(f, 1));
+	host.RunUntilIdle();
+	CHECK(host.At(100.0f) == 0);
+	CHECK(host.At(150.0f) == 1);
+	CHECK(host.Judged(CHAIR).take == UnlinkedPiece::Take::kLinked);
+	CHECK(host.counts.ownLinked == 1);
+	CHECK(host.counts.ownRefused == 0);
+	bob.world[bob.own.at(CHAIR)].at.position[0] = 150.0f;
+	bob.facts[CHAIR].link = UnlinkedPiece::Link::kThisBench;  // their engine's drop
+
+	// The host moves it on: the friend's follows, linked already.
+	f.fake->Deliver(1, Report(Wall(CHAIR, 200.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(200.0f) == 1);
+	CHECK(bob.counts.ownLinked == 0);
+
+	// Carol joins with it where the plugin puts it: moved and linked by what the server kept.
+	JoinAs(f, 3, "Carol");
+	auto carol = GameAt(100.0f);
+	carol.OwnLoose(CHAIR, 100.0f);
+	carol.host = alice;
+	carol.Receive(Received(f, 3));
+	carol.RunUntilIdle();
+	CHECK(carol.At(200.0f) == 1);
+	CHECK(carol.counts.ownLinked == 1);
+
+	f.fake->Deliver(1, Report(Scrapped(Wall(CHAIR, 200.0f))));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	carol.Receive(Received(f, 3));
+	carol.RunUntilIdle();
+	CHECK(bob.world.empty());
+	CHECK(carol.world.empty());
+}
+
+TEST("workshop session: a loose piece that stands where the report puts it already is linked all the same")
+{
+	constexpr std::uint32_t BOWL = 0x0010A9A7;  // a dog bowl: loose junk, whose moves the physics share makes first
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(100.0f);
+	bob.OwnLoose(BOWL, 150.0f);
+	bob.Receive(Received(f, 2));
+	f.fake->Deliver(1, Report(Wall(BOWL, 150.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.counts.movedOwn == 0);
+	CHECK(bob.counts.ownLinked == 1);
+}
+
+TEST("workshop session: a loose piece of a quest or of another workbench stays where it is; one whose build area isn't loaded waits for it")
+{
+	constexpr std::uint32_t QUESTS = 0x0010A901, OTHERS = 0x0010A902, FAR_OFF = 0x0010A903;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(100.0f);
+	bob.OwnLoose(QUESTS, 100.0f);
+	bob.OwnLoose(OTHERS, 200.0f);
+	bob.OwnLoose(FAR_OFF, 300.0f);
+	bob.facts[QUESTS].quest = true;
+	bob.facts[OTHERS].link = UnlinkedPiece::Link::kOtherBench;
+	bob.facts[FAR_OFF].area = RemoteEdits::Verdict::kWait;
+	bob.Receive(Received(f, 2));
+	f.fake->Deliver(1, Report(Wall(QUESTS, 150.0f)));
+	f.fake->Deliver(1, Report(Wall(OTHERS, 250.0f)));
+	f.fake->Deliver(1, Report(Wall(FAR_OFF, 350.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(100.0f) == 1);
+	CHECK(bob.At(200.0f) == 1);
+	CHECK(bob.At(300.0f) == 1);
+	CHECK(bob.counts.ownRefused == 2);
+	CHECK(bob.counts.ownLinked == 0);
+	CHECK(bob.inbox.Pending().Size() == 1);
+
+	bob.facts[FAR_OFF].area = RemoteEdits::Verdict::kApply;
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 350.0f, 1000.0f));
+	bob.RunUntilIdle();
+	CHECK(bob.At(350.0f) == 1);
+	CHECK(bob.counts.ownLinked == 1);
+}
+
+TEST("workshop session: a scripted loose piece the host scrapped goes for a friend and a late joiner; a friend's scrap of one leaves the host's standing")
+{
+	constexpr std::uint32_t DOG_HOUSE = 0x0010A9A6, SECOND = 0x0010A9A5;
+	Fixture                 f;
+	const auto              alice = JoinAs(f, 1, "Alice");  // the host
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	const auto game = [&] {
+		auto made = GameAt(100.0f);
+		made.OwnLoose(DOG_HOUSE, 100.0f);
+		made.OwnLoose(SECOND, 200.0f);
+		made.scripted = { DOG_HOUSE, SECOND };
+		made.host = alice;
+		return made;
+	};
+	auto host = game();
+	auto bob = game();
+	bob.Receive(Received(f, 2));
+	f.fake->Deliver(1, Report(Scrapped(Wall(DOG_HOUSE, 100.0f))));
+	f.fake->Deliver(2, Report(Scrapped(Wall(SECOND, 200.0f))));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	host.Receive(Received(f, 1));
+	host.RunUntilIdle();
+	CHECK(bob.At(100.0f) == 0);
+	CHECK(host.At(200.0f) == 1);
+
+	JoinAs(f, 3, "Carol");
+	auto carol = game();
+	carol.Receive(Received(f, 3));
+	carol.RunUntilIdle();
+	CHECK(carol.At(100.0f) == 0);
+}
+
+TEST("workshop session: the host's scrap of a piece a friend holds in workshop mode is made when they put it down, with no cell attaching")
+{
+	constexpr std::uint32_t CHAIR = 0x0010A99A;
+	Fixture                 f;
+	const auto              alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(100.0f);
+	bob.OwnLoose(CHAIR, 100.0f);
+	bob.host = alice;
+	bob.held.insert(CHAIR);
+	bob.Receive(Received(f, 2));
+	f.fake->Deliver(1, Report(Scrapped(Wall(CHAIR, 100.0f))));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	bob.Frame();
+	CHECK(bob.At(100.0f) == 1);
+	bob.held.clear();
+	bob.Frame();
+	bob.RunUntilIdle();
+	CHECK(bob.At(100.0f) == 0);
+	CHECK(bob.inbox.Pending().Size() == 0);
+}
+
 // The exterior cells either side of the edge at x = 4096 (grid x, y), for the carries below.
 constexpr std::pair<std::int32_t, std::int32_t> CELL_0{ 0, 0 };
 constexpr std::pair<std::int32_t, std::int32_t> CELL_1{ 1, 0 };
@@ -2014,4 +2228,269 @@ TEST("workshop session: two copies of one crate at one spot after a load: the on
 	CHECK(bob.world.at(kept).held == 6);    // his stash, in the one kept
 	CHECK(bob.inventory == 0);              // none of it in his pockets
 	CHECK(bob.counts.leftovers == 1);
+}
+
+namespace
+{
+	// A friend's game over a link failure, as far as its moves and scraps of the settlement's own pieces go: what the session
+	// said last of each, its own reports kept, and when the session's building is all here again (WorkshopSync's Apply, Reset,
+	// OnWelcome, OnCaughtUp and ResendEdits).
+	struct Rejoiner
+	{
+		WorkshopResend::Heard        heard;
+		WorkshopResend::Reports      reports;
+		WorkshopResend::CatchUp      catchUp;
+		SharedWorkshop::Requests     requests;
+		std::uint32_t                us = 0;
+		std::vector<std::uint32_t>   askedAgain;  // the pieces of the requests asked again at the last rejoin
+		std::map<std::uint32_t, float> stands;  // where each piece of the world is in its world (none: scrapped)
+
+		static WorkshopResend::Report Of(const Protocol::WorkshopItem& a_item) { return { a_item, UsedIds::Of(a_item.refId, 0) }; }
+
+		void Take(const Packets& a_packets)
+		{
+			for (const auto& packet : a_packets) {
+				if (packet.empty()) {
+					continue;
+				}
+				std::vector<Protocol::WorkshopItem> items;
+				if (packet[0] == Type(MT::kWorkshopItem)) {
+					items.push_back(*Protocol::DecodeWorkshopItem(packet));
+				} else if (packet[0] == Type(MT::kWorkshopItems)) {
+					CHECK(!catchUp.Done(Clock::time_point{}));  // never after the list that says it is all here
+					items = *Protocol::DecodeWorkshopItems(packet);
+				} else if (packet[0] == Type(MT::kDropList) && Protocol::DecodeDropList(packet)->last) {
+					catchUp.Told();
+				}
+				for (const auto& item : items) {
+					const auto known = heard.Of(item.playerId, item.refId);
+					heard.Note(item);
+					if (reports.Arrived(item, known, us) == WorkshopResend::Newer::kOurs) {
+						continue;
+					}
+					if (item.op == Protocol::WorkshopOp::kScrapped) {
+						stands.erase(item.refId);
+					} else {
+						stands[item.refId] = item.position[0];
+					}
+				}
+			}
+		}
+
+		// A scrap of a piece asked of the host's game: into a link that fails.
+		void AskScrap(std::uint32_t a_ref)
+		{
+			const auto seq = requests.Open(Protocol::WorkshopRequestOp::kScrap, a_ref, BENCH, Clock::time_point{});
+			REQUIRE(seq);
+			Protocol::WorkshopRequest request;
+			request.seq = *seq;
+			request.op = Protocol::WorkshopRequestOp::kScrap;
+			request.workshop = BENCH;
+			request.target = a_ref;
+			requests.Asked(*seq, request, heard.Of(0, a_ref));
+			requests.LinkLost([](const auto&) { return false; });
+		}
+
+		// Back in the session as a_peer, its building taken, and what is ours to say sent.
+		void Rejoin(Fixture& a_f, PeerId a_peer, std::uint64_t a_identity)
+		{
+			heard.Again();
+			catchUp.Welcomed(Clock::time_point{});
+			us = JoinAs(a_f, a_peer, "Bob", a_identity);
+			Take(Received(a_f, a_peer));
+			CHECK(!catchUp.Done(Clock::time_point{}));  // not before our record is answered
+			a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::DropRecord{}));
+			Take(Received(a_f, a_peer));
+			REQUIRE(catchUp.Done(Clock::time_point{}));
+			std::size_t dropped = 0;
+			const auto  again = requests.ResendChecked(
+				Clock::time_point{},
+				[&](const SharedWorkshop::Pending& a_pending) {
+					return heard.Unchanged(us, a_pending.known ? a_pending.known->playerId : 0, a_pending.asked->target, a_pending.known);
+				},
+				dropped);
+			askedAgain.clear();
+			for (const auto& [seq, request] : again) {
+				askedAgain.push_back(request.target);
+			}
+			for (const auto& report : reports.Take()) {
+				a_f.fake->Deliver(a_peer, Report(report.item));
+			}
+			Sync(a_f, a_peer);
+		}
+	};
+
+	// Where the session has a piece for one who joins now: none if it is scrapped, or was never moved.
+	std::optional<Protocol::WorkshopItem> KeptFor(Fixture& a_f, PeerId a_peer, std::uint32_t a_ref)
+	{
+		JoinAs(a_f, a_peer, "Carol");
+		std::optional<Protocol::WorkshopItem> kept;
+		for (const auto& packet : Received(a_f, a_peer)) {
+			if (!packet.empty() && packet[0] == Type(MT::kWorkshopItems)) {
+				const auto items = Protocol::DecodeWorkshopItems(packet);
+				for (const auto& item : *items) {
+					if (item.refId == a_ref) {
+						CHECK(!kept);  // once
+						kept = item;
+					}
+				}
+			}
+		}
+		return kept;
+	}
+
+	constexpr std::uint32_t BED = 0x0001A2B3;  // a piece the settlement came with
+}
+
+TEST("workshop session: a move and a scrap a friend makes while their link is down reach everyone once they are back")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob", 0xB0B);
+	f.fake->Deliver(1, Report(Wall(BED, 100.0f)));
+	f.fake->Deliver(1, Report(Wall(BED + 1, 200.0f)));
+	Sync(f, 1);
+	Rejoiner bob;
+	bob.Take(Received(f, 2));
+	REQUIRE(bob.stands.at(BED) == 100.0f);
+
+	f.fake->Drop(2);
+	bob.reports.Keep(Rejoiner::Of(Wall(BED, 500.0f)));
+	bob.stands[BED] = 500.0f;
+	bob.reports.Keep(Rejoiner::Of(Scrapped(Wall(BED + 1, 200.0f))));
+	bob.stands.erase(BED + 1);
+	bob.Rejoin(f, 3, 0xB0B);
+	CHECK(bob.stands.at(BED) == 500.0f);    // the welcome's older move did not undo it
+	CHECK(!bob.stands.contains(BED + 1));
+
+	Rejoiner alice;
+	alice.Take(Received(f, 1));
+	CHECK(alice.stands[BED] == 500.0f);
+	const auto bed = KeptFor(f, 4, BED);
+	REQUIRE(bed);
+	CHECK(bed->position[0] == 500.0f);
+	const auto other = KeptFor(f, 5, BED + 1);
+	REQUIRE(other);
+	CHECK(other->op == Protocol::WorkshopOp::kScrapped);
+}
+
+TEST("workshop session: what the host moved or scrapped while a friend's link was down stands, and the friend's piece follows it")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob", 0xB0B);
+	f.fake->Deliver(1, Report(Wall(BED, 100.0f)));
+	Sync(f, 1);
+	Rejoiner bob;
+	bob.Take(Received(f, 2));
+	f.fake->Drop(2);
+	bob.reports.Keep(Rejoiner::Of(Wall(BED, 500.0f)));
+	bob.reports.Keep(Rejoiner::Of(Wall(BED + 1, 600.0f)));
+	bob.stands = { { BED, 500.0f }, { BED + 1, 600.0f } };
+	f.fake->Deliver(1, Report(Wall(BED, 800.0f)));
+	f.fake->Deliver(1, Report(Scrapped(Wall(BED + 1, 200.0f))));
+	Sync(f, 1);
+	bob.Rejoin(f, 3, 0xB0B);
+	CHECK(bob.stands.at(BED) == 800.0f);
+	CHECK(!bob.stands.contains(BED + 1));
+	const auto bed = KeptFor(f, 4, BED);
+	REQUIRE(bed);
+	CHECK(bed->position[0] == 800.0f);
+}
+
+TEST("workshop session: a move that did reach the server before the link failed changes nothing sent again")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob", 0xB0B);
+	const auto t0 = Clock::time_point{} + std::chrono::hours(1);
+	Rejoiner   bob;
+	bob.reports.Sent(Rejoiner::Of(Wall(BED, 500.0f)), t0);
+	bob.stands[BED] = 500.0f;
+	f.fake->Deliver(2, Report(Wall(BED, 500.0f)));
+	f.fake->Deliver(2, Report(Scrapped(Wall(BED + 1, 200.0f))));
+	bob.reports.Sent(Rejoiner::Of(Scrapped(Wall(BED + 1, 200.0f))), t0);
+	Sync(f, 2);
+	f.fake->Drop(2);
+	bob.reports.LinkLost(t0 + std::chrono::seconds(20));
+	Received(f, 1);
+	bob.Rejoin(f, 3, 0xB0B);
+	CHECK(bob.stands.at(BED) == 500.0f);
+	Rejoiner alice;
+	alice.stands[BED + 1] = 1.0f;
+	alice.Take(Received(f, 1));
+	CHECK(alice.stands.contains(BED + 1));  // the scrap is not told twice
+	const auto bed = KeptFor(f, 4, BED);
+	REQUIRE(bed);
+	CHECK(bed->position[0] == 500.0f);
+}
+
+TEST("workshop session: a friend who moved a piece twice as the link failed keeps the last place, whether the first move arrived or was lost too")
+{
+	for (const bool hostsBefore : { true, false }) {  // moved by the host once before, or never by anyone
+		for (const bool firstArrived : { true, false }) {
+			Fixture f;
+			JoinAs(f, 1, "Alice");
+			JoinAs(f, 2, "Bob", 0xB0B);
+			if (hostsBefore) {
+				f.fake->Deliver(1, Report(Wall(BED, 100.0f)));
+				Sync(f, 1);
+			}
+			const auto t0 = Clock::time_point{} + std::chrono::hours(1);
+			Rejoiner   bob;
+			bob.Take(Received(f, 2));
+			bob.reports.Sent(Rejoiner::Of(Wall(BED, 300.0f)), t0);
+			if (firstArrived) {
+				f.fake->Deliver(2, Report(Wall(BED, 300.0f)));
+				Sync(f, 2);
+			}
+			bob.reports.Sent(Rejoiner::Of(Wall(BED, 500.0f)), t0 + std::chrono::seconds(5));  // into the link as it fails
+			bob.stands[BED] = 500.0f;
+			f.fake->Drop(2);
+			bob.reports.LinkLost(t0 + std::chrono::seconds(20));
+			bob.Rejoin(f, 3, 0xB0B);
+			CHECK(bob.stands.at(BED) == 500.0f);
+			Rejoiner alice;
+			alice.Take(Received(f, 1));
+			CHECK(alice.stands[BED] == 500.0f);
+			const auto bed = KeptFor(f, 4, BED);
+			REQUIRE(bed);
+			CHECK(bed->position[0] == 500.0f);
+		}
+	}
+}
+
+TEST("workshop session: a scrap a friend asked of a piece they had moved themselves is asked again, but not once the host moved it since")
+{
+	for (const bool firstArrived : { true, false }) {
+		for (const bool hostMovedSince : { false, true }) {
+			Fixture f;
+			JoinAs(f, 1, "Alice");
+			JoinAs(f, 2, "Bob", 0xB0B);
+			f.fake->Deliver(1, Report(Wall(BED, 100.0f)));
+			Sync(f, 1);
+			Rejoiner bob;
+			bob.Take(Received(f, 2));
+			const auto t0 = Clock::time_point{} + std::chrono::hours(1);
+			bob.reports.Sent(Rejoiner::Of(Wall(BED, 300.0f)), t0);
+			if (firstArrived) {
+				f.fake->Deliver(2, Report(Wall(BED, 300.0f)));
+				Sync(f, 2);
+			}
+			bob.stands[BED] = 300.0f;
+			f.fake->Drop(2);
+			bob.reports.LinkLost(t0 + std::chrono::seconds(20));
+			bob.AskScrap(BED);
+			if (hostMovedSince) {
+				f.fake->Deliver(1, Report(Wall(BED, 800.0f)));
+				Sync(f, 1);
+			}
+			bob.Rejoin(f, 3, 0xB0B);
+			CHECK(bob.askedAgain.size() == (hostMovedSince ? 0u : 1u));
+			CHECK(bob.stands.at(BED) == (hostMovedSince ? 800.0f : 300.0f));
+			const auto bed = KeptFor(f, 4, BED);
+			REQUIRE(bed);
+			CHECK(bed->position[0] == (hostMovedSince ? 800.0f : 300.0f));  // the host scraps it where it stands
+		}
+	}
 }

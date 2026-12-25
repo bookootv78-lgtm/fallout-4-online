@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/PingGestures.h"
+#include "game/PingRules.h"
 
 // Playing together: the player list, teleporting to friends, pings (PingRules.h), shared kill XP, the kill feed
 // and connection warnings. Main thread only.
@@ -16,6 +18,7 @@ namespace Party
 
 	void ApplyStatus(const Protocol::PlayerStatus& a_status);
 	void ApplyPing(const Protocol::Ping& a_ping);
+	void ApplyPingWord(const Protocol::PingWord& a_word);
 	void ApplyXp(const Protocol::XpGain& a_gain);
 
 	// A shared quest reward's XP (QuestRewards): given as the game gives quest XP, never taken for a kill of ours (not reported, not
@@ -58,6 +61,12 @@ namespace Party
 	[[nodiscard]] std::string PlayerLine(std::uint32_t a_id);
 	void TeleportToTarget();
 
+	// A mission's move took a friend somewhere and our player goes along (StoryShare): beside where they landed, with none of the
+	// key's refusals, which the caller waits out. False: the place can't be named here. TeleportedTo says when they arrived.
+	bool BringTo(std::uint32_t a_id, std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& a_position);
+	// A teleport is on its way: the place loads.
+	[[nodiscard]] bool Arriving();
+
 	// A friend's quest stage would move our player along with them (QuestSync's follow offer): the teleport key now goes
 	// to that friend. Returns the line saying what keeps the teleport from going right now ("" = nothing does).
 	[[nodiscard]] std::string OfferFollow(std::uint32_t a_id);
@@ -67,10 +76,11 @@ namespace Party
 	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point> TeleportedTo(std::uint32_t a_id);
 	// A teleport to this friend is on its way (their cell loading): our player isn't beside them until it lands.
 	[[nodiscard]] bool TeleportingTo(std::uint32_t a_id);
-	void SendPing();
+	// The ping key was touched: a ping, another meaning for the last one, or its end (PingGestures::Own).
+	void TouchPing(const PingGestures::Touch& a_touch);
 
-	// The pings shown on the compass: who pinged (their marker color) and where the target is now, in our player's cell
-	// or worldspace or elsewhere.
+	// The pings shown on the compass and in the world: who pinged (their marker color) and where the target is now, in our
+	// player's cell or worldspace or elsewhere, how it reads, and where its mark hangs.
 	struct PingMarker
 	{
 		std::uint32_t pinger = 0;
@@ -78,8 +88,13 @@ namespace Party
 		std::uint32_t worldspace = 0;
 		float         x = 0.0f;
 		float         y = 0.0f;
+		PingGestures::Reading reading = PingGestures::Reading::kLook;
+		PingRules::Vec        mark;
 	};
 	[[nodiscard]] std::vector<PingMarker> PingMarkers();
+
+	// Where our player looks: from the camera, along their look.
+	[[nodiscard]] PingRules::Ray LookNow(RE::PlayerCharacter* a_player);
 
 	// Round trip to the server in milliseconds (0 = not measured yet).
 	[[nodiscard]] std::uint32_t RoundTripMs();

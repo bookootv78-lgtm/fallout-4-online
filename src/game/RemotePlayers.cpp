@@ -1,4 +1,5 @@
-﻿#include "game/RemotePlayers.h"
+﻿#include "game/RadioTogether.h"
+#include "game/RemotePlayers.h"
 #include "game/ArmorFrames.h"
 #include "trace/Mark.h"
 #include "game/ClickWatch.h"
@@ -16,6 +17,7 @@
 #include "game/FriendLight.h"
 #include "game/FriendPlace.h"
 #include "game/GameStop.h"
+#include "game/GrabSync.h"
 #include "game/GraphInfo.h"
 #include "game/HeldCopy.h"
 #include "game/Hud.h"
@@ -1883,6 +1885,10 @@ namespace RemotePlayers
 		constexpr auto HOLD_LOG_INTERVAL = 10s;
 		void CheckHold(RemotePlayer& a_player, RE::Actor* a_actor, const RE::NiPoint3& a_target, float a_speed, Clock::time_point a_now)
 		{
+			if (GrabSync::Has(a_actor)) {
+				a_player.lastTarget.reset();  // the pair places it; afresh once it is over
+				return;
+			}
 			const auto last = a_player.lastTarget;
 			a_player.lastTarget = a_target;
 			if (!last || !a_actor->Get3D()) {
@@ -2257,6 +2263,7 @@ namespace RemotePlayers
 		void DeleteActor(RemotePlayer& a_player)
 		{
 			DeleteLight(a_player);
+			RadioTogether::BeforeStandInDeleted(a_player.actor.get_handle());
 			const auto actor = GetActor(a_player);
 			EndClimb(a_player, actor);
 			// Whoever fights it as it goes is turned on the next one for this friend (StandInSilence::Book, TurnFoes): left
@@ -3236,6 +3243,12 @@ namespace RemotePlayers
 	bool Has(std::uint32_t a_id)
 	{
 		return a_id != 0 && players.contains(a_id);
+	}
+
+	bool Up(std::uint32_t a_id)
+	{
+		const auto it = players.find(a_id);
+		return it != players.end() && !it->second.downed && it->second.health > 0;
 	}
 
 	std::string NameOf(std::uint32_t a_id)
@@ -4448,6 +4461,7 @@ namespace RemotePlayers
 				const auto heard = (std::max)(a_remote.states.arrived, a_remote.states.refusedAt);
 				facts.away = there.GetDistance(a_player->data.location);
 				facts.wanted = facts.away <= StandInDraw::NEAR && a_now - heard <= StateBuffer::STALE_AFTER && (a_remote.face || a_now - a_remote.knownAt >= FACE_GRACE);
+				facts.theirLoad = a_remote.loading.Now(a_now).has_value();
 				facts.placed = actor != nullptr;
 				facts.spawnFailed = a_remote.spawnFailed;
 				if (actor) {
