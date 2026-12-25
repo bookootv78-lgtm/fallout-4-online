@@ -47,6 +47,12 @@
 //                               hearing of it, as a friend's game does for a press on its copy; BuiltPress.h)
 //           [--own-piece BASEHEX:BENCHHEX:X:Y:Z[:MOVE_SECONDS:MOVE_X:SCRAP_SECONDS]]  (a powered piece this bot built at that offset from its place, moved and
 //                               scrapped that long after the welcome; prints the presses on it it hears; OwnPiece.h)
+//           [--chat TEXT]  (Fallout 4 Online: says TEXT in text chat once welcomed; every chat line heard is printed "chat: player N: text")
+//           [--trader CAPS]  (Fallout 4 Online: says yes to any trade asked of it, offers CAPS caps, confirms once the other did,
+//                             and answers the server's take as done; prints "trade: ..." for each step)
+//           [--recruit REFHEX]  (reports that its followers now hold this NPC, as recruiting a companion does, once welcomed)
+//           [--hit-delay SECONDS]  (with --hit-player: the hit goes that long after the player is in, not at once)
+//           [--trade-with PLAYERID]  (with --trader: asks that player to trade once they are in)
 //           [--rejoin-loop N]  (abuse: leaves and joins again N times, each as soon as it is welcomed; with --identity, to
 //                               show the server keeps its world-state budget across rejoins)
 //
@@ -252,6 +258,19 @@ int main(int argc, char* argv[])
 	std::uint32_t floodCount = 0;
 	std::uint32_t floodSent = 0;
 	int           rejoins = 0;  // --rejoin-loop: joins still to make after this one
+	std::string   chatText;     // --chat
+	std::int64_t  traderCaps = -1;  // --trader: caps offered (-1: trades are not answered)
+	int           traderConfirms = 0;   // confirmations sent in this trade (an offer resets both sides')
+	std::uint32_t tradeWith = 0;        // --trade-with
+	int           hitDelay = 0;         // --hit-delay
+	std::uint32_t recruitRef = 0;       // --recruit
+	std::optional<std::chrono::steady_clock::time_point> hitAt;  // when the delayed hit goes
+	std::optional<std::chrono::steady_clock::time_point> markerAt;  // --marker: when the found marker is reported
+	std::optional<std::chrono::steady_clock::time_point> reviveAt;  // --revive: the next help-up ask (again every 2 s until helped)
+	int  reviveAsks = 0;
+	bool reviveDone = false;
+	bool          tradeAsked = false;
+	bool          tradeOffered = false;
 	int           worldStates = 0;
 
 	if (argc % 2 == 0) {
@@ -445,6 +464,16 @@ int main(int argc, char* argv[])
 			const auto from = colon != std::string_view::npos ? value.find(':', colon + 1) : std::string_view::npos;
 			ok = colon != std::string_view::npos && flood != Flood::kNone && ParseNumber(value.substr(colon + 1, from == std::string_view::npos ? std::string_view::npos : from - colon - 1), floodCount) &&
 			     (from == std::string_view::npos || ParseNumber(value.substr(from + 1), floodFrom, 16));
+		} else if (key == "--chat") {
+			chatText = value;
+		} else if (key == "--recruit") {
+			ok = ParseNumber(value, recruitRef, 16) && recruitRef != 0;
+		} else if (key == "--hit-delay") {
+			ok = ParseNumber(value, hitDelay) && hitDelay >= 0 && hitDelay <= 3600;
+		} else if (key == "--trade-with") {
+			ok = ParseNumber(value, tradeWith) && tradeWith > 0;
+		} else if (key == "--trader") {
+			ok = ParseNumber(value, traderCaps) && traderCaps >= 0 && traderCaps <= Protocol::MAX_TRADE_CAPS;
 		} else if (key == "--rejoin-loop") {
 			ok = ParseNumber(value, rejoins) && rejoins >= 0;
 		} else if (key == "--replay") {
@@ -622,6 +651,17 @@ int main(int argc, char* argv[])
 								climbSteps = ClimbArgs::Script(*climb);
 								climbFrom = climbStatusAt = climbFrameAt = Clock::now();
 							}
+							if (recruitRef) {
+								Net::Send(peer, link, Protocol::Encode(Protocol::CompanionReport{ recruitRef, true }), true);
+							}
+							if (!chatText.empty()) {
+								Net::Send(peer, link, Protocol::Encode(Protocol::ChatLine{ 0, chatText }, Protocol::MessageType::kChat), true);
+							}
+							if (reviveTarget && !reviveDone) {
+								// The server takes a help-up only from beside the downed player as it last saw us: let our walk
+								// report a position first.
+								reviveAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+							}
 							if (sendPing) {
 								Net::Send(peer, link, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
 							}
@@ -640,7 +680,8 @@ int main(int argc, char* argv[])
 								Net::Send(peer, link, Protocol::Encode(Protocol::XpGain{ 0, xpGain }, Protocol::MessageType::kReportXp), true);
 							}
 							if (markerRef) {
-								Net::Send(peer, link, Protocol::Encode(Protocol::MarkersFound{ 0, { { markerRef, 3 } } }, Protocol::MessageType::kReportMarkers), true);
+								// A server takes map markers only once our game has said where we are: after our first state.
+								markerAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
 							}
 							if (questDone) {
 								Net::Send(peer, link, Protocol::Encode(Protocol::QuestDone{ 0, questDone }, Protocol::MessageType::kReportQuestDone), true);
@@ -684,6 +725,59 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kChatRelay:
+						if (const auto msg = Protocol::DecodeChatLine(data)) {
+							std::cout << "chat: player " << msg->playerId << ": " << msg->text << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kTradeUpdate:
+						if (const auto msg = Protocol::DecodeTradeMsg(data)) {
+							using Op = Protocol::TradeOp;
+							const auto send = [&](Protocol::TradeMsg a_msg) { Net::Send(peer, link, Protocol::Encode(a_msg, Protocol::MessageType::kTrade), true); };
+							switch (msg->op) {
+							case Op::kAsked:
+								std::cout << "trade: asked by player " << msg->otherId << std::endl;
+								if (traderCaps >= 0) {
+									traderConfirms = 0;
+									tradeOffered = true;
+									send({ .op = Op::kAccept, .tradeId = msg->tradeId });
+									send({ .op = Op::kOffer, .tradeId = msg->tradeId, .caps = static_cast<std::uint32_t>(traderCaps) });
+								}
+								break;
+							case Op::kState:
+								std::cout << "trade: state caps " << msg->caps << " their caps " << msg->theirCaps << " their items " << msg->theirs.size()
+										  << ((msg->flags & Protocol::TradeMsg::kTheirsConfirmed) ? " (they confirmed)" : "") << std::endl;
+								if (traderCaps >= 0 && !tradeOffered) {
+									tradeOffered = true;
+									send({ .op = Op::kOffer, .tradeId = msg->tradeId, .caps = static_cast<std::uint32_t>(traderCaps) });
+								}
+								// The one who asked confirms first; the one asked, once the other has. Again after an offer reset both.
+								if (traderCaps >= 0 && tradeOffered && !(msg->flags & Protocol::TradeMsg::kMineConfirmed) && traderConfirms < 6 &&
+									(tradeAsked || (msg->flags & Protocol::TradeMsg::kTheirsConfirmed))) {
+									++traderConfirms;
+									send({ .op = Op::kConfirm, .tradeId = msg->tradeId });
+								}
+								break;
+							case Op::kTake:
+								std::cout << "trade: take caps " << msg->caps << " items " << msg->mine.size() << std::endl;
+								send({ .op = Op::kTaken, .tradeId = msg->tradeId, .flags = Protocol::TradeMsg::kOk });
+								break;
+							case Op::kGive:
+								std::cout << "trade: given caps " << msg->caps << " items " << msg->mine.size() << std::endl;
+								break;
+							case Op::kDone:
+								std::cout << "trade: done with player " << msg->otherId << std::endl;
+								tradeOffered = false;
+								break;
+							case Op::kCancelled:
+								std::cout << "trade: cancelled, reason " << static_cast<int>(msg->reason) << std::endl;
+								tradeOffered = false;
+								break;
+							default:
+								break;
+							}
+						}
+						break;
 					case Protocol::MessageType::kReject:
 						if (const auto msg = Protocol::DecodeReject(data)) {
 							std::cout << "rejected: " << msg->reason << '\n';
@@ -698,6 +792,17 @@ int main(int argc, char* argv[])
 							}
 							// Players already here are announced right after our Welcome, so this
 							// covers a target who joined before us as well as one who joins later.
+							if (tradeWith == msg->playerId && traderCaps >= 0 && !tradeAsked) {
+								tradeAsked = true;
+								traderConfirms = 0;
+								std::cout << "trade: asking player " << tradeWith << std::endl;
+								Net::Send(peer, link, Protocol::Encode(Protocol::TradeMsg{ .op = Protocol::TradeOp::kRequest, .otherId = tradeWith }, Protocol::MessageType::kTrade), true);
+							}
+							if (hitPlayer.playerId == msg->playerId && !hitSent && hitDelay > 0) {
+								hitSent = true;
+								hitAt = std::chrono::steady_clock::now() + std::chrono::seconds(hitDelay);
+								std::cout << "player hit in " << hitDelay << " s" << std::endl;
+							}
 							if (hitPlayer.playerId == msg->playerId && !hitSent) {
 								hitSent = true;
 								std::cout << "reporting player hit" << std::endl;
@@ -810,6 +915,9 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kPlayerStatus:
 						if (const auto msg = Protocol::DecodePlayerStatus(data)) {
 							std::cout << "status: player " << msg->playerId << " hp " << int(msg->health) << " level " << msg->level << std::hex << " location " << msg->location << " cell " << msg->cell << std::dec << (msg->downed ? " downed" : "") << std::endl;
+							if (msg->playerId == reviveTarget && !msg->downed && reviveAsks > 0) {
+								reviveDone = true;  // up again: no more asks
+							}
 						}
 						break;
 					case Protocol::MessageType::kRevived:
@@ -980,6 +1088,27 @@ int main(int argc, char* argv[])
 		const auto now = Clock::now();
 		if (seconds > 0 && now - start > std::chrono::seconds(seconds)) {
 			break;
+		}
+
+		if (markerAt && std::chrono::steady_clock::now() >= *markerAt && welcomed) {
+			markerAt.reset();
+			Net::Send(peer, link, Protocol::Encode(Protocol::MarkersFound{ 0, { { markerRef, 3 } } }, Protocol::MessageType::kReportMarkers), true);
+		}
+
+		if (reviveAt && std::chrono::steady_clock::now() >= *reviveAt && welcomed) {
+			reviveAt.reset();
+			if (!reviveDone && reviveAsks < 15) {
+				++reviveAsks;
+				std::cout << "asking to help player " << reviveTarget << " up (" << reviveAsks << ")" << std::endl;
+				Net::Send(peer, link, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
+				reviveAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+			}
+		}
+
+		if (hitAt && std::chrono::steady_clock::now() >= *hitAt && welcomed) {
+			hitAt.reset();
+			std::cout << "reporting player hit" << std::endl;
+			Net::Send(peer, link, Protocol::Encode(hitPlayer, Protocol::MessageType::kPlayerHit), true);
 		}
 
 		// --rejoin-loop: gone as soon as welcomed, and back (the hello is sent again on connecting).

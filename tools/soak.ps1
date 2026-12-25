@@ -1,6 +1,7 @@
 # End-to-end soak test: the standalone server with several fake players (F4MPBot) on this machine.
 #
 #   tools\soak.ps1 [-Seconds 45] [-Port 7801] [-SharedStory] [-Abuse] [-Build] [-KeepLogs] [-Mode releasedbg]
+#                   [-Bin <folder with F4MPServer.exe and F4MPBot.exe>] [-Public]
 #
 # Starts F4MPServer.exe on 127.0.0.1:Port, then:
 #   Raider  (player 1)  sets the time of day, shoots, and hits the Owner with an NPC once the Owner is in
@@ -14,6 +15,10 @@
 # Then checks exit codes, the server log and what each bot heard. Prints PASS/FAIL and exits 1 on
 # failure. Logs go to a temp folder (kept on failure or with -KeepLogs).
 # -Abuse runs the abuse scenario instead (described where it starts).
+# -Bin takes the server and bot from another folder (a build artifact, the home-server kit) instead of the build folder.
+# -Public (Fallout 4 Online) runs the server with the public server's rules on: --pvp, --loot-turns, --reset-dead, --own-story,
+# a companions file, an events file and a welcome file; then also checks that the events file names the bots that joined
+# and that the Owner's companion is kept for it in the companions file (tools/autotest runs it this way).
 param(
 	[int]$Seconds = 45,
 	[int]$Port = 7801,
@@ -21,7 +26,9 @@ param(
 	[switch]$Abuse,
 	[switch]$Build,
 	[switch]$KeepLogs,
-	[string]$Mode = 'releasedbg'
+	[string]$Mode = 'releasedbg',
+	[string]$Bin = '',
+	[switch]$Public
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,7 +37,7 @@ if ($Seconds -lt 20) { throw '-Seconds must be at least 20' }
 if ($Port -eq 7779) { throw 'Port 7779 is for real games; pick another' }
 
 $root = Split-Path $PSScriptRoot -Parent
-$bin = Join-Path $root "build\windows\x64\$Mode"
+$bin = if ($Bin) { (Resolve-Path $Bin).Path } else { Join-Path $root "build\windows\x64\$Mode" }
 $serverExe = Join-Path $bin 'F4MPServer.exe'
 $botExe = Join-Path $bin 'F4MPBot.exe'
 
@@ -257,17 +264,26 @@ try {
 
 	$serverArgs = @('--port', "$Port", '--max-players', '8', '--loopback-only')
 	if ($SharedStory) { $serverArgs += '--shared-story' }
+	if ($Public) {
+		$companionsFile = Join-Path $logDir 'companions.txt'
+		$eventsFile = Join-Path $logDir 'events.txt'
+		$welcomeFile = Join-Path $logDir 'welcome.txt'
+		Set-Content -Path $welcomeFile -Value 'Welcome to the soak test server.'
+		$serverArgs += @('--pvp', '--loot-turns', '--reset-dead', '--no-spawn-shield', '--companions-file', $companionsFile, '--events-file', $eventsFile, '--welcome-file', $welcomeFile)
+		if (-not $SharedStory) { $serverArgs += '--own-story' }
+	}
 	Start-Exe 'server' $serverExe $serverArgs | Out-Null
 	Require (Wait-Log "listening on UDP port $Port") "server listens on port $Port"
 
 	Write-Host 'Starting Raider, Owner, Looter'
 	Start-Bot 'raider' 'Raider' $Seconds @('--time', '14', '--time-step', '1', '--weather', '0001E0F2', '--shoot', '0000463F',
-		'--hit-player', "2:15:$attacker", '--radius', '200') | Out-Null
+		'--radius', '200') | Out-Null
 	Require (Wait-Log 'server: player 1 joined from ') 'Raider joins as player 1'
-	Start-Bot 'owner' 'Owner' $Seconds @('--own', $npc, '--say', $npc, '--radius', '400') | Out-Null
+	Start-Bot 'owner' 'Owner' $Seconds (@('--own', $npc, '--say', $npc, '--radius', '400') + $(if ($Public) { @('--recruit', $npc, '--identity', '00000000000F4E02') } else { @() })) | Out-Null
 	Require (Wait-Log 'server: player 2 joined from ') 'Owner joins as player 2'
 	Start-Bot 'looter' 'Looter' $Seconds @('--loot', "${container}:${item}:-10", '--quest', "${quest}:20", '--pickup', $pickup,
-		'--door', "${door}:1:0", '--marker', $marker, '--ping', '1', '--speed', '370') | Out-Null
+		'--door', "${door}:1:0", '--marker', $marker, '--ping', '1', '--speed', '370',
+		'--own', $attacker, '--hit-player', "2:15:$attacker", '--hit-delay', '3', '--radius', '400') | Out-Null
 	Require (Wait-Log 'server: player 3 joined from ') 'Looter joins as player 3'
 
 	Write-Host "Rejoiner: plays $short s and leaves"
@@ -287,7 +303,7 @@ try {
 	Require (Wait-Log 'server: player 4 came back from ' 2) 'Rejoiner comes back as player 4 after the crash'
 
 	Write-Host "Late: joins now, plays $short s"
-	Start-Bot 'late' 'Late' $short @('--talk', $npc, '--radius', '150') | Out-Null
+	Start-Bot 'late' 'Late' $short (@('--talk', $npc, '--radius', '150') + $(if ($Public) { @('--recruit', $npc) } else { @() })) | Out-Null
 	Require (Wait-Log 'server: player 7 joined from ') 'Late joins as player 7'
 
 	foreach ($name in 'rejoiner3', 'late') { Wait-Exit $name ($short + 10) }
@@ -353,21 +369,22 @@ if (-not $aborted) {
 		$text = $out[$name]
 		$welcome = [regex]::Match($text, '^welcomed as player (\d+) in session [0-9a-f]+(.*)$', 'Multiline')
 		Check ($welcome.Success -and [int]$welcome.Groups[1].Value -eq $expectId[$name]) "${name}: welcomed as player $($expectId[$name])"
-		Check ($welcome.Success -and $welcome.Groups[2].Value.TrimEnd() -eq $story) "${name}: shared story flag is $([bool]$SharedStory)"
+		Check ($welcome.Success -and ($welcome.Groups[2].Value -replace ' \(friendly fire\)', '').TrimEnd() -eq $story) "${name}: shared story flag is $([bool]$SharedStory)"
 		$rates = [regex]::Match($text, '^rates: player states (\d+)/s, npc states/s:(.*)$', 'Multiline')
 		Check ($rates.Success -and [int]$rates.Groups[1].Value -ge 20) "${name}: hears other players ($($rates.Groups[1].Value)/s, want >= 20)"
 		if ($name -ne 'owner') {
 			$npcRate = [regex]::Match($rates.Groups[2].Value, "\b$npcRef=(\d+)")
 			Check ($npcRate.Success -and [int]$npcRate.Groups[1].Value -ge 10) "${name}: hears the Owner's NPC ($($npcRate.Groups[1].Value)/s, want >= 10)"
 		} else {
-			Check ($rates.Success -and $rates.Groups[2].Value.Trim() -eq '') 'owner: its own NPC is not echoed back'
+			# (It does hear the attacker NPC the Looter runs.)
+			Check ($rates.Success -and $rates.Groups[2].Value -notmatch "\b$npcRef=") 'owner: its own NPC is not echoed back'
 		}
 		# Nobody ever takes the Owner's companion (Late keeps trying).
 		Check ((Count-Matches $text "owners:.* $npcRef=([13-9]|\d\d)") -eq 0) "${name}: the companion is never given to anyone but the Owner"
 	}
 
 	$o = $out['owner']; $r = $out['raider']; $l = $out['looter']; $late = $out['late']
-	Check ($o -match "(?m)^damaged by player 1's npc: 15 \(attacker $(& $hex $attacker)\)") 'owner: hit by the Raider''s NPC'
+	Check ($o -match "(?m)^damaged by player 3's npc: 15 \(attacker $(& $hex $attacker)\)") 'owner: hit by the Looter''s NPC'
 	Check ($o -match "(?m)^owners:.* $npcRef=2") 'owner: gets its NPC'
 	Check ($o -match "(?m)^time: player 1 hour 14 ") 'owner: gets the Raider''s time of day'
 	Check ($l -match "(?m)^time: player 1 hour ") 'looter: gets the Raider''s time of day'
@@ -399,6 +416,19 @@ if (-not $aborted) {
 	Check ((Count-Matches $r '^player joined: 4 Rejoiner') -eq 3) 'raider: told the Rejoiner joined 3 times'
 	Check ((Count-Matches $r '^player left: 4\r?$') -eq 3) 'raider: told the Rejoiner left 3 times'
 	Check ((Count-Matches $r '^player left: 7\r?$') -eq 1) 'raider: told Late left'
+
+	if ($Public) {
+		# The public server's own files (tools/home-server runs the real server with them).
+		$events = Read-Text $eventsFile
+		foreach ($who in 'Raider', 'Owner', 'Looter', 'Late') {
+			Check ($events -match "(?m)^\S+ join $who \d+/8") "public: the events file says $who joined"
+		}
+		Check ($events -match "(?m)^\S+ leave Late ") 'public: the events file says Late left'
+		$kept = Read-Text $companionsFile
+		Check ($kept -match "(?i)$npc") "public: the Owner's companion $npc is kept for it in the companions file"
+		Check ((Read-Text $serverLog) -match "(?i)recruited $npc`: refused, it is player 2's companion") "public: Late can't recruit the Owner's companion"
+		Check ((Read-Text $serverLog) -notmatch '(?i)assert|exception') 'public: no assert or exception in the server log'
+	}
 }
 
 $failed = @($results | Where-Object { -not $_.Ok })
