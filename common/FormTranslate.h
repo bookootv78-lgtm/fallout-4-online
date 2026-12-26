@@ -712,7 +712,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kApprovedLooks:
 			// Fallout 4 Online: a look whose plugin this game lacks is left out (it could place nobody from it).
-			Apply<ApprovedLooks>(a_packet, ctx, DecodeApprovedLooks, [&](ApprovedLooks& m) {
+			Apply<Protocol::ApprovedLooks>(a_packet, ctx, DecodeApprovedLooks, [&](Protocol::ApprovedLooks& m) {
 				ctx.Ids(m.looks);
 				return true;
 			}, plain);
