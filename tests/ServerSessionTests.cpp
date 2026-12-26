@@ -1,6 +1,7 @@
 // The session server's lobby and session logic: who gets in, what they are told about each
 // other, and the per-player relays (state, status, clock, XP, pings, heartbeats, rate limits).
 
+#include "PlayerPlaces.h"
 #include "ServerFixture.h"
 #include "FormIds.h"
 #include "SessionFile.h"
@@ -11,6 +12,8 @@
 #include <chrono>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <string>
@@ -273,12 +276,7 @@ TEST("server session: the wrong password is rejected, the right one gets in")
 	// No password at all: nothing proves one, so the joiner is asked to (kChallenge) and never gets in.
 	f.fake->Connect(2);
 	f.fake->Deliver(2, Protocol::Encode(Fixture::MakeHello("Nobody")));
-#ifdef _WIN32
 	CHECK(f.fake->WaitFor(2, Type(MT::kChallenge)));
-#else
-	// Off Windows the challenge can't be made (common/JoinProof.cpp): the joiner is refused instead.
-	CHECK(f.fake->WaitFor(2, Type(MT::kReject)));
-#endif
 	CHECK(Count(f.fake->Take(2), MT::kWelcome) == 0u);
 
 	auto right = Fixture::MakeHello("Alice");
@@ -1505,10 +1503,10 @@ TEST("server session: XP from a connection without a hello is not shared")
 
 // ---- pings, lines, heartbeats ------------------------------------------------------------
 
-TEST("server session: pings are passed on at most once a second")
+TEST("server session: two pings at once are passed on, then one per PING_SERVER_GAP")
 {
 	Fixture f;
-	f.HoldClock();  // the second is the server clock's: a busy PC can't make the pings later than the test means
+	f.HoldClock();  // the gaps are the server clock's: a busy PC can't stretch them
 	const auto alice = f.Join(1, Fixture::MakeHello("Alice"));
 	REQUIRE(alice);
 	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
@@ -1519,11 +1517,11 @@ TEST("server session: pings are passed on at most once a second")
 	ping.x = 1.0f;
 	ping.y = 2.0f;
 	ping.z = 3.0f;
-	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
-	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
-	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	for (int i = 0; i < 4; ++i) {
+		f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	}
 	auto pinged = OfType(Settle(f, 2), MT::kPinged);
-	REQUIRE(pinged.size() == 1);
+	REQUIRE(pinged.size() == 2);
 	const auto relayed = Protocol::DecodePing(pinged[0]);
 	REQUIRE(relayed);
 	CHECK(relayed->playerId == alice->playerId);
@@ -1531,33 +1529,91 @@ TEST("server session: pings are passed on at most once a second")
 	CHECK(relayed->worldspace == 0x3C);
 	CHECK(OfType(f.fake->Take(1), MT::kPinged).empty());
 
-	f.Advance(900ms);
+	f.Advance(Protocol::PING_SERVER_GAP - 50ms);
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	CHECK(OfType(Settle(f, 2), MT::kPinged).empty());
+	f.Advance(100ms);
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
 	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
 	CHECK(OfType(Settle(f, 2), MT::kPinged).size() == 1);
 }
 
-TEST("server session: a ping pressed a second after the last that arrives a little early is passed on too")
+TEST("server session: a word about a ping goes to the others as the sender's, and only about a ping of theirs")
 {
-	// The game spaces pings a second apart by key press (PingRules::MIN_GAP); the network brings one sooner or later.
 	Fixture f;
-	f.HoldClock();  // the gaps are the server clock's: a busy PC can't stretch them
-	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
-	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	const auto alice = f.Join(1, Fixture::MakeHello("Alice"));
+	const auto bob = f.Join(2, Fixture::MakeHello("Bob"));
+	REQUIRE(alice);
+	REQUIRE(bob);
 	f.fake->Take(1);
 
+	const auto say = [&](PeerId a_from, std::uint32_t a_whose, std::uint8_t a_word) {
+		f.fake->Deliver(a_from, Protocol::Encode(Protocol::PingWord{ a_whose, a_word }, MT::kPingWord));
+	};
 	Protocol::Ping ping;
 	ping.worldspace = 0x3C;
-	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
-	REQUIRE(OfType(Settle(f, 2), MT::kPinged).size() == 1);
 
-	// The next, its press a second later, comes 150 ms early (the first was slow on the way).
-	f.Advance(850ms);
-	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
-	CHECK(OfType(Settle(f, 2), MT::kPinged).size() == 1);
+	say(1, alice->playerId, 1);  // she has no ping up
+	CHECK(OfType(Settle(f, 2), MT::kPingWordOf).empty());
 
-	// One sooner than the server's gap is still dropped.
 	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
-	CHECK(OfType(Settle(f, 2), MT::kPinged).empty());
+	say(1, bob->playerId, 1);  // about her own, whoever it names
+	auto words = OfType(Settle(f, 2), MT::kPingWordOf);
+	REQUIRE(words.size() == 1);
+	CHECK((Protocol::DecodePingWord(words[0]) == Protocol::PingWord{ alice->playerId, 1 }));
+	CHECK(OfType(f.fake->Take(1), MT::kPingWordOf).empty());
+	say(2, alice->playerId, Protocol::PingWord::GONE);  // Bob can't take hers away
+	CHECK(OfType(Settle(f, 1), MT::kPingWordOf).empty());
+
+	say(1, 0, Protocol::PingWord::GONE);
+	say(1, 0, 2);  // gone already
+	words = OfType(Settle(f, 2), MT::kPingWordOf);
+	REQUIRE(words.size() == 1);
+	CHECK((Protocol::DecodePingWord(words[0]) == Protocol::PingWord{ alice->playerId, Protocol::PingWord::GONE }));
+
+	// A flood of them: what is left of the burst, then two per ping's gap.
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	for (int i = 0; i < 20; ++i) {
+		say(1, 0, static_cast<std::uint8_t>(1 + i % 2));
+	}
+	CHECK(OfType(Settle(f, 2), MT::kPingWordOf).size() == Protocol::PING_WORD_BURST - 2);
+	f.Advance(Protocol::PING_SERVER_GAP + 10ms);
+	for (int i = 0; i < 20; ++i) {
+		say(1, 0, static_cast<std::uint8_t>(1 + i % 2));
+	}
+	CHECK(OfType(Settle(f, 2), MT::kPingWordOf).size() == 2);
+}
+
+TEST("server session: a word about a ping the server refused changes nothing of the one before it, and takes it away when it is gone")
+{
+	Fixture f;
+	f.HoldClock();
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	Protocol::Ping ping;
+	ping.worldspace = 0x3C;
+	const auto say = [&](std::uint8_t a_word) { f.fake->Deliver(1, Protocol::Encode(Protocol::PingWord{ 0, a_word }, MT::kPingWord)); };
+
+	for (std::uint32_t i = 0; i < Protocol::PING_SERVER_BURST; ++i) {
+		f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	}
+	CHECK(OfType(Settle(f, 2), MT::kPinged).size() == Protocol::PING_SERVER_BURST);
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));  // one too many
+	say(1);
+	auto sent = Settle(f, 2);
+	CHECK(OfType(sent, MT::kPinged).empty());
+	CHECK(OfType(sent, MT::kPingWordOf).empty());
+	say(Protocol::PingWord::GONE);
+	CHECK(OfType(Settle(f, 2), MT::kPingWordOf).size() == 1);
+
+	// The next one that goes on has its words again.
+	f.Advance(Protocol::PING_SERVER_GAP + 10ms);
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	say(1);
+	sent = Settle(f, 2);
+	CHECK(OfType(sent, MT::kPinged).size() == 1);
+	CHECK(OfType(sent, MT::kPingWordOf).size() == 1);
 }
 
 TEST("server session: a ping reaches the others with what it names, as the sender's, and a malformed one goes nowhere")
@@ -1632,6 +1688,21 @@ TEST("server session: heartbeats are answered at most ten times a second")
 	CHECK(acks.size() < 15);
 	REQUIRE(!acks.empty());
 	CHECK(Protocol::DecodeHeartbeat(acks[0])->token == 0);
+}
+
+TEST("server session: a test's Sync past ten in a second returns, with all that was delivered before it handled")
+{
+	Fixture f;
+	f.HoldClock();  // all in one second, however slow the machine
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	Clear(f, { 1, 2 });
+	for (std::uint16_t i = 0; i < 30; ++i) {
+		f.fake->Deliver(1, Protocol::Encode(Status(i), MT::kReportStatus));
+		const auto toBob = Received(f, 2);
+		CHECK(Count(toBob, MT::kPlayerStatus) == 1);
+		CHECK(Count(toBob, MT::kHeartbeatAck) == 0);
+	}
 }
 
 TEST("server session: heartbeats don't use up the event budget")
@@ -2166,4 +2237,188 @@ TEST("server session: the host's own game's kill XP is shared as a friend's is, 
 	REQUIRE(xp.size() == 1);
 	CHECK(xp[0].playerId == host->playerId);
 	CHECK(xp[0].xp == XpBook::KILL_CREDIT);
+}
+
+// Fallout 4 Online: on the one server (it keeps characters) the saved world is everyone's. A hello with no plugin list and
+// another load order's hash, alone on the server, used to start a fresh session: one connection from an old game or from
+// a program that isn't the game wiped the world, before the character check could refuse it.
+TEST("server session file: on a server that keeps characters, a hello with no plugin list is refused and the saved world stays")
+{
+	const LoadOrder         mods{ Official({ "A.esp", "B.esp" }), { "Weapons.esl" } };
+	constexpr std::uint32_t NPC = 0x08000801;
+	const TempSessionFile   file;
+	const TempSessionFile   characters;
+	const auto              save = [&] {
+		SessionFile::Snapshot saved;
+		saved.contentHash = HelloWith("Host", mods).contentHash;
+		saved.sessionId = 0x5E55;
+		saved.deadActors = { NPC };
+		saved.plugins = HelloWith("Host", mods).plugins;
+		REQUIRE(SessionFile::Save(file.path, saved));
+	};
+	save();
+	Server::Options options;
+	options.sessionFile = file.path.string();
+	options.charactersFile = characters.path.string();
+	{
+		Fixture f{ options };
+		auto    stranger = Fixture::MakeHello("Stranger");
+		stranger.contentHash = 0xDEADBEEF;
+		const auto reject = JoinRejected(f, 1, Protocol::Encode(stranger));
+		REQUIRE(reject);
+		CHECK(Contains(reject->reason, "too old"));
+		CHECK(f.Logged("the saved world is kept"));
+		CHECK(!f.Logged("load order changed"));
+
+		// A player's game, which sends its list, still finds the world as it was saved.
+		const auto welcome = f.Join(2, HelloWith("Player", mods));
+		REQUIRE(welcome);
+		CHECK(welcome->sessionId == 0x5E55);
+		const auto world = WorldStates(Received(f, 2));
+		REQUIRE(world.size() == 1);
+		CHECK(std::ranges::contains(world[0].deadActors, NPC));
+	}
+	{
+		// Without the characters file it is upstream's server, where the first arrival decides: unchanged.
+		save();
+		Server::Options plain;
+		plain.sessionFile = file.path.string();
+		Fixture f{ plain };
+		auto    stranger = Fixture::MakeHello("Stranger");
+		stranger.contentHash = 0xDEADBEEF;
+		REQUIRE(f.Join(1, stranger));
+		CHECK(f.Logged("load order changed"));
+	}
+}
+
+// Fallout 4 Online: a bot player (Options::botsFile) is in the session as anyone is, but its level is nobody's measure. A
+// level 1 bot beside a level 9 player made the session's NPC level 5: every enemy rolled after it joined was half of what
+// the player's own game would have built.
+TEST("server bots: a bot's level stays out of the session's NPC level, and a bot is not on the leaderboard")
+{
+	constexpr std::uint64_t BOT = 0xB07000000000A1;
+	const TempSessionFile   bots;
+	const TempSessionFile   leaderboard;
+	{
+		std::ofstream out{ bots.path };
+		out << "# bots\n" << std::format("{:X}\n", BOT);
+	}
+	Server::Options options;
+	options.botsFile = bots.path.string();
+	options.leaderboardFile = leaderboard.path.string();
+	{
+		Fixture f{ options };
+		CHECK(f.LoggedSoon("1 bot player(s) known"));
+
+		REQUIRE(f.Join(1, Fixture::MakeHello("Player", 0xA11CE)));
+		f.fake->Deliver(1, Protocol::Encode(Status(9), MT::kReportStatus));
+		CHECK(f.LoggedSoon("the session's NPC level is 9"));
+
+		REQUIRE(f.Join(2, Fixture::MakeHello("Bot", BOT)));
+		f.fake->Deliver(2, Protocol::Encode(Status(1), MT::kReportStatus));
+		// A second player's level does move it, so the bot's status has been read by then: (9 + 5) / 2.
+		REQUIRE(f.Join(3, Fixture::MakeHello("Friend", 0xB0B)));
+		f.fake->Deliver(3, Protocol::Encode(Status(5), MT::kReportStatus));
+		CHECK(f.LoggedSoon("the session's NPC level is 7 (was 9"));
+		CHECK(!f.Logged("the session's NPC level is 5"));
+		CHECK(!f.Logged("the session's NPC level is 1 "));
+
+	}
+	// Saved as the server stopped: the two players are on the board, the bot is not.
+	std::ifstream     in{ leaderboard.path, std::ios::binary };
+	const std::string board{ std::istreambuf_iterator<char>(in), {} };
+	CHECK(Contains(board, "Player"));
+	CHECK(Contains(board, "Friend"));
+	CHECK(!Contains(board, "Bot"));
+
+	// The same three without a bots file: the bot is a player like the others, (9 + 1 + 5) / 3.
+	Fixture plain;
+	REQUIRE(plain.Join(1, Fixture::MakeHello("Player", 0xA11CE)));
+	plain.fake->Deliver(1, Protocol::Encode(Status(9), MT::kReportStatus));
+	CHECK(plain.LoggedSoon("the session's NPC level is 9"));
+	REQUIRE(plain.Join(2, Fixture::MakeHello("Bot", BOT)));
+	plain.fake->Deliver(2, Protocol::Encode(Status(1), MT::kReportStatus));
+	CHECK(plain.LoggedSoon("the session's NPC level is 5 (was 9"));
+}
+
+// Fallout 4 Online: --max-players is the places for people; each bot in the bots file has a place of its own
+// (common/PlayerPlaces.h). A server for 2 people with 2 bots holds 4, and the bots never take a person's place.
+TEST("server bots: bots have places of their own, so a full house of people still lets them in and they fill no one's place")
+{
+	constexpr std::uint64_t BOT_A = 0xB07000000000A1;
+	constexpr std::uint64_t BOT_B = 0xB07000000000A2;
+	const TempSessionFile   bots;
+	{
+		std::ofstream out{ bots.path };
+		out << std::format("{:X}\n{:X}\n", BOT_A, BOT_B);
+	}
+	Server::Options options;
+	options.maxPlayers = 2;
+	options.botsFile = bots.path.string();
+	{
+		Fixture f{ options };
+		// The bots first: they take none of the two places.
+		REQUIRE(f.Join(1, Fixture::MakeHello("BotA", BOT_A)));
+		REQUIRE(f.Join(2, Fixture::MakeHello("BotB", BOT_B)));
+		REQUIRE(f.Join(3, Fixture::MakeHello("One", 0xA11CE)));
+		REQUIRE(f.Join(4, Fixture::MakeHello("Two", 0xB0B)));
+		// A third person finds it full.
+		const auto reject = JoinRejected(f, 5, Protocol::Encode(Fixture::MakeHello("Three", 0xCA401)));
+		REQUIRE(reject);
+		CHECK(Contains(reject->reason, "Server is full"));
+	}
+	{
+		// People first: a full house of them still lets both bots in.
+		Fixture f{ options };
+		REQUIRE(f.Join(1, Fixture::MakeHello("One", 0xA11CE)));
+		REQUIRE(f.Join(2, Fixture::MakeHello("Two", 0xB0B)));
+		REQUIRE(f.Join(3, Fixture::MakeHello("BotA", BOT_A)));
+		REQUIRE(f.Join(4, Fixture::MakeHello("BotB", BOT_B)));
+	}
+	// Without a bots file a bot is a player like the others: the third of them finds a server for two full.
+	Server::Options plain;
+	plain.maxPlayers = 2;
+	Fixture f{ plain };
+	REQUIRE(f.Join(1, Fixture::MakeHello("One", 0xA11CE)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("BotA", BOT_A)));
+	const auto reject = JoinRejected(f, 3, Protocol::Encode(Fixture::MakeHello("BotB", BOT_B)));
+	REQUIRE(reject);
+	CHECK(Contains(reject->reason, "Server is full"));
+}
+
+TEST("server looks: a game that joins is told the looks the keeper approved, as the session's plugins number them")
+{
+	const TempSessionFile looks;
+	{
+		std::ofstream out{ looks.path };
+		out << "# this server's characters\nLux.esp|01584B\nNotHere.esp|000801\n";
+	}
+	Server::Options options;
+	options.looksFile = looks.path.string();
+	{
+		Fixture f{ options };
+		auto    hello = Fixture::MakeHello("Alice", 0xA11CE);
+		hello.plugins = { "Fallout4.esm", "Lux.esp" };
+		REQUIRE(f.Join(1, hello));
+		const auto packet = f.fake->WaitFor(1, Type(MT::kApprovedLooks));
+		REQUIRE(packet);
+		const auto told = Protocol::DecodeApprovedLooks(*packet);
+		REQUIRE(told.has_value());
+		CHECK(told->looks == std::vector<std::uint32_t>{ 0x0101584B });  // the plugin the session has not is left out
+	}
+	// A server whose keeper named none says nothing.
+	Fixture f{ Server::Options{} };
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice", 0xA11CE)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob", 0xB0B)));
+	REQUIRE(f.fake->WaitFor(1, Type(MT::kPlayerJoined)));
+	CHECK(Count(Received(f, 1), MT::kApprovedLooks) == 0);
+}
+
+TEST("player places: people and bots are counted apart")
+{
+	CHECK(!PlayerPlaces::Full(false, 14, 5, 15, 5));
+	CHECK(PlayerPlaces::Full(false, 15, 0, 15, 5));
+	CHECK(!PlayerPlaces::Full(true, 15, 4, 15, 5));
+	CHECK(PlayerPlaces::Full(true, 0, 5, 15, 5));
+	CHECK(PlayerPlaces::Full(true, 0, 0, 15, 0));
 }

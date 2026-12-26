@@ -2,7 +2,7 @@
 
 Fallout 4 Online is a fork of F4Multiplayer by Jolley71717 (GPL-3.0).
 
-Upstream: https://github.com/Jolley71717/F4Multiplayer, merged up to tag v0.34.1 (version 0.34.1). The fork first branched from commit 754ae482697b25498eea232753e0e80939e02270 (version 0.29.9).
+Upstream: https://github.com/Jolley71717/F4Multiplayer, merged up to tag v0.37.0 (version 0.37.0). The fork first branched from commit 754ae482697b25498eea232753e0e80939e02270 (version 0.29.9).
 
 **This is a modified version.** Fallout 4 Online changed the files listed below, starting with v0.2.0. Everything
 else is the upstream source as of the commit it was last merged up to. All of the original LICENSE (GPL-3.0), EXCEPTIONS and credit files
@@ -136,3 +136,19 @@ doors and artillery that work for everyone; quest fixes for players frozen or ki
 scene; and many sync fixes. Every fork feature is kept. Conflicts were resolved in src/net/Session.cpp,
 tests/ProtocolSamples.h and tests/UiSettingsRowsTests.cpp. The protocol version is now 0.34.1, which joins 0.34.0
 but not 0.33 or older.
+
+## Upstream F4Multiplayer 0.37.0 merged (after Fallout 4 Online v0.4.9)
+
+F4Multiplayer 0.34.2, 0.35.0, 0.36.0 and 0.37.0, by Jolley71717 and F4Multiplayer's contributors (GPL-3.0), were
+merged in: encrypted joins by address (the dedicated server too) with a password proof instead of the password itself;
+sharing the stories of quest mods (beta); a shared radio; real enemy hits; creature kill moves and grabs; who may build
+in the host's settlements; and pings with words about them. Every fork feature is kept (the host page still has no
+lock or password buttons). The fork's own message types moved to gaps upstream leaves unused (client to server
+90-92; server to client 143, 144, 147-150 and 163), because upstream reached 236-244. The protocol version is now 0.37.0, which does not join 0.36 or older.
+## Changes after Fallout 4 Online v0.4.8: bot players
+
+New: common/BotFollow.h and tests/BotFollowTests.cpp (a bot player stays with a player), tools/home-server/start-bot.cmd.
+Changed: bot/main.cpp (--follow, --level, --character, --plugins-file, --load-order-of), common/Server.h and
+common/Server.cpp (Options::botsFile: a bot's level stays out of the session's NPC level and legendary chance, and a
+bot is not on the leaderboard or in an event's score), server/main.cpp (--bots-file), tests/ServerSessionTests.cpp,
+tools/home-server/README.txt and tools/home-server/install-server.ps1.

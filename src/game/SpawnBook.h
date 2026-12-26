@@ -3,6 +3,7 @@
 #include "game/FrameShare.h"
 #include "game/HandOffClaim.h"
 #include "game/RemoteEdits.h"
+#include "game/SpawnPlaces.h"
 #include "game/StandInHold.h"
 
 #include "Protocol.h"
@@ -164,18 +165,19 @@ namespace SpawnBook
 	class Ours
 	{
 	public:
-		static constexpr std::size_t MAX = Protocol::MAX_SPAWNS_PER_PLAYER;
-		static constexpr std::size_t MAX_SETTLERS = Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER;  // ...and the host's game's settlers, beside them
 		static constexpr auto        ANSWER_WAIT = std::chrono::seconds(5);    // a report never answered (dropped in a flood) is made again
 		static constexpr auto        REFUSED_WAIT = std::chrono::seconds(10);  // a refused NPC is offered again after this
 
 		// One of our runtime NPCs that is ours to share (Spawns decides which): the spawn id to report it under now, if any.
-		// Not while one is reported and unanswered (for ANSWER_WAIT), nor for REFUSED_WAIT after a refusal, nor past MAX.
-		// a_taken(id): a friend's game shares a spawn under that id (Theirs::Knows). a_settler: one of the host's game's
-		// settlers (Protocol::SpawnKind::kSettler), which takes one of MAX_SETTLERS places of their own and none of MAX.
+		// Not while one is reported and unanswered (for ANSWER_WAIT), nor for REFUSED_WAIT after a refusal, nor past
+		// its group's places (SpawnPlaces.h).
+		// a_taken(id): a friend's game shares a spawn under that id (Theirs::Knows).
+		// a_handle: its reference's. Another NPC under an ID we shared one by before (UsedIds.h) is a new spawn: it waits out no
+		// refusal of the old one's, and asks for another id, so nothing said of the old spawn meanwhile is taken as its.
 		template <class Taken>
-		std::optional<std::uint32_t> Offer(std::uint32_t a_local, Clock::time_point a_now, Taken&& a_taken, bool a_settler = false)
+		std::optional<std::uint32_t> Offer(std::uint32_t a_local, std::uint32_t a_handle, Clock::time_point a_now, Taken&& a_taken, SpawnPlaces::Group a_group = SpawnPlaces::Group::kFight)
 		{
+			LetGoOfOther(a_local, a_handle);
 			if (const auto known = byLocal.find(a_local); known != byLocal.end()) {
 				auto& entry = byId.at(known->second);
 				if (entry.confirmed || a_now - entry.reportedAt < ANSWER_WAIT) {
@@ -186,13 +188,14 @@ namespace SpawnBook
 			}
 			std::uint32_t attempt = 0;
 			if (const auto it = refused.find(a_local); it != refused.end()) {
-				if (a_now - it->second.at < REFUSED_WAIT) {
+				const bool other = it->second.handle != a_handle;
+				if (!other && a_now - it->second.at < REFUSED_WAIT) {
 					return std::nullopt;
 				}
-				attempt = it->second.attempt;
+				attempt = it->second.attempt + (other ? 1u : 0u);
 				refused.erase(it);
 			}
-			if (!HasRoom(a_settler)) {
+			if (!HasRoom(a_group)) {
 				return std::nullopt;
 			}
 			std::uint32_t id = 0;
@@ -206,22 +209,38 @@ namespace SpawnBook
 			if (id == 0) {
 				return std::nullopt;
 			}
-			byId[id] = { a_local, false, a_now, attempt, a_settler };
+			byId[id] = { a_local, a_handle, false, a_now, attempt, a_group };
 			byLocal[a_local] = id;
 			return id;
 		}
 
-		// Whether a new one of that kind has a place: the settlers' places and the others' are counted apart.
-		[[nodiscard]] bool HasRoom(bool a_settler) const
+		// The reference with a_local's ID is a_handle's now: a spawn of another that had the ID before is let go of (its id is
+		// in no scan of ours any more, so NpcSync releases it). True when there was one.
+		bool LetGoOfOther(std::uint32_t a_local, std::uint32_t a_handle)
 		{
-			const auto settlers = Settlers();
-			return a_settler ? settlers < MAX_SETTLERS : byId.size() - settlers < MAX;
+			const auto known = byLocal.find(a_local);
+			if (known == byLocal.end()) {
+				return false;
+			}
+			const auto it = byId.find(known->second);
+			if (it->second.handle == a_handle) {
+				return false;
+			}
+			if (refused.size() < MAX_REFUSED || refused.contains(a_local)) {
+				refused[a_local] = { it->second.reportedAt, it->second.attempt, it->second.handle };
+			}
+			byId.erase(it);
+			byLocal.erase(known);
+			return true;
 		}
 
-		// How many of ours are reported (answered or not) as settlers.
-		[[nodiscard]] std::size_t Settlers() const
+		// Whether a new one of that group has a place: each group's are counted apart.
+		[[nodiscard]] bool HasRoom(SpawnPlaces::Group a_group) const { return Count(a_group) < SpawnPlaces::LimitOf(a_group).game; }
+
+		// How many of ours of that group are reported (answered or not).
+		[[nodiscard]] std::size_t Count(SpawnPlaces::Group a_group) const
 		{
-			return static_cast<std::size_t>(std::ranges::count_if(byId, [](const auto& a_entry) { return a_entry.second.settler; }));
+			return static_cast<std::size_t>(std::ranges::count_if(byId, [&](const auto& a_entry) { return a_entry.second.group == a_group; }));
 		}
 
 		// The server named who runs a spawn id (in answer to our report, or to everyone): ours confirms it. Anyone
@@ -242,7 +261,7 @@ namespace SpawnBook
 				std::erase_if(refused, [&](const auto& a_entry) { return a_now - a_entry.second.at >= REFUSED_WAIT; });
 			}
 			if (refused.size() < MAX_REFUSED) {
-				refused[it->second.local] = { a_now, it->second.attempt + (a_owner != 0 ? 1u : 0u) };
+				refused[it->second.local] = { a_now, it->second.attempt + (a_owner != 0 ? 1u : 0u), it->second.handle };
 			}
 			byLocal.erase(it->second.local);
 			byId.erase(it);
@@ -254,6 +273,13 @@ namespace SpawnBook
 		{
 			const auto it = byLocal.find(a_local);
 			return it != byLocal.end() && byId.at(it->second).confirmed ? it->second : 0;
+		}
+
+		// The spawn id our NPC is reported under and the server has not answered yet, 0 if none.
+		[[nodiscard]] std::uint32_t UnansweredIdOf(std::uint32_t a_local) const
+		{
+			const auto it = byLocal.find(a_local);
+			return it != byLocal.end() && !byId.at(it->second).confirmed ? it->second : 0;
 		}
 
 		// Our NPC under a spawn id granted to us, 0 if none.
@@ -295,15 +321,17 @@ namespace SpawnBook
 		struct Entry
 		{
 			std::uint32_t     local = 0;
+			std::uint32_t     handle = 0;  // its reference's: another may have its ID later
 			bool              confirmed = false;
 			Clock::time_point reportedAt{};
 			std::uint32_t     attempt = 0;  // which CandidateId it is
-			bool              settler = false;  // shared as a settler: one of MAX_SETTLERS, not of MAX
+			SpawnPlaces::Group group = SpawnPlaces::Group::kFight;  // whose places it takes one of
 		};
 		struct Refusal
 		{
 			Clock::time_point at{};
 			std::uint32_t     attempt = 0;  // the CandidateId to ask for next
+			std::uint32_t     handle = 0;   // whose it was
 		};
 		std::unordered_map<std::uint32_t, Entry>         byId;
 		std::unordered_map<std::uint32_t, std::uint32_t> byLocal;
@@ -417,8 +445,8 @@ namespace SpawnBook
 	class Theirs
 	{
 	public:
-		// Friends' spawns known at once: the server holds 128, and the host's game's settlers beside them.
-		static constexpr std::size_t MAX = 128 + Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER;
+		// Friends' spawns known at once: as many as the server holds.
+		static constexpr std::size_t MAX = SpawnPlaces::InSession();
 		// Of those, friends' plugin NPCs our game lacks (Spawns::Absent, under the reference's own id) at most: the rest is
 		// friends' spawns', and a spawn that finds the book full takes the place of one of these with no copy placed.
 		static constexpr std::size_t MAX_ABSENT = 64;

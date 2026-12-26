@@ -5,7 +5,7 @@
 Fallout 4 Online is one always-on Fallout 4 server that everyone plays on together. All the hard parts come from
 F4Multiplayer by Jolley71717: syncing players, NPCs, combat, loot and quests. This fork adds a one-click launcher
 that connects you to the server by itself, a fast start in Diamond City, chat, trading and rules for a shared public
-server. It is built on F4Multiplayer **0.34.1** and keeps that protocol version.
+server. It is built on F4Multiplayer **0.37.0** and keeps that protocol version.
 
 **There is exactly one server.** It runs on the project owner's PC and the launcher connects to it by itself when you
 start the game. There is no hosting your own game, no server list, no joining someone else's game and no address or

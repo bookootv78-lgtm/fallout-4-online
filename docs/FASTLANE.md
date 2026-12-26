@@ -55,10 +55,12 @@ project's own.
 |---|---|
 | `title <text>` | the scenario's name. Before the first step |
 | `server <args...>` | more arguments for the server. Before the first step |
+| `host game` | the game hosts, for what only a host's game does (its own server, joins by address on), and the bots join it. The lane's own server stays idle. Before the first step |
 | `step <name>` | starts a step. A FAIL that makes the rest meaningless (a `wait until` that never came, a refused press) stops only that step |
 | `need game` | the rest of the step needs the game. Without one it is one SKIP |
-| `bot <name> [--flag value ...]` | starts F4MPBot as `<name>`. The runner gives `--server`, `--name`, `--content-hash`, `--seconds 300` and the game's place unless the line names them. Starting a name again restarts it |
+| `bot <name> [--flag value ...]` | starts F4MPBot as `<name>`. The runner gives `--server`, `--name`, `--content-hash`, `--seconds 300` and the game's place unless the line names them. Starting a name again restarts it. With `host game` the lane lets it in by the menu of the game, and it must be a player in the host's game within 60 s, or the lane ends |
 | `stop bot:<name>` | stops that bot |
+| `gate` | if anything failed up to here, or no game is up, the lane stops, and so does a script that plays several lanes: for what the rest means nothing without |
 | `dev <command>` | one dev command into the game. Its reply is what `expect reply` reads |
 | `set <NAME> <dev command> <regex with a (group)>` | runs the command and keeps the group as `$NAME` |
 | `log <NAME> <source> <regex with a (group)>` | the group of the last line in the step's window that matches |
@@ -117,12 +119,28 @@ anywhere plays where the game stands.
 |---|---|---|
 | `smoke` | a friend bot joins the session the game is in and leaves, seen by the server and the game | anywhere in a save |
 | `frames` | power armor frames made during play show their pieces, both ways. The bot shares a frame and its kit (`--frame`, `--frame-kit`, `--frame-kit-later`), and the game's copy is judged by its engine state (`3d`, `items`). Then the game makes a frame, puts a helmet on it, and the bot must hear the spawn and the kit | outdoors with room in front, Sanctuary's street for one |
+| `get-up` | a player helped up while holding the stick stays put until the get-up has played, then runs | anywhere in a save, open ground ahead |
 | `climb` | a friend's stand-in climbs into power armor with them and out again: a gun holstered and a grenade just equipped, unarmed, a gun drawn. The bot (`--climb IN:STAY`, `--climb-gun`, `--climb-drawn`, `--climb-grenade`, with `--frame` and `--frame-kit`) tells what a game tells, in its order and timing (`bot/ClimbArgs.h`). Judged by the stand-in's `pa` and `sit`: the entry plays within 3 s, in the suit within 15 s with its pieces, out again. A line named `set-up` that fails is the lane's fault, not the mod's | outdoors on level ground with room to the east, Sanctuary's street for one |
 | `machines` | what a built ammunition plant uses, and what a script puts in a storage, reaches the friend bot | Sanctuary, the settlement yours, open ground around, all DLCs |
 | `elevator` | your game's copy of a friend's elevator has its buttons, a press on one reaches the friend, and they go when it does | Sanctuary, flat open ground to the east, all DLCs |
 | `friend-guns` | a friend's gun shows its beam for every shot, with a burning receiver or a legendary effect on it or without, and hits nobody in your game | anywhere in a save, unhurt |
+| `friend-effects` | a friend's bleed takes an enemy's health once and their Cryolator freezes it once, on a raider your game runs, and with friendly fire off neither reaches you, by a shot or a swing | on level ground with nobody hostile about, unhurt |
 | `stimpak-rads` | a Stimpak heals and leaves the radiation while a friend is in the session (GitHub #1073), after RadAway has taken the same radiation off | anywhere in a save, unhurt |
 | `switch` | a friend presses the switch and the bell you built, and you can still press the switch yourself | in Sanctuary (the lane builds at its workbench) |
+| `vault88` | the host's game shares Vault 88's quests with the setting on for the run: the plan is made and sent, a friend's stage of the first quest starts it here, and a resumed session catches up on such stages | anywhere in a save, DLC06MQ01 not at stage 110, no kept test session |
+| `ar2` | America Rising 2: a friend's stages are done here, a third player gets the same plan, and a stage that moves the player warns first | the mod installed |
+| `ar2late` | its `AR_MQ304` 110, which moves the player and waits there, done while our game was away: our player stays, with screen and controls | the mod installed, its quests not begun |
+| `ar2joblate` | a job (AR_RQ02) whose 100 and 40 friends did while our game was away: it does 100 and then 40, and the first goal stays closed | the mod installed |
+| `ar2job` | the same job in our game: a friend's 40 right after our player's own 100 counts | the mod installed, the job not running |
+| `ar2goals` | a friend's bomb in AR_SQ02 counts while our player is in the headquarters, and a 70 of AR_MQ203 that comes too late opens nothing | the mod installed, its quests not begun |
+| `lategoals` | Vault 88's DLC06MQ03 100 to 150 done while our game was away: they are done in the quest's order, not by number, and no goal that is over opens again | anywhere in a save, DLC06MQ03 not begun |
+| `ar2picks` | its `AR_MQ102` and `AR_MQ104` started by a friend while our player is far from both: each turret, chest and door is the friend's own, and the objective shows at once | the mod installed, its quests not begun, our player outside those places |
+| `lairdoors` | Automatron's lair doors (`src/game/LairDoors.h`) for one who joins late, for one sealed in for the boss fight, and when it is over: bots say a control is open | DLCRobot.esm at load index 01; uses up DLC01Lair and DLC01MQ05 in the game it runs in |
+| `latecomer` | the same with the test plugin, a wait of unknown length, and the stage that gives the controls back. The lane's server asks our game for the plan | the test plugin (tools/rig/testmod) |
+| `modjobs` | its repeatable job AR_RQ01 twice: the friends get the picks, one ends it for all, and the second run starts clean | the mod installed |
+| `friendjob` | the same job started by a friend begins here with the friend's picks | the mod installed |
+| `storymoves` | a mission's moves bring the player along: near, sitting, and a scene's own move. Needs the test plugin (tools/rig/testmod) |
+| `questclassifier` | the quest classifier's shadow mode reads the game's own quest data, finds the moves and hostile factions the hand tables know, and applies nothing ([QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md)). Set `bQuestClassifierShadow = true` before the game starts | anywhere in a save, or the console's `coc` |
 
 ## Follow-ups
 

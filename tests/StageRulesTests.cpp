@@ -1163,6 +1163,36 @@ TEST("stage rules: the stages the quickstarts' scripts set (QUICKSTART_SETS) are
 	CHECK(quickstarts == 205);
 }
 
+TEST("stage rules: a goal that can be done in any order is taken from a friend while it is open here, whatever goal was done first (OPEN_GOALS: the Grand Tour's flags)")
+{
+	using namespace StageRules;
+	const auto key = [](const OpenGoal& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.stage, a_row.objective }; };
+	CHECK(std::ranges::is_sorted(OPEN_GOALS, {}, key));
+	CHECK(std::ranges::adjacent_find(OPEN_GOALS, {}, key) == std::end(OPEN_GOALS));
+	CHECK(std::size(OPEN_GOALS) == 50);
+	for (const auto& row : OPEN_GOALS) {
+		CHECK(row.file <= static_cast<std::uint8_t>(File::kNukaWorld));
+		CHECK(!IsDebug(static_cast<File>(row.file), row.quest, row.stage));
+	}
+
+	const std::uint32_t tour = 0x000803;  // DLC04MQ03
+	const auto openHere = [&](std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_open, bool a_running = true, File a_file = File::kNukaWorld) {
+		return IsOpenGoal(a_file, tour, a_stage, a_running, [&](std::uint16_t a_objective) { return std::ranges::find(a_open, a_objective) != a_open.end(); });
+	};
+	CHECK(openHere(110, { 10 }));  // the Galactic Zone's flag, while the zone is still to be claimed here
+	CHECK(openHere(110, { 20 }));  // and once it is cleared
+	CHECK(openHere(410, { 70 }));
+	CHECK(!openHere(110, { 30, 90 }));  // other parks' objectives say nothing about this one
+	CHECK(!openHere(110, {}));          // closed here: passed, as before
+	CHECK(!openHere(110, { 10 }, false));  // never starts a quest that is over here
+	CHECK(!openHere(100, { 10 }));         // no goal's stage
+	CHECK(!openHere(510, { 90 }));         // the last goal, which nothing can come before
+	CHECK(!openHere(110, { 10 }, true, File::kFallout4));
+
+	// Endings which exclude each other are no goals of one count: The Lost Boy (MS01) sold to Bullet or taken home.
+	CHECK(std::ranges::none_of(OPEN_GOALS, [](const OpenGoal& a_row) { return a_row.file == 0 && a_row.quest == 0x0229F6; }));
+}
+
 namespace
 {
 	// StageRules::WentBack in a game where these stages of the quest are done.
@@ -1373,26 +1403,6 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 	}
 	CHECK(!SetAfterWith(cult, 400, { 10, 100, 720 }));  // 720's own script sets 400 here
 	CHECK(!SetAfterWith(cult, 700, { 10, 100, 720 }));  // the payment is the payer's (kPays)
-}
-
-TEST("stage rules: an objective a SETS_AFTER stage shows on a quest already finished here is completed again (LEFT_SHOWN: MQ204 5 shows MQ202's 120 after a catch-up's MQ202 320)")
-{
-	using namespace StageRules;
-	const auto key = [](const LeftShown& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.objective }; };
-	CHECK(std::ranges::is_sorted(LEFT_SHOWN, {}, key));
-	CHECK(std::ranges::adjacent_find(LEFT_SHOWN, {}, key) == std::end(LEFT_SHOWN));
-	REQUIRE(std::size(LEFT_SHOWN) == 1);
-	CHECK(LEFT_SHOWN[0].file == static_cast<std::uint8_t>(File::kFallout4));
-	CHECK(LEFT_SHOWN[0].quest == 0x0229E9);  // MQ202, which its 320 completes (CompleteAllObjectives, Stop)
-	CHECK(LEFT_SHOWN[0].objective == 120);
-
-	// Completed only where the quest is completed and the objective shown and not done (1): not dormant (0), not completed
-	// (2, 3), not on a running quest (the lounger player's own 5, before their 320, shows it for real).
-	CHECK(CompletesLeftShown(true, OBJECTIVE_SHOWN));
-	CHECK(!CompletesLeftShown(false, OBJECTIVE_SHOWN));
-	CHECK(!CompletesLeftShown(true, 0));
-	CHECK(!CompletesLeftShown(true, 2));
-	CHECK(!CompletesLeftShown(true, 3));
 }
 
 TEST("stage rules: a developer's warp, teleport or stage 0 quickstart that only moves the player is never shared either (MS07c 219 and 263, MS16 149, BoSM01 2-9, the Nucleus's 1, six stage 0s and the set-up stage of two)")
@@ -3795,4 +3805,18 @@ TEST("stage rules: the cult and Virgil's lab (SAFE's): what only the chooser's g
 	}
 	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 55));
 	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 60));
+}
+
+TEST("stage rules: a goal is closed here only when every objective its stage closes is, and a stage of no such goal never is")
+{
+	using namespace StageRules;
+	constexpr std::uint32_t TOUR = 0x000803;  // DLC04MQ03: 110 closes 10 and 20
+	const auto closed = [](std::uint32_t a_quest, std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_closed) {
+		return IsClosedGoal(File::kNukaWorld, a_quest, a_stage, [&](std::uint16_t a_objective) { return std::ranges::find(a_closed, a_objective) != a_closed.end(); });
+	};
+	CHECK(closed(TOUR, 110, { 10, 20 }));
+	CHECK(!closed(TOUR, 110, { 10 }));
+	CHECK(!closed(TOUR, 110, {}));
+	CHECK(!closed(TOUR, 600, { 10, 20 }));  // no goal's stage
+	CHECK(!closed(0x000001, 110, { 10, 20 }));
 }

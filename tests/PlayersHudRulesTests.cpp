@@ -12,6 +12,19 @@ TEST("players online: a count, then our own player first and the rest by name, e
 	CHECK(PlayersHudRules::Lines({ { "Mic", 1, true } }) == "Players online: 1\nMic - Lvl 1");
 }
 
+TEST("players online: on a server with parties, the others have their number, a party member says so, and how to ask")
+{
+	using PlayersHudRules::Player;
+	const std::vector<Player> players{ { "zed", 3, false, 7, false }, { "Mic", 12, true, 1, false }, { "amy", std::nullopt, false, 4, true } };
+	CHECK(PlayersHudRules::Lines(players, true) ==
+		  "Players online: 3\nMic - Lvl 12\n[4] amy (party)\n[7] zed - Lvl 3\nParty: type !party invite and a [number] in chat");
+	// Everyone else in our party already: nobody left to ask, so no last line. Our own row never has a number.
+	CHECK(PlayersHudRules::Lines({ { "Mic", 12, true, 1, true }, { "amy", 2, false, 4, true } }, true) == "Players online: 2\nMic - Lvl 12\n[4] amy - Lvl 2 (party)");
+	CHECK(PlayersHudRules::Lines({ { "Mic", 12, true, 1, false } }, true) == "Players online: 1\nMic - Lvl 12");
+	// A server without parties (one shared story): as before.
+	CHECK(PlayersHudRules::Lines(players) == "Players online: 3\nMic - Lvl 12\namy\nzed - Lvl 3");
+}
+
 TEST("players online: long names are cut and a crowd ends in +N more")
 {
 	using PlayersHudRules::Player;

@@ -15,6 +15,9 @@ namespace RemotePlayers
 {
 	// a_appearance is the NPC base form the player asked to be shown as (0 = our default).
 	void Add(std::uint32_t a_id, std::string a_name, std::uint32_t a_appearance = 0);
+	// The looks the server's keeper approved for stand-ins beside the two settlers (kApprovedLooks, in our own
+	// numbering): a friend who asks for one of them is placed as it. Told once, after the welcome; empty: none.
+	void SetApprovedLooks(std::vector<std::uint32_t> a_looks);
 	// Their name changed (they named a new character after joining): the name tag and the player list show the new one.
 	void Rename(std::uint32_t a_id, std::string a_name);
 	void Remove(std::uint32_t a_id);
@@ -86,6 +89,8 @@ namespace RemotePlayers
 	[[nodiscard]] bool Any();
 	// Whether player a_id is in the session (the server told us they joined, and not yet that they left).
 	[[nodiscard]] bool Has(std::uint32_t a_id);
+	// Whether they are in the session and on their feet, by their last health report: neither downed nor dead.
+	[[nodiscard]] bool Up(std::uint32_t a_id);
 
 	// Where a player last said they were, if they are in our cell or worldspace; nothing otherwise.
 	[[nodiscard]] std::optional<RE::NiPoint3> PositionOf(std::uint32_t a_id);

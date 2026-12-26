@@ -16,14 +16,15 @@
 // unless given), --share-guest-builds
 // (bShareGuestBuilds; with no host game, every player is a guest), --no-container-gifts (bContainerGifts = false: a weapon
 // or armor put in a container stays in its player's own copy of it; on unless given, and --container-gifts still says
-// so), --save-on-down (bSaveOnDown),
+// so), --no-shared-radio (bSharedRadio = false: every game plays its own radio), --save-on-down (bSaveOnDown),
 // --npc-level average|highest|host|own (sNpcLevel: the level every game rolls leveled NPCs at, docs/SHARED-ROLLS.md),
 // --legendary-difficulty average|host|own (sLegendaryDifficulty: whose difficulty's legendary chance they roll with;
 // with no host game, host is the average), --safe-quests (sQuests = safe: with the story shared, more quests are shared,
 // src/game/QuestFilter.h SAFE), --catch-up-xp PERCENT (iCatchUpXp: a player below the players' average level earns
 // that much more kill XP per level behind, common/CatchUpXp.h; 10 unless given), --group-difficulty PERCENT
 // (iGroupDifficulty: enemies that much tougher per player beyond the first, common/GroupDifficulty.h; 0 unless given),
-// --per-player-loot (bPerPlayerLoot: every player loots chests, corpses and loose items on their own).
+// --per-player-loot (bPerPlayerLoot: every player loots chests, corpses and loose items on their own),
+// --no-creature-kill-moves (bCreatureKillMoves off: no creature's kill move plays on a player).
 // Fallout 4 Online (common/OnlineExtras.h): --leaderboard-file PATH (kills, caps, bounties and event wins kept between runs),
 // --status-file PATH (a JSON file for the website, written every 10 s: who is online, the leaderboard's top, the next
 // events), --boss-time WHEN and --raid-time WHEN (the daily world boss hour and the weekly raid, server time: "20:00",
@@ -265,10 +266,14 @@ int main(int argc, char* argv[])
 			options.rules.containerGifts = true;  // the default since 0.30.0
 		} else if (arg == "--no-container-gifts") {
 			options.rules.containerGifts = false;
+		} else if (arg == "--no-shared-radio") {
+			options.sharedRadio = false;
 		} else if (arg == "--save-on-down") {
 			options.rules.saveOnDown = true;
 		} else if (arg == "--per-player-loot") {
 			options.rules.perPlayerLoot = true;
+		} else if (arg == "--no-creature-kill-moves") {
+			options.rules.creatureKillMoves = false;
 		} else if (const auto rule = hasValue ? SessionLevel::Parse(argv[i + 1]) : std::nullopt; arg == "--npc-level" && rule) {
 			options.rules.npcLevel = *rule;
 			++i;
@@ -350,6 +355,10 @@ int main(int argc, char* argv[])
 			adminPasswordFile = argv[++i];
 		} else if (arg == "--admins-file" && hasValue) {
 			options.adminsFile = argv[++i];
+		} else if (arg == "--bots-file" && hasValue) {
+			options.botsFile = argv[++i];
+		} else if (arg == "--looks-file" && hasValue) {
+			options.looksFile = argv[++i];
 		} else if (arg == "--restart-at" && hasValue && ParseClock(argv[i + 1], restartAt)) {
 			++i;
 		} else if (arg == "--backup-dir" && hasValue) {
@@ -373,12 +382,12 @@ int main(int argc, char* argv[])
 			std::cerr << "usage: F4MPServer [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH] [--loopback-only] [--max-world-entries N] [--max-share N]\n"
 						 "                  [--no-revive] [--bleed-out SECONDS] [--revive-seconds SECONDS] [--revive-health PERCENT] [--max-revives N]\n"
 						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--slow-vats] [--group-vats SPEED]\n"
-						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
-						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n"
+						 "                  [--share-guest-builds] [--container-gifts] [--no-shared-radio] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
+						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--no-creature-kill-moves] [--allowed-addresses LIST]\n"
 						 "                  [--leaderboard-file PATH] [--status-file PATH] [--boss-time WHEN] [--raid-time WHEN] [--no-events] [--no-spawn-shield] [--web-port N] [--reports-dir PATH]\n"
 						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--companion-fall SECONDS] [--karma-file PATH] [--daily-file PATH] [--mail-file PATH] [--clans-file PATH] [--news-file PATH] [--mod-rules PATH] [--events-file PATH]\n"
 						 "                  [--characters-file PATH]\n"
-						 "                  [--admin-password-file PATH] [--admins-file PATH] [--restart-at HH:MM] [--backup-dir DIR] [--backups N]\n";
+						 "                  [--admin-password-file PATH] [--admins-file PATH] [--bots-file PATH] [--looks-file PATH] [--restart-at HH:MM] [--backup-dir DIR] [--backups N]\n";
 			return 2;
 		}
 	}
