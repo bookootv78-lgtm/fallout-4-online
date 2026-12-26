@@ -2464,6 +2464,17 @@ void Server::Run()
 			// one makes the stored form IDs meaningless, so a fresh session starts. (On a dedicated server, which has
 			// no local player, the first arrival decides.) A session saved by an older version, before the texture
 			// pack counted, is the same load order's when its hash matches the old way.
+			// Fallout 4 Online: the one server's world is everyone's, kept for days, and its joiners are strangers. A hello with
+			// no plugin list (a game too old to send one, or a program that isn't the game) can't be translated to the saved
+			// world's table, and below a fresh session starts for it: on a server that keeps characters that one connection,
+			// made while nobody is on, would wipe the saved world before the character check turns it away. It is refused
+			// here instead and the world stays. (A game that sends its list never gets here: it is translated.)
+			if (!local && !options.charactersFile.empty() && sessionContentHash != 0 && !sessionTable.empty() && hello->plugins.empty() &&
+				hello->contentHash != sessionContentHash) {
+				log(std::format("server: refused {}: its hello has no plugin list; the saved world is kept", describe(a_player.key)));
+				reject(a_player, ServerCharacters::RefusalFor(ServerCharacters::Verdict::kRefusedNoKey));
+				return;
+			}
 			if (sessionContentHash != 0 && (sessionTable.empty() || hello->plugins.empty()) && hello->contentHash != sessionContentHash) {
 				if (Protocol::LoadOrderHashBeforeTexturePack(hello->plugins) == sessionContentHash) {
 					log("server: the saved session has this load order (hashed as older versions did, without the HD texture pack); it carries on");

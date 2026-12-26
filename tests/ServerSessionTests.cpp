@@ -2071,3 +2071,55 @@ TEST("server session file: a session saved with its plugin table carries on when
 	// In the host's game now, that NPC is 07000801.
 	CHECK(FormIds::Mapper(HelloWith("Host", after).plugins, tables[0].plugins).ToLocal(B_NPC) == 0x07000801u);
 }
+
+// Fallout 4 Online: on the one server (it keeps characters) the saved world is everyone's. A hello with no plugin list and
+// another load order's hash, alone on the server, used to start a fresh session: one connection from an old game or from
+// a program that isn't the game wiped the world, before the character check could refuse it.
+TEST("server session file: on a server that keeps characters, a hello with no plugin list is refused and the saved world stays")
+{
+	const LoadOrder         mods{ Official({ "A.esp", "B.esp" }), { "Weapons.esl" } };
+	constexpr std::uint32_t NPC = 0x08000801;
+	const TempSessionFile   file;
+	const TempSessionFile   characters;
+	const auto              save = [&] {
+		SessionFile::Snapshot saved;
+		saved.contentHash = HelloWith("Host", mods).contentHash;
+		saved.sessionId = 0x5E55;
+		saved.deadActors = { NPC };
+		saved.plugins = HelloWith("Host", mods).plugins;
+		REQUIRE(SessionFile::Save(file.path, saved));
+	};
+	save();
+	Server::Options options;
+	options.sessionFile = file.path.string();
+	options.charactersFile = characters.path.string();
+	{
+		Fixture f{ options };
+		auto    stranger = Fixture::MakeHello("Stranger");
+		stranger.contentHash = 0xDEADBEEF;
+		const auto reject = JoinRejected(f, 1, Protocol::Encode(stranger));
+		REQUIRE(reject);
+		CHECK(Contains(reject->reason, "too old"));
+		CHECK(f.Logged("the saved world is kept"));
+		CHECK(!f.Logged("load order changed"));
+
+		// A player's game, which sends its list, still finds the world as it was saved.
+		const auto welcome = f.Join(2, HelloWith("Player", mods));
+		REQUIRE(welcome);
+		CHECK(welcome->sessionId == 0x5E55);
+		const auto world = WorldStates(Received(f, 2));
+		REQUIRE(world.size() == 1);
+		CHECK(std::ranges::contains(world[0].deadActors, NPC));
+	}
+	{
+		// Without the characters file it is upstream's server, where the first arrival decides: unchanged.
+		save();
+		Server::Options plain;
+		plain.sessionFile = file.path.string();
+		Fixture f{ plain };
+		auto    stranger = Fixture::MakeHello("Stranger");
+		stranger.contentHash = 0xDEADBEEF;
+		REQUIRE(f.Join(1, stranger));
+		CHECK(f.Logged("load order changed"));
+	}
+}
