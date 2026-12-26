@@ -470,6 +470,13 @@ TEST("remote edits: a friend is shown as a settler or our own default, never as 
 	CHECK(AllowedAppearance(OUR_DEFAULT, OUR_DEFAULT));
 	CHECK(!AllowedAppearance(0x0024A381, OUR_DEFAULT));  // a plain NPC with scripts of its own
 	CHECK(!AllowedAppearance(0x0002268A, 0x0020A578));   // what another player's ini picked is not ours
+	// What the server's keeper approved (kApprovedLooks) is placed too; nothing else is, and asking for nothing is nothing.
+	const std::uint32_t approved[]{ 0x0A000F12, 0x0B0009A1 };
+	CHECK(RemoteEdits::LookToPlace(0x0B0009A1, OUR_DEFAULT, approved) == 0x0B0009A1);
+	CHECK(RemoteEdits::LookToPlace(0x0024A381, OUR_DEFAULT, approved) == 0);
+	CHECK(RemoteEdits::LookToPlace(0x0B0009A1, OUR_DEFAULT) == 0);
+	CHECK(RemoteEdits::LookToPlace(0, OUR_DEFAULT, approved) == 0);
+	CHECK(RemoteEdits::LookToPlace(0x0020A578, OUR_DEFAULT, approved) == 0x0020A578);
 	CHECK(LookToPlace(0, OUR_DEFAULT) == 0);  // nothing asked: our default
 	CHECK(LookToPlace(0x0020A57B, OUR_DEFAULT) == 0x0020A57B);
 	CHECK(LookToPlace(0x0024A381, OUR_DEFAULT) == 0);

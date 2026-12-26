@@ -355,6 +355,10 @@ int main(int argc, char* argv[])
 			adminPasswordFile = argv[++i];
 		} else if (arg == "--admins-file" && hasValue) {
 			options.adminsFile = argv[++i];
+		} else if (arg == "--bots-file" && hasValue) {
+			options.botsFile = argv[++i];
+		} else if (arg == "--looks-file" && hasValue) {
+			options.looksFile = argv[++i];
 		} else if (arg == "--restart-at" && hasValue && ParseClock(argv[i + 1], restartAt)) {
 			++i;
 		} else if (arg == "--backup-dir" && hasValue) {
@@ -383,7 +387,7 @@ int main(int argc, char* argv[])
 						 "                  [--leaderboard-file PATH] [--status-file PATH] [--boss-time WHEN] [--raid-time WHEN] [--no-events] [--no-spawn-shield] [--web-port N] [--reports-dir PATH]\n"
 						 "                  [--welcome-file PATH] [--server-clock] [--time-scale N] [--reset-dead] [--loot-turns] [--pvp] [--companions-file PATH] [--companion-fall SECONDS] [--karma-file PATH] [--daily-file PATH] [--mail-file PATH] [--clans-file PATH] [--news-file PATH] [--mod-rules PATH] [--events-file PATH]\n"
 						 "                  [--characters-file PATH]\n"
-						 "                  [--admin-password-file PATH] [--admins-file PATH] [--restart-at HH:MM] [--backup-dir DIR] [--backups N]\n";
+						 "                  [--admin-password-file PATH] [--admins-file PATH] [--bots-file PATH] [--looks-file PATH] [--restart-at HH:MM] [--backup-dir DIR] [--backups N]\n";
 			return 2;
 		}
 	}

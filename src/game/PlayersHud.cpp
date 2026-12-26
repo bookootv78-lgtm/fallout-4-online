@@ -5,6 +5,7 @@
 #include "game/Party.h"
 #include "game/PlayersHudRules.h"
 #include "game/RemotePlayers.h"
+#include "game/Story.h"
 #include "net/Session.h"
 
 // Fallout 4 Online: see PlayersHud.h. Original code.
@@ -27,10 +28,23 @@ namespace PlayersHud
 		std::string       written;  // what the field shows (HUD's update only)
 		Clock::time_point built{};
 
+		std::mutex                 partyLock;
+		std::vector<std::uint32_t> party;  // who is in our party, us too (SetParty)
+
 		std::string Build()
 		{
-			if (!Config::Get().playersOnline || Session::GetStatus().link != Session::Status::Link::kJoined) {
+			if (Session::GetStatus().link != Session::Status::Link::kJoined) {
+				std::scoped_lock l{ partyLock };
+				party.clear();  // a party is the session's: the next one tells us anew
 				return {};
+			}
+			if (!Config::Get().playersOnline) {
+				return {};
+			}
+			std::vector<std::uint32_t> members;
+			{
+				std::scoped_lock l{ partyLock };
+				members = party;
 			}
 			std::vector<PlayersHudRules::Player> players;
 			if (const auto self = RE::PlayerCharacter::GetSingleton()) {
@@ -38,9 +52,10 @@ namespace PlayersHud
 				players.push_back({ name ? name : "", static_cast<std::uint16_t>((std::max)(self->GetLevel(), std::int16_t{ 0 })), true });
 			}
 			for (const auto& player : RemotePlayers::List()) {
-				players.push_back({ player.name, Party::LevelOf(player.id), false });
+				players.push_back({ player.name, Party::LevelOf(player.id), false, player.id, std::ranges::find(members, player.id) != members.end() });
 			}
-			return PlayersHudRules::Lines(std::move(players));
+			// Parties are a server's where each player has their own story (the server has "!party" only then).
+			return PlayersHudRules::Lines(std::move(players), !Story::Shared());
 		}
 
 		std::optional<GValue> FindField(GValue& a_root)
@@ -91,6 +106,12 @@ namespace PlayersHud
 			REX::INFO("PlayersHud: list added to the HUD");
 			return field;
 		}
+	}
+
+	void SetParty(std::vector<std::uint32_t> a_members)
+	{
+		std::scoped_lock l{ partyLock };
+		party = std::move(a_members);
 	}
 
 	void Frame()

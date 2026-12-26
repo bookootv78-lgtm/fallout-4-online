@@ -14,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -873,9 +874,11 @@ namespace RemoteEdits
 	}
 
 	// The look a friend's stand-in is placed with: the one they asked for (Hello.appearance, passed on as they
-	// sent it) when it is allowed, else 0: our default.
-	constexpr std::uint32_t LookToPlace(std::uint32_t a_asked, std::uint32_t a_localDefault)
+	// sent it) when it is allowed, else 0: our default. a_approved: the looks the server's keeper vouches for
+	// (kApprovedLooks, common/ApprovedLooks.h), the character of a mod every player there has: allowed too, on the
+	// keeper's word and not the friend's.
+	constexpr std::uint32_t LookToPlace(std::uint32_t a_asked, std::uint32_t a_localDefault, std::span<const std::uint32_t> a_approved = {})
 	{
-		return a_asked && AllowedAppearance(a_asked, a_localDefault) ? a_asked : 0;
+		return a_asked && (AllowedAppearance(a_asked, a_localDefault) || std::ranges::find(a_approved, a_asked) != a_approved.end()) ? a_asked : 0;
 	}
 }

@@ -230,6 +230,9 @@ namespace RemotePlayers
 		// The looks friends asked for this run (base NPCs; see Spawn), kept after they leave: a stand-in an
 		// earlier version saved may wear one (see IsStandInBase).
 		std::set<std::uint32_t> looks;
+		// The looks the server's keeper approved for stand-ins (SetApprovedLooks), in our own numbering; none on a server
+		// that named none, and after leaving.
+		std::vector<std::uint32_t> approvedLooks;
 		// Our own player's head, after a stand-in with a friend's own head took it (see FaceWatch).
 		FaceWatch::Ours ourHead;
 
@@ -2951,10 +2954,10 @@ namespace RemotePlayers
 			// nothing of what the ones before took over: not the look they picked, not the ini's base, not the copy that wears their
 			// face, not their LooksMenu data.
 			const bool plain = a_player.draw.plain;
-			const auto look = plain ? 0 : RemoteEdits::LookToPlace(a_player.appearance, Config::Get().puppetBaseForm);
+			const auto look = plain ? 0 : RemoteEdits::LookToPlace(a_player.appearance, Config::Get().puppetBaseForm, approvedLooks);
 			if (a_player.appearance && !look && !plain && !a_player.appearanceWarned) {
 				a_player.appearanceWarned = true;
-				REX::WARN("RemotePlayers: player {} asked to look like NPC {:08X}, which is not a settler or our default; using the default", a_player.id, a_player.appearance);
+				REX::WARN("RemotePlayers: player {} asked to look like NPC {:08X}, which is not a settler, our default or a look this server approved; using the default", a_player.id, a_player.appearance);
 			}
 			auto npc = look ? RE::TESForm::GetFormByID<RE::TESNPC>(look) : nullptr;
 			if (!npc) {
@@ -3040,6 +3043,12 @@ namespace RemotePlayers
 		}
 	}
 
+	void SetApprovedLooks(std::vector<std::uint32_t> a_looks)
+	{
+		REX::INFO("RemotePlayers: this server approves {} look(s) for stand-ins beside the settlers", a_looks.size());
+		approvedLooks = std::move(a_looks);
+	}
+
 	void Add(std::uint32_t a_id, std::string a_name, std::uint32_t a_appearance)
 	{
 		// A reused ID is a new player: start from scratch (old snapshots would hide their states).
@@ -3081,6 +3090,7 @@ namespace RemotePlayers
 			ShowOriginal(player);
 		}
 		players.clear();
+		approvedLooks.clear();  // the session's: the next server says its own
 		BuryWaitedOut();  // with nobody to keep them for, left to whoever is in them
 		Equipment::SetTransfersKeptOut({});
 	}

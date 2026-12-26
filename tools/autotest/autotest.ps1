@@ -372,7 +372,7 @@ try {
 				$heard = Wait-For 15 { (Dev 'online chatlog') -match 'hello from Fake Tester 1' }
 				Check "Real Tester sees Fake Tester 1's chat" $heard
 				[void](Dev 'online chat hello from Real Tester')
-				$out = Wait-For 10 { (Bot-Log 'fake-tester-1') -match "(?m)^chat: player ${myId}: hello from Real Tester" }
+				$out = Wait-For 10 { (Bot-Log 'fake-tester-1') -match "(?m)^chat: (player ${myId}|Real Tester): hello from Real Tester" }
 				Check "Real Tester's chat reaches the Fake Testers" $out
 				[void](Dev 'online chat /need')
 				$roll = Wait-For 10 { (Bot-Log 'fake-tester-1') -match '\[Loot roll\] need' }

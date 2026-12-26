@@ -402,7 +402,7 @@ namespace Protocol
 	//   245       the next free value. The type is one byte, so 255 is the last.
 	// Fallout 4 Online (this fork): its own types sit in gaps upstream F4Multiplayer left unused. Client -> server 90-92
 	// (kChat 90, kTrade 91, kReportPartyStage 92); server -> client, which must be kWelcome (101) or above, 143, 144 and
-	// 147-150 (kChatRelay 143, kTradeUpdate 144, kStarterPack 147, kPartyStage 148, kPartyMembers 149, kDailyReward 150).
+	// 147-150 (kChatRelay 143, kTradeUpdate 144, kStarterPack 147, kPartyStage 148, kPartyMembers 149, kDailyReward 150, kApprovedLooks 163).
 	// They moved from 84/85 and 203-209 (0.32.0), then from 236-245 (0.37.0), each time upstream reached them.
 	// Check this list against upstream's after every upstream merge.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
@@ -554,6 +554,7 @@ namespace Protocol
 		kPartyStage = 148,         // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
 		kPartyMembers = 149,       // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
 		kDailyReward = 150,        // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
+		kApprovedLooks = 163,       // Fallout 4 Online: the looks the server's keeper approves for stand-ins (ApprovedLooks; common/ApprovedLooks.h)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -7217,6 +7218,46 @@ namespace Protocol
 		}
 		for (std::uint8_t i = 0; i < count; ++i) {
 			msg.playerIds.push_back(r.U32());
+		}
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Fallout 4 Online: kApprovedLooks (common/ApprovedLooks.h). The NPCs a friend's stand-in may be placed from beside
+	// the two settlers, as the server's keeper approved them: sent to a game after its welcome, before it hears who is here.
+	inline constexpr std::size_t MAX_APPROVED_LOOKS = 32;
+
+	struct ApprovedLooks
+	{
+		std::vector<std::uint32_t> looks;  // NPC base form IDs
+
+		bool operator==(const ApprovedLooks&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ApprovedLooks& a_msg)
+	{
+		Writer     w{ MessageType::kApprovedLooks };
+		const auto count = (std::min)(a_msg.looks.size(), MAX_APPROVED_LOOKS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.looks[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<ApprovedLooks> DecodeApprovedLooks(std::span<const std::uint8_t> a_data)
+	{
+		Reader        r{ a_data };
+		ApprovedLooks msg;
+		r.U8();
+		const auto count = r.U8();
+		if (count > MAX_APPROVED_LOOKS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			msg.looks.push_back(r.U32());
 		}
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
