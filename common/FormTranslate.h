@@ -710,6 +710,13 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kApprovedLooks:
+			// Fallout 4 Online: a look whose plugin this game lacks is left out (it could place nobody from it).
+			Apply<ApprovedLooks>(a_packet, ctx, DecodeApprovedLooks, [&](ApprovedLooks& m) {
+				ctx.Ids(m.looks);
+				return true;
+			}, plain);
+			break;
 		case MessageType::kChat:
 		case MessageType::kChatRelay:
 		case MessageType::kPartyMembers:  // Fallout 4 Online: player ids only

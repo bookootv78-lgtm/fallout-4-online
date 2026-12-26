@@ -143,5 +143,12 @@ F4Multiplayer 0.34.2, 0.35.0, 0.36.0 and 0.37.0, by Jolley71717 and F4Multiplaye
 merged in: encrypted joins by address (the dedicated server too) with a password proof instead of the password itself;
 sharing the stories of quest mods (beta); a shared radio; real enemy hits; creature kill moves and grabs; who may build
 in the host's settlements; and pings with words about them. Every fork feature is kept (the host page still has no
-lock or password buttons). The fork's own message types moved to 90-98, a range upstream leaves unused, because
-upstream reached 236-244. The protocol version is now 0.37.0, which does not join 0.36 or older.
+lock or password buttons). The fork's own message types moved to gaps upstream leaves unused (client to server
+90-92; server to client 143, 144, 147-150 and 163), because upstream reached 236-244. The protocol version is now 0.37.0, which does not join 0.36 or older.
+## Changes after Fallout 4 Online v0.4.8: bot players
+
+New: common/BotFollow.h and tests/BotFollowTests.cpp (a bot player stays with a player), tools/home-server/start-bot.cmd.
+Changed: bot/main.cpp (--follow, --level, --character, --plugins-file, --load-order-of), common/Server.h and
+common/Server.cpp (Options::botsFile: a bot's level stays out of the session's NPC level and legendary chance, and a
+bot is not on the leaderboard or in an event's score), server/main.cpp (--bots-file), tests/ServerSessionTests.cpp,
+tools/home-server/README.txt and tools/home-server/install-server.ps1.
