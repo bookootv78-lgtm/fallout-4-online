@@ -39,7 +39,8 @@ param(
 	[switch]$NoRestart,
 	[switch]$AllowHardStop,
 	[switch]$KeepLogs,
-	[string]$Mode = 'releasedbg'
+	[string]$Mode = 'releasedbg',
+	[string]$Bin = ''  # the server and bot from another folder (a build artifact, tools/autotest's tests\bin)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,7 +57,7 @@ if ($Port -eq 0) {
 if ($RoundSeconds -lt 10 -or $ChurnSeconds -lt 5) { throw '-RoundSeconds must be at least 10 and -ChurnSeconds at least 5' }
 
 $root = Split-Path $PSScriptRoot -Parent
-$bin = Join-Path $root "build\windows\x64\$Mode"
+$bin = if ($Bin) { (Resolve-Path $Bin).Path } else { Join-Path $root "build\windows\x64\$Mode" }
 $serverExe = Join-Path $bin 'F4MPServer.exe'
 $botExe = Join-Path $bin 'F4MPBot.exe'
 foreach ($exe in $serverExe, $botExe) {
