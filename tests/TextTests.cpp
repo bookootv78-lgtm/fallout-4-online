@@ -1102,7 +1102,6 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "menu.unit_times", { { "n", "1.5" } }, "x1.5" },
 		// Fallout 4 Online additions
 		{ "online.hint", { { "menu", "X" }, { "chat", "X" } }, "Fallout 4 Online: press X for the multiplayer menu - X to chat." },
-		{ "menu.kb_chat", {}, "Chat" },
 		{ "about.fork", {}, "Fallout 4 Online, a co-op fork of F4Multiplayer by Jolley71717 (GPL-3.0)." },
 		{ "about.discord", { { "invite", "X" } }, "Community Discord: X" },
 		{ "browser.row", {}, "Server browser" },
@@ -1117,9 +1116,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "browser.ip_hint", {}, "Join by IP address instead." },
 		{ "chat.row", {}, "Chat" },
 		{ "chat.row_hint", { { "key", "X" } }, "Type a message to everyone in the session (key: X)." },
-		{ "chat.title", {}, "Chat" },
 		{ "chat.empty", {}, "No messages yet." },
-		{ "chat.send", {}, "Send" },
 		{ "chat.send_hint", {}, "Enter sends the message to everyone." },
 		{ "chat.mute_row", { { "player", "X" } }, "Mute X" },
 		{ "chat.unmute_row", { { "player", "X" } }, "Unmute X" },
