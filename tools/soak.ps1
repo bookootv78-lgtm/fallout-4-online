@@ -271,6 +271,7 @@ try {
 		Set-Content -Path $welcomeFile -Value 'Welcome to the soak test server.'
 		$serverArgs += @('--pvp', '--loot-turns', '--reset-dead', '--no-spawn-shield', '--companions-file', $companionsFile, '--events-file', $eventsFile, '--welcome-file', $welcomeFile)
 		if (-not $SharedStory) { $serverArgs += '--own-story' }
+		if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($serverExe)).Contains('--no-group-restart')) { $serverArgs += '--no-group-restart' }
 	}
 	Start-Exe 'server' $serverExe $serverArgs | Out-Null
 	Require (Wait-Log "listening on UDP port $Port") "server listens on port $Port"

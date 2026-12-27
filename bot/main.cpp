@@ -867,7 +867,7 @@ int main(int argc, char* argv[])
 								Net::Send(peer, link, Protocol::Encode(Protocol::CompanionReport{ recruitRef, true }), true);
 							}
 							if (!chatText.empty()) {
-								Net::Send(peer, link, Protocol::Encode(Protocol::ChatLine{ 0, chatText }, Protocol::MessageType::kChat), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::ChatLine{ 0, chatText }, Protocol::MessageType::kOnlineChat), true);
 							}
 							if (reviveTarget && !reviveDone) {
 								// The server takes a help-up only from beside the downed player as it last saw us: let our walk
@@ -987,7 +987,7 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kTradeUpdate:
 						if (const auto msg = Protocol::DecodeTradeMsg(data)) {
 							using Op = Protocol::TradeOp;
-							const auto send = [&](Protocol::TradeMsg a_msg) { Net::Send(peer, link, Protocol::Encode(a_msg, Protocol::MessageType::kTrade), true); };
+							const auto send = [&](Protocol::TradeMsg a_msg) { Net::Send(peer, link, Protocol::Encode(a_msg, Protocol::MessageType::kOnlineTrade), true); };
 							switch (msg->op) {
 							case Op::kAsked:
 								std::cout << "trade: asked by player " << msg->otherId << std::endl;
@@ -1062,7 +1062,7 @@ int main(int argc, char* argv[])
 								tradeAsked = true;
 								traderConfirms = 0;
 								std::cout << "trade: asking player " << tradeWith << std::endl;
-								Net::Send(peer, link, Protocol::Encode(Protocol::TradeMsg{ .op = Protocol::TradeOp::kRequest, .otherId = tradeWith }, Protocol::MessageType::kTrade), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::TradeMsg{ .op = Protocol::TradeOp::kRequest, .otherId = tradeWith }, Protocol::MessageType::kOnlineTrade), true);
 							}
 							if (hitPlayer.playerId == msg->playerId && !hitSent && hitDelay > 0) {
 								hitSent = true;

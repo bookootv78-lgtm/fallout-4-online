@@ -247,8 +247,11 @@ try {
 			# A server new enough for the daily login reward (0.4.9) pays it to Real Tester; its files go in the results.
 			$serverExe = Join-Path $bin 'F4MPServer.exe'
 			$script:dailyOn = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($serverExe)).Contains('--daily-file')
+			# The one server keeps upstream 0.38's group restart off (install-server.ps1 passes --no-group-restart): so does the test server.
+			$serverText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($serverExe))
+			$groupRestart = if ($serverText.Contains('--no-group-restart')) { @('--no-group-restart') } else { @() }
 			$daily = if ($script:dailyOn) { @('--daily-file', (Join-Path $outDir 'daily.txt'), '--mail-file', (Join-Path $outDir 'mail.txt'), '--clans-file', (Join-Path $outDir 'clans.txt')) } else { @() }
-			Start-Logged 'server' $serverExe (@($daily) + @('--port', "$testPort", '--loopback-only', '--max-players', '6', '--pvp', '--loot-turns',
+			Start-Logged 'server' $serverExe (@($daily) + @($groupRestart) + @('--port', "$testPort", '--loopback-only', '--max-players', '6', '--pvp', '--loot-turns',
 				'--reset-dead', '--own-story', '--no-spawn-shield', '--events-file', (Join-Path $outDir 'events.txt'),
 				'--companions-file', (Join-Path $outDir 'companions.txt'), '--status-file', (Join-Path $outDir 'status.json'),
 				'--session-file', (Join-Path $outDir 'session.dat'))) | Out-Null
