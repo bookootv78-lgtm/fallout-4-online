@@ -261,6 +261,17 @@ namespace FormTranslate
 			return true;
 		}
 
+		// What a player rides (0.35.0). A bird or a quest of a plugin the other side lacks is left unnamed (a spawn id stays): they
+		// ride something no game here has.
+		inline bool MapRide(Context& a_ctx, Protocol::Ride& a_msg)
+		{
+			a_ctx.Detail(a_msg.vehicle);
+			if (a_msg.quest != 0 && !a_ctx.Detail(a_msg.quest)) {
+				a_msg.alias = 0;
+			}
+			return true;
+		}
+
 		// A return's place, or none (both 0): the owner's game then puts its frame back where it was lent from.
 		inline bool MapReturn(Context& a_ctx, Protocol::FrameReturn& a_msg)
 		{
@@ -434,6 +445,10 @@ namespace FormTranslate
 		case MessageType::kReportXp:
 		case MessageType::kPingWord:
 		case MessageType::kPingWordOf:
+		case MessageType::kReportTogether:
+		case MessageType::kTogether:
+		case MessageType::kReportChat:
+		case MessageType::kChat:
 		case MessageType::kHeartbeat:
 		case MessageType::kRevive:
 		case MessageType::kVoice:
@@ -478,14 +493,23 @@ namespace FormTranslate
 		// A player id, a kind of load and a state's number.
 		case MessageType::kReportLoading:
 		case MessageType::kPlayerLoading:
+		// Player ids and a report's own text.
+		case MessageType::kAskReports:
+		case MessageType::kReportAsked:
+		case MessageType::kReportAnswer:
+		case MessageType::kReportPiece:
 			break;
 
 		case MessageType::kPlayerState:
-			Apply<PlayerState>(a_packet, ctx, DecodePlayerState, [&](PlayerState& m) { return ctx.Place(m.cell, m.worldspace); }, plain);
+			Apply<PlayerState>(a_packet, ctx, DecodePlayerState, [&](PlayerState& m) {
+				ctx.Detail(m.platform);  // what they stand on: none where the other side has no such reference
+				return ctx.Place(m.cell, m.worldspace);
+			}, plain);
 			break;
 		case MessageType::kPlayerStates:
 			Apply<PlayerStates>(a_packet, ctx, DecodePlayerStates, [&](PlayerStates& m) {
 				ctx.Entries(m.players, [&](RemoteState& a_entry) {
+					ctx.Detail(a_entry.state.platform);
 					if (ctx.Place(a_entry.state.cell, a_entry.state.worldspace)) {
 						return true;
 					}
@@ -717,13 +741,13 @@ namespace FormTranslate
 				return true;
 			}, plain);
 			break;
-		case MessageType::kChat:
+		case MessageType::kOnlineChat:
 		case MessageType::kChatRelay:
 		case MessageType::kPartyMembers:  // Fallout 4 Online: player ids only
 		case MessageType::kDailyReward:   // Fallout 4 Online: caps only
 		case MessageType::kStarterPack:
 			break;  // Fallout 4 Online: text only
-		case MessageType::kTrade:
+		case MessageType::kOnlineTrade:
 		case MessageType::kTradeUpdate:
 			// Fallout 4 Online: every item or none (a trade that left one out would give or take less than was agreed).
 			Apply<TradeMsg>(a_packet, ctx, DecodeTradeMsg, [&](TradeMsg& m) {
@@ -759,6 +783,17 @@ namespace FormTranslate
 		case MessageType::kPinged:
 			Apply<Ping>(a_packet, ctx, DecodePing, [&](Ping& m) { return detail::MapPing(ctx, m); }, typed);
 			break;
+		// The whole group down: a place the reader lacks reads nowhere (nobody else is there, and one told so gets up where they lie).
+		case MessageType::kGroupDown:
+			Apply<GroupDown>(a_packet, ctx, DecodeGroupDown, [&](GroupDown& m) {
+				if (!ctx.Place(m.cell, m.worldspace)) {
+					m.cell = m.worldspace = 0;
+					++out.fields;
+					ctx.changed = true;
+				}
+				return true;
+			}, plain);
+			break;
 		case MessageType::kReportQuestDone:
 		case MessageType::kQuestDone:
 			Apply<QuestDone>(a_packet, ctx, DecodeQuestDone, [&](QuestDone& m) { return ctx.Key(m.quest); }, typed);
@@ -773,6 +808,15 @@ namespace FormTranslate
 		case MessageType::kReportLine:
 		case MessageType::kLineSpoken:
 			Apply<Line>(a_packet, ctx, DecodeLine, [&](Line& m) { return detail::MapLine(ctx, m); }, typed);
+			break;
+		case MessageType::kBossShield:
+			Apply<BossShield>(a_packet, ctx, DecodeBossShield, [&](BossShield& m) { return ctx.Key(m.refId); }, plain);
+			break;
+		case MessageType::kSneak:  // an NPC the other game doesn't have is left out
+			Apply<Sneak>(a_packet, ctx, DecodeSneak, [&](Sneak& m) {
+				ctx.Entries(m.npcs, [&](SneakSight& a_npc) { return ctx.Key(a_npc.refId); });
+				return true;
+			}, plain);
 			break;
 		case MessageType::kReportNpcEquipment:
 		case MessageType::kNpcEquipment:
@@ -812,6 +856,10 @@ namespace FormTranslate
 				ctx.Detail(m.frame);
 				return true;
 			}, typed);
+			break;
+		case MessageType::kReportNpcName:
+		case MessageType::kNpcName:
+			Apply<NpcName>(a_packet, ctx, DecodeNpcName, [&](NpcName& m) { return ctx.Key(m.refId); }, typed);
 			break;
 		case MessageType::kReportRackWeapons:
 		case MessageType::kRackWeapons:
@@ -901,6 +949,10 @@ namespace FormTranslate
 		case MessageType::kDropPlaced:
 			Apply<DroppedItem>(a_packet, ctx, DecodeDroppedItem, [&](DroppedItem& m) { return detail::MapDrop(ctx, m); }, typed);
 			break;
+		case MessageType::kReportTrade:
+		case MessageType::kTrade:
+			Apply<Trade>(a_packet, ctx, DecodeTrade, [&](Trade& m) { return detail::MapDrop(ctx, m.item); }, typed);
+			break;
 		case MessageType::kDropList:
 			// Its `last` stays: the list still ends where the server's does.
 			Apply<DropList>(a_packet, ctx, DecodeDropList, [&](DropList& m) {
@@ -911,6 +963,10 @@ namespace FormTranslate
 		case MessageType::kReportObjectHold:
 		case MessageType::kObjectHeld:
 			Apply<ObjectHold>(a_packet, ctx, DecodeObjectHold, [&](ObjectHold& m) { return ctx.Key(m.refId); }, typed);
+			break;
+		case MessageType::kPlacing:
+			// (an object the reader's game lacks: nothing is shown. The end of the piece before it came on its own.)
+			Apply<Placing>(a_packet, ctx, DecodePlacing, [&](Placing& m) { return ctx.Key(m.base) && ctx.Place(m.cell, m.worldspace); }, plain);
 			break;
 		case MessageType::kReportObjectRest:
 		case MessageType::kObjectRested:
@@ -969,7 +1025,13 @@ namespace FormTranslate
 			// (the host's game could make nothing of it, and the friend's piece stays their own, as before the rule). The asker is told
 			// so at once: by the server (handleWorkshopRequest) for what the host's game lacks, by their own game
 			// (WorkshopSync::Unsent) for what the session's table lacks.
-			Apply<WorkshopRequest>(a_packet, ctx, DecodeWorkshopRequest, [&](WorkshopRequest& m) { return ctx.Key(m.workshop) && ctx.Key(m.base) && ctx.Key(m.wireFrom) && ctx.Key(m.wireTo) && ctx.Key(m.target) && ctx.Key(m.settler); }, typed);
+			Apply<WorkshopRequest>(a_packet, ctx, DecodeWorkshopRequest, [&](WorkshopRequest& m) { return ctx.Key(m.workshop) && ctx.Key(m.base) && ctx.Key(m.wireFrom) && ctx.Key(m.wireTo) && ctx.Key(m.target) && ctx.Key(m.settler) && (ctx.Detail(m.askedCell), ctx.Detail(m.askedWorldspace), true); }, typed);
+			break;
+		case MessageType::kWaitingPieces:
+			Apply<WaitingPieces>(a_packet, ctx, DecodeWaitingPieces, [&](WaitingPieces& m) {
+				ctx.Entries(m.pieces, [&](WaitingPiece& a_entry) { return ctx.Key(a_entry.refId) && ctx.Key(a_entry.workshop) && ctx.Key(a_entry.base) && ctx.Key(a_entry.made); });
+				return !m.pieces.empty();
+			}, plain);
 			break;
 		case MessageType::kReportWorkshopAnswer:
 		case MessageType::kWorkshopAnswer:
@@ -1069,6 +1131,10 @@ namespace FormTranslate
 		case MessageType::kReportFrameKit:
 		case MessageType::kFrameKit:
 			Apply<FrameKit>(a_packet, ctx, DecodeFrameKit, [&](FrameKit& m) { return detail::MapFrameKit(ctx, m); }, typed);
+			break;
+		case MessageType::kReportRide:
+		case MessageType::kPlayerRide:
+			Apply<Ride>(a_packet, ctx, DecodeRide, [&](Ride& m) { return detail::MapRide(ctx, m); }, typed);
 			break;
 		}
 		return out;

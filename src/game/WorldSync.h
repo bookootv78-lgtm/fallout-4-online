@@ -36,7 +36,9 @@ namespace WorldSync
 	// disconnected: its per-player loot rule no longer holds, so a move made before the next session's welcome (while
 	// loading into another host's) isn't judged by it (LootSync::SessionRule).
 	void OnSessionLeft();
-	// The host's friendly fire rule (bFriendlyFire), as the welcome said. Any thread.
+	// The host turned friendly fire on or off as the session runs (kSessionRules): the next hit is judged by it. False: it was so.
+	bool OnFriendlyFire(bool a_on);
+	// The host's friendly fire rule (bFriendlyFire), as the welcome said or the host changed it since. Any thread.
 	[[nodiscard]] bool FriendlyFire();
 
 	// The loot engine: which of the session's container changes our world holds (or waits to), and our IDs in
@@ -74,7 +76,7 @@ namespace WorldSync
 	// actor or forced reference, neither optional nor allowing the dead: Automatron's caravan and its Porter and Hurtz), or null.
 	// Its kill waits, and so does switching on an enable parent that switches it (EnableChain::Verdict::kStartWaits). Main thread.
 	[[nodiscard]] RE::TESQuest* QuestWaitingToStart(RE::Actor* a_actor);
-	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId);  // another player pressed a button, switch or lever
+	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId, Protocol::LiftFloor a_floor);  // another player pressed a button, switch or lever
 	void ApplyWorldState(const Protocol::WorldState& a_state);
 	// A session's quest stage that opens a door only that stage opens (ScriptDoors: Vault 114's gear door), live or
 	// caught up: set here once the door is loaded. False for any other stage, which is QuestSync's.

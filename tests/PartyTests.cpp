@@ -13,7 +13,7 @@ namespace
 {
 	const auto T0 = PartyBook::Clock::time_point{} + 1h;
 
-	auto Chat(std::string_view a_text) { return Protocol::Encode(Protocol::ChatLine{ 0, std::string{ a_text } }, MT::kChat); }
+	auto Chat(std::string_view a_text) { return Protocol::Encode(Protocol::ChatLine{ 0, std::string{ a_text } }, MT::kOnlineChat); }
 
 	std::vector<Protocol::QuestStage> PartyStages(Fixture& a_f, PeerId a_peer)
 	{
@@ -63,7 +63,7 @@ TEST("party members: go through the wire and back; an empty list is no party")
 	const Protocol::PartyMembers some{ { 1, 2, 7 } };
 	CHECK(Protocol::DecodePartyMembers(Protocol::Encode(some)) == std::optional{ some });
 	CHECK(Protocol::DecodePartyMembers(Protocol::Encode(Protocol::PartyMembers{})) == std::optional{ Protocol::PartyMembers{} });
-	CHECK(!Protocol::DecodePartyMembers(std::vector<std::uint8_t>{ Type(MT::kPartyMembers) }));
+	CHECK(!Protocol::DecodePartyMembers(Protocol::Writer{ MT::kPartyMembers }.Data()));
 }
 
 TEST("party server: a member's story quest stage goes to their party alone, and isn't kept for the session")
@@ -133,7 +133,7 @@ namespace
 		Protocol::TradeMsg msg;
 		msg.op = Protocol::TradeOp::kRequest;
 		msg.otherId = a_other;
-		return Protocol::Encode(msg, MT::kTrade);
+		return Protocol::Encode(msg, MT::kOnlineTrade);
 	}
 
 	std::vector<std::uint8_t> StandingStatus()

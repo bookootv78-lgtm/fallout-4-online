@@ -595,7 +595,7 @@ TEST("form translate: the host's settlement figures leave out a settlement the o
 	for (const auto type : { MT::kReportBenchNumbers, MT::kBenchNumbers }) {
 		const auto packet = After(Encode(BenchNumbers{ { figures(SHARED), figures(MINE), figures(0x0001'2345) } }, type), MISSING, Way::kToSession);
 		REQUIRE(packet);
-		CHECK((*packet)[0] == static_cast<std::uint8_t>(type));
+		CHECK(Protocol::PeekType(*packet) == type);
 		const auto numbers = DecodeBenchNumbers(*packet);
 		REQUIRE(numbers);
 		CHECK((numbers->benches == std::vector<BenchFigures>{ figures(SESSION_SHARED), figures(0x0001'2345) }));
@@ -876,4 +876,26 @@ TEST("form translate: a kill move goes only with both actors and its idle named 
 	const auto spawn = After(Encode(KillMove{ 2, 0, RUNTIME_REF, SHARED }, MT::kReportKillMove), MISSING, Way::kToSession);
 	REQUIRE(spawn);
 	CHECK(DecodeKillMove(*spawn)->victim == RUNTIME_REF);
+}
+
+TEST("form translate: what a player stands on is mapped, and is nothing where the other side lacks it, their state kept")
+{
+	auto state = MakeState(1);
+	state.cell = 0x0001A2B3;
+	state.platform = SESSION_SHARED;
+	const auto mapped = After(Encode(PlayerStates{ 1, { { 2, state } } }), MISSING, Way::kToLocal);
+	REQUIRE(mapped);
+	const auto read = DecodePlayerStates(*mapped);
+	REQUIRE(read);
+	REQUIRE(read->players.size() == 1);
+	CHECK(read->players[0].state.platform == SHARED);
+	CHECK(read->players[0].state.platformNode == state.platformNode);
+
+	state.platform = MINE;
+	const auto lacking = After(Encode(state), MISSING, Way::kToSession);
+	REQUIRE(lacking);
+	const auto own = DecodePlayerState(*lacking);
+	REQUIRE(own);
+	CHECK(own->platform == 0u);
+	CHECK(own->x == state.x);
 }

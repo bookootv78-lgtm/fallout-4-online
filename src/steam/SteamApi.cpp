@@ -132,6 +132,7 @@ namespace SteamApi
 		if (!browser) {
 			api.RequestLobbyList = nullptr;  // the browser checks this one
 		}
+		Resolve(module, "SteamAPI_ISteamNetworkingMessages_GetSessionConnectionInfo", api.GetSessionConnectionInfo);
 
 		reportedMissing = true;
 		if (!ok) {

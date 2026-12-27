@@ -2,7 +2,7 @@
 
 Fallout 4 Online is a fork of F4Multiplayer by Jolley71717 (GPL-3.0).
 
-Upstream: https://github.com/Jolley71717/F4Multiplayer, merged up to tag v0.37.0 (version 0.37.0). The fork first branched from commit 754ae482697b25498eea232753e0e80939e02270 (version 0.29.9).
+Upstream: https://github.com/Jolley71717/F4Multiplayer, merged up to tag v0.40.2 (version 0.40.2). The fork first branched from commit 754ae482697b25498eea232753e0e80939e02270 (version 0.29.9).
 
 **This is a modified version.** Fallout 4 Online changed the files listed below, starting with v0.2.0. Everything
 else is the upstream source as of the commit it was last merged up to. All of the original LICENSE (GPL-3.0), EXCEPTIONS and credit files
@@ -152,3 +152,16 @@ Changed: bot/main.cpp (--follow, --level, --character, --plugins-file, --load-or
 common/Server.cpp (Options::botsFile: a bot's level stays out of the session's NPC level and legendary chance, and a
 bot is not on the leaderboard or in an event's score), server/main.cpp (--bots-file), tests/ServerSessionTests.cpp,
 tools/home-server/README.txt and tools/home-server/install-server.ps1.
+
+## Upstream F4Multiplayer 0.40.2 merged (after Fallout 4 Online v0.4.9)
+
+F4Multiplayer 0.38.0, 0.39.0, 0.40.0, 0.40.1 and 0.40.2, by Jolley71717 and F4Multiplayer's contributors (GPL-3.0),
+were merged in: hugs, high fives, holding hands and more emotes; direct gifts to a friend; answering a ping; sneaking
+for two; seeing the piece a friend places; vertibirds and elevators carrying players together; experimental support
+for Fallout 4 1.11.169, 1.11.191 and 1.11.221; the Overboss Colter fight; a crash fix near settlements others built in;
+turrets that are down for everyone and repairable by a friend. Upstream's own text chat box (Y) is kept, but its lines
+go the fork's way (the server's ! commands, titles and mutes still apply). The fork's trades stay (common/TradeBook.h
+is now common/OnlineTradeBook.h, as upstream has a src/game/TradeBook.h of its own). The one server turns upstream's
+"everybody down, start again together" off (--no-group-restart): it has its own respawn. Message types became two
+bytes upstream, so the fork's own moved to 1000 and up for good. The protocol version is now 0.40.2, which joins
+0.40.x but not 0.39 or older.

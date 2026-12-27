@@ -52,7 +52,7 @@ TEST("approved looks: the message holds what was sent, and one too long or cut s
 	cut.pop_back();
 	CHECK(!Protocol::DecodeApprovedLooks(cut));
 	auto more = packet;
-	more[1] = static_cast<std::uint8_t>(Protocol::MAX_APPROVED_LOOKS + 1);
+	more[3] = static_cast<std::uint8_t>(Protocol::MAX_APPROVED_LOOKS + 1);  // after the 3-byte type (255 + two bytes)
 	CHECK(!Protocol::DecodeApprovedLooks(more));
 	Protocol::ApprovedLooks crowd;
 	crowd.looks.assign(Protocol::MAX_APPROVED_LOOKS + 5, 0x01000801);

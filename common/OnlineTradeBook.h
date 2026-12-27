@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-namespace TradeBook
+namespace OnlineTradeBook
 {
 	using Clock = std::chrono::steady_clock;
 	inline constexpr auto ASK_WAIT = std::chrono::seconds{ 30 };     // an unanswered request ends

@@ -52,7 +52,7 @@ namespace
 
 	void Say(Fixture& a_f, PeerId a_peer, const std::string& a_text)
 	{
-		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::ChatLine{ 0, a_text }, MT::kChat));
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::ChatLine{ 0, a_text }, MT::kOnlineChat));
 	}
 }
 
