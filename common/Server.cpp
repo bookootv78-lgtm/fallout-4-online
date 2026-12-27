@@ -1893,7 +1893,7 @@ void Server::Run()
 	};
 	// A line in chat from the server (shown as "Server: ..."): to one player, or everyone (a_key 0).
 	const auto serverSay = [&](ConnectionKey a_key, std::string_view a_text) {
-		auto text = std::string{ a_text.substr(0, Protocol::MAX_CHAT_LENGTH) };
+		auto text = std::string{ a_text.substr(0, Protocol::MAX_ONLINE_CHAT_LENGTH) };
 		const auto packet = Protocol::Encode(Protocol::ChatLine{ 0, text }, Protocol::MessageType::kChatRelay);
 		if (a_key != 0) {
 			send(a_key, packet, true);
@@ -2787,7 +2787,7 @@ void Server::Run()
 	// A server line (ChatLine from player 0) to one player.
 	const auto serverLine = [&](std::uint32_t a_id, const std::string& a_text) {
 		if (const auto key = keyOfPlayer(a_id); key != 0) {
-			send(key, Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kChatRelay), true);
+			send(key, Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_ONLINE_CHAT_LENGTH) }, Protocol::MessageType::kChatRelay), true);
 		}
 	};
 	// Fallout 4 Online: the bounty board's jobs (common/OnlineSocial.h; on with the daily rewards, Options::dailyFile). A
@@ -7429,8 +7429,8 @@ void Server::Run()
 	const auto sendServerLines = [&](const ChatCommands::Replies& a_replies) {
 		for (const auto& reply : a_replies) {
 			auto text = reply.text;
-			if (text.size() > Protocol::MAX_CHAT_LENGTH) {
-				text.resize(Protocol::MAX_CHAT_LENGTH);
+			if (text.size() > Protocol::MAX_ONLINE_CHAT_LENGTH) {
+				text.resize(Protocol::MAX_ONLINE_CHAT_LENGTH);
 			}
 			const auto packet = Protocol::Encode(Protocol::ChatLine{ 0, text }, Protocol::MessageType::kChatRelay);
 			if (reply.to == 0) {
@@ -7469,8 +7469,8 @@ void Server::Run()
 			return;
 		}
 		text = text.substr(first, text.find_last_not_of(' ') - first + 1);
-		if (text.size() > Protocol::MAX_CHAT_LENGTH) {
-			text.resize(Protocol::MAX_CHAT_LENGTH);
+		if (text.size() > Protocol::MAX_ONLINE_CHAT_LENGTH) {
+			text.resize(Protocol::MAX_ONLINE_CHAT_LENGTH);
 		}
 		a_player.chatTimes.push_back(now);
 		// "!something": a command for the server, answered by it and never passed on to the others.
@@ -7480,7 +7480,7 @@ void Server::Run()
 		}
 		// Fallout 4 Online: the others read it with the speaker's title before it (common/OnlineSocial.h).
 		const auto tag = clans.TagOf(a_player.helloId);
-		const auto said = OnlineSocial::WithTitle(tag, OnlineSocial::WithTitle(titleOf(a_player), text)).substr(0, Protocol::MAX_CHAT_LENGTH);
+		const auto said = OnlineSocial::WithTitle(tag, OnlineSocial::WithTitle(titleOf(a_player), text)).substr(0, Protocol::MAX_ONLINE_CHAT_LENGTH);
 		broadcast(Protocol::Encode(Protocol::ChatLine{ a_player.id, said }, Protocol::MessageType::kChatRelay), true, 0);
 		// The game's /stats and /bounty lines carry caps and bounties for the leaderboard (OnlineExtras::ReadChatScore).
 		const auto score = a_player.bot ? OnlineExtras::ChatScore{} : OnlineExtras::ReadChatScore(text);

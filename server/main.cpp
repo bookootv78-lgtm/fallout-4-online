@@ -153,7 +153,7 @@ namespace
 			auto       line = FirstLine(a_text.substr(0, end));
 			a_text = end == std::string_view::npos ? std::string_view{} : a_text.substr(end + 1);
 			if (!line.empty() && line[0] != '#') {
-				out.push_back(line.substr(0, Protocol::MAX_CHAT_LENGTH));
+				out.push_back(line.substr(0, Protocol::MAX_ONLINE_CHAT_LENGTH));
 			}
 		}
 		return out;

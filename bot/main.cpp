@@ -1664,8 +1664,8 @@ int main(int argc, char* argv[])
 			if (!chatWaiting.empty() && sequence % 66 == 11) {
 				auto text = std::move(chatWaiting.front());
 				chatWaiting.pop_front();
-				if (text.size() > Protocol::MAX_CHAT_LENGTH) {
-					text.resize(Protocol::MAX_CHAT_LENGTH);
+				if (text.size() > Protocol::MAX_ONLINE_CHAT_LENGTH) {
+					text.resize(Protocol::MAX_ONLINE_CHAT_LENGTH);
 				}
 				Net::Send(peer, link, Protocol::Encode(Protocol::ChatLine{ 0, text }, Protocol::MessageType::kOnlineChat), true);
 				std::cout << "typed: " << text << std::endl;

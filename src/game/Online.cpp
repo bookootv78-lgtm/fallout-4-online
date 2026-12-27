@@ -180,7 +180,7 @@ namespace Online
 		if (a_text.find_first_not_of(' ') == std::string::npos) {
 			return;
 		}
-		outgoing.push_back(Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kOnlineChat));
+		outgoing.push_back(Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_ONLINE_CHAT_LENGTH) }, Protocol::MessageType::kOnlineChat));
 	}
 
 	void ApplyChat(const Protocol::ChatLine& a_line)

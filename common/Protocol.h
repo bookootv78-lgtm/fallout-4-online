@@ -3599,7 +3599,7 @@ namespace Protocol
 
 	// Text chat. Client -> server: playerId ignored, text as typed. Server -> client: playerId the sender (0: the server
 	// itself), text cleaned. The server holds a player to CHAT_BURST lines per CHAT_WINDOW and drops longer text.
-	inline constexpr std::size_t MAX_CHAT_LENGTH = 160;
+	inline constexpr std::size_t MAX_ONLINE_CHAT_LENGTH = 160;
 	inline constexpr std::size_t CHAT_BURST = 5;
 	inline constexpr auto        CHAT_WINDOW = std::chrono::seconds{ 10 };
 	struct ChatLine
@@ -9427,7 +9427,7 @@ namespace Protocol
 	{
 		Writer w{ a_type };
 		w.U32(a_msg.playerId);
-		w.Str(a_msg.text, MAX_CHAT_LENGTH);
+		w.Str(a_msg.text, MAX_ONLINE_CHAT_LENGTH);
 		return w.Data();
 	}
 
@@ -9437,7 +9437,7 @@ namespace Protocol
 		ChatLine msg;
 		r.Type();
 		msg.playerId = r.U32();
-		msg.text = r.Str(MAX_CHAT_LENGTH);
+		msg.text = r.Str(MAX_ONLINE_CHAT_LENGTH);
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
 		}
