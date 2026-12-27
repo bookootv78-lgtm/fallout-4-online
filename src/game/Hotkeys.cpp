@@ -7,6 +7,7 @@
 #include "game/KeyWatch.h"
 #include "game/OpenMenus.h"
 #include "game/PingKey.h"
+#include "game/UiPages.h"
 #include "net/ModDiff.h"
 
 // user32/kernel32 (windows.h clashes with CommonLibF4's names).
@@ -44,10 +45,12 @@ namespace Hotkeys
 		Key ping;
 		PingGestures::PolledKey pingTouch;  // what its taps and holds come to
 		Key where;
+		Key chat;
+		Key together;
+		PingGestures::PolledKey togetherTouch;
 		Key emotePoint;
 		Key emoteCheer;
 		Key emoteClap;
-		Key chat;  // Fallout 4 Online
 
 		// For Describe: how often Poll ran, and the last actions it produced.
 		std::uint64_t polls = 0;
@@ -55,6 +58,9 @@ namespace Hotkeys
 		std::uint64_t blockedPresses = 0;  // a hotkey went down while focus, a menu or a chord blocked it
 
 		KeyWatch::Watch keyWatch;
+
+		std::mutex          askedLock;
+		std::vector<Action> asked;  // by the dev channel (Press)
 
 		enum class Focus
 		{
@@ -193,7 +199,8 @@ namespace Hotkeys
 			const bool physical = IsDown(a_vk);
 			const bool down = active && !chord && physical;
 			anyHotkey |= physical;
-			if (physical && !a_key.physical && a_key.logged < LOGGED_PRESSES) {
+			// Not while a box takes text: the key is then a letter of a line or a password.
+			if (physical && !a_key.physical && a_key.logged < LOGGED_PRESSES && !UiPages::TakesText()) {
 				++a_key.logged;
 				if (down) {
 					REX::INFO("Hotkeys: {} ({}) pressed: taken", a_name, ModDiff::KeyName(a_vk));
@@ -226,10 +233,17 @@ namespace Hotkeys
 			}
 		}
 		press(where, settings.keyWhere, Action::kWhere, "where");
+		press(chat, settings.keyChat, Action::kChat, "chat");
+		{
+			const bool since = PressedSince(settings.keyTogether) && polls > 1;
+			(void)pressed(together, settings.keyTogether, "together");
+			if (const auto touch = togetherTouch.Look(together.physical, since, active && !chord, now); touch && !touch->again) {
+				actions.push_back(touch->meaning == PingGestures::Meaning::kGoing ? Action::kTogetherList : Action::kTogether);
+			}
+		}
 		press(emotePoint, settings.keyEmotePoint, Action::kEmotePoint, "emote point");
 		press(emoteCheer, settings.keyEmoteCheer, Action::kEmoteCheer, "emote cheer");
 		press(emoteClap, settings.keyEmoteClap, Action::kEmoteClap, "emote clap");
-		press(chat, settings.keyChat, Action::kChat, "chat");
 
 		// Teleport: a tap picks, a hold goes.
 		const bool teleportPhysical = IsDown(settings.keyTeleport);
@@ -249,9 +263,25 @@ namespace Hotkeys
 			actions.push_back(Action::kTeleportGo);
 		}
 		teleport.physical = teleportPhysical;
+		if (std::scoped_lock l{ askedLock }; !asked.empty() && !MenuOpen()) {
+			actions.insert(actions.end(), asked.begin(), asked.end());
+			asked.clear();
+		}
 		actionsFired += actions.size();
 		WatchKeys(active, anyHotkey);
 		return actions;
+	}
+
+	bool Press(std::string_view a_name)
+	{
+		constexpr std::pair<std::string_view, Action> NAMES[] = { { "chat", Action::kChat }, { "together", Action::kTogether }, { "togetherlist", Action::kTogetherList } };
+		const auto                                     it = std::ranges::find(NAMES, a_name, [](const auto& a_entry) { return a_entry.first; });
+		if (it == std::end(NAMES)) {
+			return false;
+		}
+		std::scoped_lock l{ askedLock };
+		asked.push_back(it->second);
+		return true;
 	}
 
 	bool Held(std::uint32_t a_vk)
@@ -274,6 +304,6 @@ namespace Hotkeys
 		return std::format("hotkeys: focus={} ({}) menuMode={} console={} chord: alt={} ctrl={} win={} polls={} fired={} blocked={} keysSeen={} keys:",
 				   GameHasFocus(), FocusName(GameFocus()), mode ? static_cast<int>(*mode) : -1, OpenMenus::Open(OpenMenus::Menu::kConsole), IsDown(0x12),
 				   IsDown(0x11), IsDown(0x5B) || IsDown(0x5C), polls, actionsFired, blockedPresses, keyWatch.Seen()) +
-		       key("menu", settings.keyMenu) + key("list", settings.keyPlayerList) + key("teleport", settings.keyTeleport) + key("ping", settings.keyPing) + key("where", settings.keyWhere) + key("voice", settings.keyVoice);
+		       key("menu", settings.keyMenu) + key("list", settings.keyPlayerList) + key("teleport", settings.keyTeleport) + key("ping", settings.keyPing) + key("where", settings.keyWhere) + key("chat", settings.keyChat) + key("together", settings.keyTogether) + key("voice", settings.keyVoice);
 	}
 }

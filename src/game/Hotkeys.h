@@ -14,14 +14,20 @@ namespace Hotkeys
 		kPingEnemy,     // tapped twice: the second tap
 		kPingGoing,     // held
 		kWhere,         // pressed: each friend's distance and direction
+		kChat,          // pressed: the box to type a line in
+		kTogether,      // tapped: a hug, or yes to a friend who asks
+		kTogetherList,  // held: the list of what two friends can do
 		kEmotePoint,    // pressed: emotes, played on your stand-in for others
 		kEmoteCheer,
 		kEmoteClap,
-		kChat,          // pressed: Fallout 4 Online's chat box
 	};
 
 	// Actions triggered since the last call. Call once per frame from the main thread.
 	[[nodiscard]] std::vector<Action> Poll();
+
+	// The dev channel's press of a hotkey by name (chat, together, togetherlist): taken at the next Poll with no menu open, also
+	// while the game is not in front (a locked PC takes no key). False: no such name.
+	bool Press(std::string_view a_name);
 
 	// The key is down and the game window is in front (menus don't matter).
 	[[nodiscard]] bool Held(std::uint32_t a_vk);

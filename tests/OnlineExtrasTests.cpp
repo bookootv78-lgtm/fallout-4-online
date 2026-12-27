@@ -251,24 +251,24 @@ TEST("online extras: in a running server, ! commands are answered to the caller 
 	JoinAs(f, 1, "Alice", 0xA11CE);
 	JoinAs(f, 2, "Bob", 0xB0B);
 	Clear(f, { 1, 2 });
-	f.fake->Deliver(1, Protocol::Encode(Protocol::ChatLine{ 0, "!events" }, MT::kChat));
-	f.fake->Deliver(1, Protocol::Encode(Protocol::ChatLine{ 0, "!me" }, MT::kChat));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ChatLine{ 0, "!events" }, MT::kOnlineChat));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ChatLine{ 0, "!me" }, MT::kOnlineChat));
 	const auto alice = ServerLines(Received(f, 1));
 	CHECK(AnyHas(alice, "World boss: daily at 20:00"));
 	CHECK(AnyHas(alice, "Weekly raid: Saturdays at 21:00"));
 	CHECK(AnyHas(alice, "[You] 0 kills"));
 	CHECK(Count(Received(f, 2), MT::kChatRelay) == 0);
 	// An ordinary line still goes to everyone, and a /stats line's caps reach the leaderboard.
-	f.fake->Deliver(2, Protocol::Encode(Protocol::ChatLine{ 0, "[Stats] level 3, 250 caps, 0 kills this session" }, MT::kChat));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::ChatLine{ 0, "[Stats] level 3, 250 caps, 0 kills this session" }, MT::kOnlineChat));
 	CHECK(Count(Received(f, 1), MT::kChatRelay) == 1);
-	f.fake->Deliver(1, Protocol::Encode(Protocol::ChatLine{ 0, "!top caps" }, MT::kChat));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ChatLine{ 0, "!top caps" }, MT::kOnlineChat));
 	CHECK(AnyHas(ServerLines(Received(f, 1)), "1. Bob (250)"));
 	// The game's own caps report ("!caps N", every few minutes) is answered to nobody and counts.
 	Clear(f, { 1, 2 });
-	f.fake->Deliver(2, Protocol::Encode(Protocol::ChatLine{ 0, "!caps 900" }, MT::kChat));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::ChatLine{ 0, "!caps 900" }, MT::kOnlineChat));
 	CHECK(Count(Received(f, 2), MT::kChatRelay) == 0);
 	CHECK(Count(Received(f, 1), MT::kChatRelay) == 0);
-	f.fake->Deliver(1, Protocol::Encode(Protocol::ChatLine{ 0, "!top caps" }, MT::kChat));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ChatLine{ 0, "!top caps" }, MT::kOnlineChat));
 	CHECK(AnyHas(ServerLines(Received(f, 1)), "1. Bob (900)"));
 	CHECK(!AnyHas(ServerLines(Received(f, 1)), "!caps"));
 }

@@ -12,6 +12,7 @@
 #include "game/ItemWork.h"
 #include "game/LeveledEntries.h"
 #include "game/MirrorFrames.h"
+#include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/InputLayers.h"
 #include "game/Puppets.h"
@@ -21,7 +22,9 @@
 #include "game/Gifts.h"
 #include "game/Storage.h"
 #include "game/HookChain.h"
+#include "game/Trades.h"
 #include "game/WorldSync.h"
+#include "Text.h"
 
 // kernel32: who set a climbing actor's sit state (Equipment::SetSitHook).
 extern "C" {
@@ -1587,7 +1590,7 @@ namespace Equipment
 			ItemWorkDone(a_actor);
 		}
 		if (plan.Changes() || !plan.lost.empty()) {
-			REX::INFO("Equipment: {:08X}, a friend's companion, lent {} of their companion's items ({} not taken), {} given back, {} taken from it (never lent again), {} put on, "
+			REX::INFO("Equipment: {:08X}, a friend's companion or the host's settler, lent {} of their companion's items ({} not taken), {} given back, {} taken from it (never lent again), {} put on, "
 					  "{} of its own taken off ({} in the way, the rest kept on till what replaces it is held), and on loan now are {} lent and {} put away",
 				a_actor->GetFormID(), out.lent, plan.lend.size() - lent.size(), out.givenBack, plan.lost.size(), out.equipped, out.putAway, plan.putAway.size(), a_loan.lent.size(),
 				a_loan.putAway.size());
@@ -1609,7 +1612,7 @@ namespace Equipment
 		for (const auto item : back.putOn) {
 			++(EquipOnCopy(a_actor, item) ? quietEquips : loudEquips);
 		}
-		REX::INFO("Equipment: {:08X}, a friend's companion, gave back {} of {} lent items ({} taken from it, never lent again) and put {} of its own on again", a_actor->GetFormID(), out, back.takeOut.size(), back.taken.size(),
+		REX::INFO("Equipment: {:08X}, a friend's companion or the host's settler, gave back {} of {} lent items ({} taken from it, never lent again) and put {} of its own on again", a_actor->GetFormID(), out, back.takeOut.size(), back.taken.size(),
 			back.putOn.size());
 		CompanionGear::Returned(a_loan, back);
 		return out;
@@ -3129,7 +3132,7 @@ namespace Equipment
 		// (ours then goes in front of it and calls it).
 		std::optional<std::uintptr_t> CallAt(const REL::ID& a_function, std::size_t a_offset, const REL::ID& a_target, std::string_view a_what)
 		{
-			const auto site = a_function.address() + a_offset;
+			const auto site = HookChain::Site(a_function.id(), a_offset, a_target.address());
 			if (!HookChain::Note(HookChain::AtCall(site, a_target.address()), a_what)) {
 				return std::nullopt;
 			}
@@ -3198,6 +3201,10 @@ namespace Equipment
 		std::atomic<std::uint32_t> menuShows{ 0 };
 		std::atomic<std::uint32_t> menusClosedOnGone{ 0 };
 
+		// Whose settler the menu is open on, judged on the main thread each frame of the watch below, read by the move guard on the
+		// UI's: the show it was judged for in the high half, and whether the host's settler's copy (NpcSync::HostsSettlerHere) in bit 0.
+		std::atomic<std::uint64_t> settlerJudged{ 0 };
+
 		void WatchMenuTarget(RE::ObjectRefHandle a_target, std::uint32_t a_show, std::uint32_t a_frames)
 		{
 			if (menuShows.load() != a_show) {
@@ -3212,6 +3219,8 @@ namespace Equipment
 			}
 			const auto ref = a_target.get();
 			if (ref && !ref->IsDeleted() && !ref->IsDisabled()) {
+				const auto actor = ref->As<RE::Actor>();
+				settlerJudged.store((std::uint64_t{ a_show } << 32) | (actor && NpcSync::HostsSettlerHere(actor) ? 1u : 0u));
 				MainThread::Post([a_target, a_show] { WatchMenuTarget(a_target, a_show, 60); });
 				return;
 			}
@@ -3376,7 +3385,7 @@ namespace Equipment
 					const auto show = menuShows.fetch_add(1) + 1;
 					MainThread::Post([target, show] { WatchMenuTarget(target, show, 0); });
 				}
-				if (!closed) {
+				if (!closed && !Trades::IsBox(target)) {  // the window our player gives a friend something in is no container of the world
 					WorldSync::OnMenuShown(target);  // what waits for it goes in now, as when it loads (a chest rolls as it opens)
 					Storage::OnMenuShown(target);  // a friend's storage: its true copy shown in ours
 					Gifts::OnMenuShown(target);    // the gifts lying in it shown in our copy
@@ -3408,6 +3417,8 @@ namespace Equipment
 		MoveItemFn                 originalMoveItem = nullptr;
 		std::atomic<std::uint32_t> transfersRefusedOnGone{ 0 };  // moves refused: the menu's container deleted or disabled
 		std::uint32_t              moveSitesHooked = 0;
+		std::atomic<std::uint32_t> settlerMovesRefused{ 0 };  // moves refused: the menu open on our copy of the host's settler
+		std::atomic<std::uint32_t> settlerToldShow{ 0 };      // the show the player was last told so for
 
 		std::uint32_t MoveItemHook(RE::ContainerMenu* a_menu, const void* a_entry, std::uint32_t a_count, bool a_fromContainer)
 		{
@@ -3419,7 +3430,30 @@ namespace Equipment
 				}
 				return 0;
 			}
-			return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer);
+			if (!ref) {
+				return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer);
+			}
+			// The copy of the host's settler: an item put in would go with the copy, and one taken out would be had twice. One made at
+			// runtime is refused too until the main thread has judged it (the menu's first frame or two).
+			if (ref->As<RE::Actor>()) {
+				const auto judged = settlerJudged.load();
+				const auto show = menuShows.load();
+				const bool known = static_cast<std::uint32_t>(judged >> 32) == show;
+				if (!known && (ref->GetFormID() >> 24) == 0xFF) {
+					return 0;
+				}
+				if (known && (judged & 1) != 0) {
+					if (settlerMovesRefused.fetch_add(1) < TRANSFERS_REFUSED_LOGGED) {
+						REX::INFO("Equipment: a move {} the container menu's {:08X} refused: our copy of the host's settler", a_fromContainer ? "out of" : "into", ref->GetFormID());
+					}
+					if (settlerToldShow.exchange(show) != show) {
+						Hud::Notify(Text::Get("workshop.shared.no_settler_trade"));  // once a window
+					}
+					return 0;
+				}
+			}
+			// Trades' own container: only while its window is open (a move as it is emptied would be lost with it).
+			return Trades::Move(a_menu->containerRef, [&] { return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer); });
 		}
 
 		void InstallMoveGuard()
@@ -3431,8 +3465,8 @@ namespace Equipment
 			}
 			// The three moves share the hook and so one original (HookChain::Pick). It is the game's item move while any still
 			// calls it (a move another plugin patched is left to it), or else the one plugin hook all three reach (ours then calls it).
-			const std::array<std::uintptr_t, 3> sites{ DO_ITEM_TRANSFER.address() + DO_ITEM_TRANSFER_CALL, TAKE_ALL.address() + TAKE_ALL_CALL,
-				STORE_ALL_JUNK.address() + STORE_ALL_JUNK_CALL };
+			const std::array<std::uintptr_t, 3> sites{ HookChain::Site(DO_ITEM_TRANSFER.id(), DO_ITEM_TRANSFER_CALL, MOVE_ITEM.address()),
+				HookChain::Site(TAKE_ALL.id(), TAKE_ALL_CALL, MOVE_ITEM.address()), HookChain::Site(STORE_ALL_JUNK.id(), STORE_ALL_JUNK_CALL, MOVE_ITEM.address()) };
 			std::array<HookChain::Found, 3> found{};
 			for (std::size_t i = 0; i < sites.size(); ++i) {
 				found[i] = HookChain::AtCall(sites[i], MOVE_ITEM.address());
@@ -3495,6 +3529,11 @@ namespace Equipment
 		return std::format("redraws={} redrawRequests={} redrawsOnFrame={} redrawsOnMessage={} redrawsHeld={} redrawsCleared={} requestsClosed={} menuFrames={} updateMessages={} transfersRefusedOnGone={}",
 			containerRedraws.load(), redrawRequests.load(), redrawsOnFrame.load(), redrawsOnMessage.load(), redrawsHeld.load(), redrawsCleared.load(), requestsClosed.load(),
 			containerFrames.load(), updateMessages.load(), transfersRefusedOnGone.load());
+	}
+
+	void CloseContainerMenu()
+	{
+		CloseTransfer(0);
 	}
 
 	void InstallFrameGate()
@@ -3599,7 +3638,7 @@ namespace Equipment
 		// class; PlayerCharacter's has the same function and is left alone). Each call for the watched actor logs the
 		// state asked for and the return addresses above it, as game RVAs, so the caller is named.
 		constexpr std::size_t    SET_SIT_INDEX = 35;
-		constexpr std::uintptr_t ACTOR_STATE_VTABLE = 0x2568F78;  // Actor's ActorState vtable, by RVA (1.11.240)
+		constexpr REL::ID        ACTOR_STATE_VTABLE{ 519904 };  // Actor's ActorState vtable (+2568F78)
 		using SetSitFn = std::uint64_t (*)(RE::ActorState*, std::int32_t);
 		SetSitFn                      originalSetSit = nullptr;
 		std::atomic<RE::ActorState*>  sitWatched{ nullptr };  // only compared, never read through
@@ -3665,7 +3704,7 @@ namespace Equipment
 			const auto state = static_cast<RE::ActorState*>(a_actor);
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(state);
 			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
-			if (vtable - base != ACTOR_STATE_VTABLE) {
+			if (vtable != ACTOR_STATE_VTABLE.address()) {
 				REX::WARN("Equipment: climb {:08X}: its ActorState vtable is +{:X}, not Actor's: its sit state isn't watched", a_actor->GetFormID(), vtable - base);
 				return;
 			}

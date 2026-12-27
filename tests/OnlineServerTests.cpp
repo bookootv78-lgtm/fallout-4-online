@@ -29,14 +29,14 @@ namespace
 		[[nodiscard]] std::string Text() const { return OnlineServer::ReadFile(path.string()).value_or(""); }
 	};
 
-	auto Chat(std::string_view a_text) { return Protocol::Encode(Protocol::ChatLine{ 0, std::string{ a_text } }, MT::kChat); }
+	auto Chat(std::string_view a_text) { return Protocol::Encode(Protocol::ChatLine{ 0, std::string{ a_text } }, MT::kOnlineChat); }
 
 	// The server's chat lines (player 0) a_peer received, in order.
 	std::vector<std::string> ServerLines(Fixture& a_f, PeerId a_peer)
 	{
 		std::vector<std::string> out;
 		for (const auto& packet : Received(a_f, a_peer)) {
-			if (!packet.empty() && packet[0] == Type(MT::kChatRelay)) {
+			if (!packet.empty() && Protocol::PeekType(packet) == MT::kChatRelay) {
 				if (const auto line = Protocol::DecodeChatLine(packet); line && line->playerId == 0) {
 					out.push_back(line->text);
 				}

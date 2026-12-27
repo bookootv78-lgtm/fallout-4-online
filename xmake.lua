@@ -18,8 +18,8 @@ end
 
 -- set project constants
 set_project("F4Multiplayer")
-set_version("0.37.0")
-add_defines('F4MP_VERSION="0.37.0"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
+set_version("0.40.2")
+add_defines('F4MP_VERSION="0.40.2"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -244,7 +244,11 @@ target("F4Multiplayer")
         end
         target:set("configfiles", table.unpack(without("commonlib-plugin.rc.in", target:get("configfiles"))))
         target:set("files", table.unpack(without("commonlib-plugin.rc", target:get("files"))))
+        -- The same for what F4SE reads of the plugin (src/commonlibf4-plugin.cpp.in). It is written under the same name, so
+        -- the source file the rule added stays.
+        target:set("configfiles", table.unpack(without("commonlibf4-plugin.cpp.in", target:get("configfiles"))))
         target:add("configfiles", path.join(os.projectdir(), "src/F4Multiplayer.rc.in"))
+        target:add("configfiles", path.join(os.projectdir(), "src/commonlibf4-plugin.cpp.in"))
         target:add("files", path.join(target:configdir(), "F4Multiplayer.rc"))
     end)
     if tracy then

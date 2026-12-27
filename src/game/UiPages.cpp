@@ -1,10 +1,13 @@
+#include "game/Trades.h"
 #include "game/UiPages.h"
 #include "game/Online.h"
 #include "game/AltStart.h"
 
 #include "BugReport.h"
+#include "net/FriendReports.h"
 #include "Config.h"
 #include "game/Downed.h"
+#include "game/Emotes.h"
 #include "game/HostRules.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
@@ -23,6 +26,10 @@
 #include "game/Party.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "ChatRules.h"
+#include "game/Chat.h"
+#include "game/Together.h"
+#include "game/UiChatEntry.h"
 #include "LocalAddress.h"
 #include "net/Session.h"
 #include "Platform.h"
@@ -104,6 +111,10 @@ namespace UiPages
 		// UiHold): the box is one of the game's menus, and is shown once the UI has settled, from Frame.
 		bool                openWaiting = false;
 		bool                keyWaiting = false;  // the same for the panel, asked for with the menu key
+		bool                chatAsked = false;  // the panel opens on the chat, not on the main page
+		std::chrono::steady_clock::time_point chatOpened{};
+		std::string         typedChat;  // kept when the box is closed without sending; never logged
+		std::optional<Together::Choices> togetherAsked;  // the panel opens on the list about this friend, not on the main page
 		bool                inPanel = false;  // the pages go to the panel (MPMenu) rather than to message boxes
 		std::string         typedPassword;           // the password page's text so far
 		// A dialog to type in is showing, with the keys going to it: the password, the address to join, or one to allow.
@@ -113,7 +124,7 @@ namespace UiPages
 			kPassword,
 			kAddress,
 			kAllow,
-			kChat  // Fallout 4 Online
+			kChat
 		};
 		Typing              typing = Typing::kNone;
 		std::string         typedAddress;  // the address dialog's text so far: whole in its box, nowhere else, never logged
@@ -186,6 +197,12 @@ namespace UiPages
 		int listeningFor = -1;     // the Keybinds row waiting for its key
 		bool voiceShowing = false;  // the Voice page of Settings is the one showing, in the panel (its mic test lasts as long)
 		Clock::time_point nextVoiceDraw{};
+		// The pages of a bug report with friends' logs, in the panel: how our own goes, or the question of a friend's (by its
+		// number); redrawn as either changes.
+		bool              reportShowing = false;
+		std::uint64_t     reportAskShowing = 0;
+		std::string       reportBody;
+		Clock::time_point nextReportCheck{};
 		bool modsShowing = false;  // the Mods page is the one showing, in the panel
 		std::string modsBody;      // what it says, to redraw when the host's answer changes that
 		Clock::time_point nextModsCheck{};
@@ -199,6 +216,8 @@ namespace UiPages
 			listeningFor = -1;    // ShowKeybinds says so after this
 			voiceShowing = false; // ShowGroup says so after this
 			modsShowing = false;  // ShowMods says so after this
+			reportShowing = false;  // ShowFriendReport says so after this
+			reportAskShowing = 0;   // ShowReportAsk says so after this
 			// The panel: no limit on buttons, and the first, the page's way back (see ShowPaged), is Esc rather than a row.
 			if (inPanel) {
 				// A redraw of the same rows in place (the main page as a friend's distance changes) keeps the serial, so a
@@ -435,6 +454,16 @@ namespace UiPages
 			return rows;
 		}
 
+		// What our player gave a friend whose game hasn't taken it yet (Trades): the row that takes it back.
+		std::string TakeBackRow(std::uint32_t a_friend, std::size_t a_n)
+		{
+			auto name = Trades::NameOf(a_friend);
+			if (name.empty()) {
+				name = Text::Get("trade.friend_gone");
+			}
+			return Text::Format("menu.take_back", { { "player", name }, { "n", a_n } });
+		}
+
 		// What the main page says, to redraw it when that changes.
 		std::string MainPageNow()
 		{
@@ -442,7 +471,12 @@ namespace UiPages
 			for (const auto& row : PanelPlayersList()) {
 				now += "\n" + row;
 			}
-			return now;
+			for (const auto& [id, n] : Trades::Waits()) {
+				now += "\n" + TakeBackRow(id, n);
+			}
+			// A friend's question for our log, and ours on its way, each have a row.
+			const auto question = FriendReports::Waiting();
+			return now + std::format("\n{} {}", question ? question->serial : 0, FriendReports::Sending());
 		}
 
 		void Host()
@@ -457,6 +491,9 @@ namespace UiPages
 				}
 			} else {
 				Config::Mutable().host = true;  // as bHost would at startup, for this launch: hosting follows a character change
+				if (Session::AsksToGoBack()) {
+					return;  // the menu closes, so the question about an earlier save can be put up
+				}
 			}
 			nextPage.keepRow = inPanel;
 			ShowMain();
@@ -515,6 +552,8 @@ namespace UiPages
 		void ShowJoinWaiting(std::size_t a_page);
 		void ShowBuilders(std::size_t a_page);
 		const UiSettingsRows::Row& WhoBuildsRow();
+		const UiSettingsRows::Row& FriendlyFireRow();
+		void ChooseValue(const UiSettingsRows::Row& a_row, std::string_view a_value);
 
 		// Sends a_command, then shows a_show once the server has answered (a_done hears the answer first), or after a
 		// moment without one. Not hosting any more: the main page.
@@ -1005,6 +1044,12 @@ namespace UiPages
 			}
 			entries.push_back({ Text::Format("menu.hc_players", { { "n", others } }), [] { ShowHostPlayers(0); }, Text::Get("menu.hc_pick_player") });
 			entries.push_back({ Text::Format("menu.hc_builders", { { "state", UiSettingsRows::Shown(WhoBuildsRow(), Config::Get()) } }), [] { ShowBuilders(0); }, Text::Get("menu.who_builds_what") });
+			entries.push_back({ Text::Format("menu.setting_button", { { "name", Text::Get("menu.friendly_fire") }, { "state", OnOff(Config::Get().friendlyFire) } }), [a_page] {
+								   ChooseValue(FriendlyFireRow(), Config::Get().friendlyFire ? "false" : "true");
+								   nextPage.keepRow = true;
+								   ShowHostControls(a_page);
+							   },
+				Text::Get("menu.friendly_fire_what") });
 			entries.push_back({ Text::Format("menu.hc_bans", { { "n", info->bans } }), [] { ShowBans(0); }, bansLine });
 			entries.push_back({ allowLine, [] { ShowAllowList(0); }, Text::Get("menu.allow_hint") });
 			if (status.steam) {
@@ -1018,21 +1063,18 @@ namespace UiPages
 
 		void ShowMainPage(std::size_t a_page);
 		// Fallout 4 Online pages.
-		void ShowChatInput();
+		void ShowChat();
 		void ShowTrade(std::size_t a_page);
 		void ShowTradeAsked();
 		void ShowTradeItems(std::size_t a_page);
 		void ShowBrowser(std::size_t a_page);
 		void ShowJoinByAddress(bool a_reveal);
-		bool chatOnOpen = false;  // the chat key opened the panel: the chat box, not the main page
 		bool browserOnOpen = false;  // online only (bOpenBrowser): the server browser, not the main page
 
 		// The panel's first page: the chat box or the server browser when that is what opened it, else the main page.
 		void ShowOpeningPage()
 		{
-			if (std::exchange(chatOnOpen, false)) {
-				ShowChatInput();
-			} else if (std::exchange(browserOnOpen, false)) {
+			if (std::exchange(browserOnOpen, false)) {
 				ShowBrowser(0);
 			} else {
 				ShowMain();
@@ -1075,6 +1117,107 @@ namespace UiPages
 				{ { Text::Get("menu.back"), back }, { Text::Get("menu.close"), back } });
 		}
 
+		// A bug report with friends' logs (net/FriendReports.h): how each friend's goes, a line each.
+		std::string FriendReportBody()
+		{
+			using State = ReportShare::Asker::State;
+			using Stage = ReportShare::Stage;
+			const auto& ours = FriendReports::Ours();
+			const auto  state = ours.Now();
+			auto        body = Text::Format("menu.report_friends_text", { { "file", FriendReports::OurFile() } }) + "\n";
+			if (state == State::kRefused) {
+				return body + "\n" + Text::Get("menu.report_friends_refused");
+			}
+			if (state == State::kOver && ours.Friends().empty()) {
+				return body + "\n" + Text::Get("menu.report_friends_nobody");
+			}
+			for (const auto& entry : ours.Friends()) {
+				const auto line = [&]() -> std::string_view {
+					switch (entry.stage) {
+					case Stage::kWaiting:
+						return "report.stage_waiting";
+					case Stage::kNext:
+						return "report.stage_next";
+					case Stage::kSaved:
+						return "report.stage_saved";
+					case Stage::kFailed:
+						return "report.stage_failed";
+					case Stage::kNo:
+						return "report.stage_no";
+					case Stage::kCant:
+						return "report.stage_cant";
+					case Stage::kStopped:
+						return "report.stage_stopped";
+					case Stage::kNoAnswer:
+						return "report.stage_no_answer";
+					default:
+						return {};
+					}
+				}();
+				body += "\n" + (line.empty() ? Text::Format("report.stage_sending", { { "player", entry.name }, { "percent", entry.Percent() } }) : Text::Format(line, { { "player", entry.name } }));
+			}
+			return body;
+		}
+
+		void ShowFriendReport()
+		{
+			const auto body = FriendReportBody();
+			nextPage.title = Clean(Text::Get("menu.report_friends_title"));
+			Show(body, { { Text::Get("menu.back"), ShowAbout } });
+			reportShowing = true;
+			reportBody = body;
+		}
+
+		// The About page's "Write one with friends' logs": ours is written now, and the others are asked in their own games.
+		void AskFriendReports()
+		{
+			if (FriendReports::Ask(Session::LocalId()).file.empty()) {
+				const auto back = [] {
+					nextPage.keepRow = true;
+					ShowAbout();
+				};
+				ShowDialog(Text::Get("menu.bug_report"), Text::Get("menu.report_failed_text"), { { Text::Get("menu.back"), back }, { Text::Get("menu.close"), back } });
+				return;
+			}
+			ShowFriendReport();
+		}
+
+		// A friend asks for our log: the question, answered only by a press on this very page. Back is no answer.
+		void ShowReportAsk()
+		{
+			const auto question = FriendReports::Waiting();
+			if (!question) {
+				Show(Text::Get("menu.report_over"), { { Text::Get("menu.back"), ShowMain } });
+				return;
+			}
+			const auto asked = question->serial;
+			const auto name = question->name;
+			Show(Text::Format("menu.report_ask", { { "player", name } }),
+				{ { Text::Get("menu.back"), ShowMain },
+					{ Text::Get("menu.report_dont_send"), [asked] {
+						 if (FriendReports::No(asked)) {
+							 ShowMain();
+						 } else {
+							 ShowReportAsk();  // another question by now, or none
+						 }
+					 } },
+					{ Text::Get("menu.report_send"), [asked, name] {
+						 std::string file;
+						 switch (FriendReports::Yes(asked, file)) {
+						 case FriendReports::Sent::kSending:
+							 Show(Text::Format("menu.report_sending_text", { { "player", name }, { "file", file } }), { { Text::Get("menu.back"), ShowMain } });
+							 break;
+						 case FriendReports::Sent::kFailed:
+							 Show(Text::Get("menu.report_cant_text"), { { Text::Get("menu.back"), ShowMain } });
+							 break;
+						 case FriendReports::Sent::kOver:
+							 ShowReportAsk();
+							 break;
+						 }
+					 } } });
+			reportAskShowing = asked;
+		}
+
 		void ShowAbout()
 		{
 			std::ifstream in{ Platform::GamePath("Data/F4SE/Plugins/F4Multiplayer/about.txt"), std::ios::binary };
@@ -1090,12 +1233,14 @@ namespace UiPages
 				rows.push_back({ Text::Get("menu.release_notes"), ShowReleaseNotes });
 			}
 			rows.push_back({ Text::Get("menu.bug_report"), WriteBugReport, Text::Get("menu.bug_report_hint") });
+			if (Session::GetStatus().link == Session::Status::Link::kJoined && !RemotePlayers::List().empty()) {
+				rows.push_back({ Text::Get("menu.report_friends"), AskFriendReports, Text::Get("menu.report_friends_hint") });
+			}
 			Show(body, std::move(rows));
 		}
 
 		// ---- Fallout 4 Online: chat, trading and the server browser ----
 
-		std::string                typedChat;     // the chat line being typed
 		Clock::time_point          tradeOpeningUntil{};  // accepted a trade: "opening" until the server's state comes
 
 		void Live(std::function<void()> a_show, std::function<std::uint64_t()> a_stamp)
@@ -1107,37 +1252,6 @@ namespace UiPages
 		std::uint64_t OnlineStamp()
 		{
 			return Online::Serial();
-		}
-
-		void ShowChatInput()
-		{
-			std::string body;
-			for (const auto& line : Online::RecentChat()) {
-				body += line + "\n";
-			}
-			if (body.empty()) {
-				body = Text::Get("chat.empty");
-			}
-			std::vector<Button> rows{ { Text::Get("menu.close"), [] { typedChat.clear(); } } };
-			rows.push_back({ Text::Get("chat.send"), [] {
-								Online::SendChat(std::exchange(typedChat, {}));
-							},
-				Text::Get("chat.send_hint") });
-			nextPage.input = true;
-			nextPage.inputText = typedChat;
-			ShowDialog(Text::Get("chat.title"), body, std::move(rows));
-			typing = Typing::kChat;
-			UiPanel::CaptureText(true);
-			Live(ShowChatInput, OnlineStamp);
-		}
-
-		bool AddChatTyped(std::string& a_typed, std::uint32_t a_character)
-		{
-			if (a_character < 0x20 || a_character > 0x7E || a_character == '<' || a_character == '>' || a_typed.size() >= Protocol::MAX_CHAT_LENGTH) {
-				return false;
-			}
-			a_typed.push_back(static_cast<char>(a_character));
-			return true;
 		}
 
 		std::string DescribeOffer(std::uint32_t a_caps, const std::vector<Protocol::TradeItem>& a_items)
@@ -1387,6 +1501,15 @@ namespace UiPages
 			const auto          said = StatusBody();
 			const auto          body = notice.empty() ? said : std::exchange(notice, {}) + "\n" + said;
 			std::vector<Button> entries;
+			if (const auto question = FriendReports::Waiting()) {
+				entries.push_back({ Text::Format("menu.report_asks", { { "player", question->name } }), ShowReportAsk });
+			}
+			if (FriendReports::Sending() != 0) {
+				entries.push_back({ Text::Format("menu.report_stop", { { "player", FriendReports::SendingTo() } }), [] {
+									   FriendReports::Stop();
+									   ShowMain();
+								   } });
+			}
 			if (const auto mods = Session::HostMods(); mods && !mods->Empty() && !status.hosting) {
 				entries.push_back({ Text::Format("menu.mods", { { "n", mods->Count() } }), [] { ShowMods(0); } });
 			}
@@ -1431,8 +1554,20 @@ namespace UiPages
 				if (const auto asked = Online::Asked()) {
 					entries.insert(entries.begin(), { Text::Format("trade.asked_row", { { "player", RemotePlayers::NameOf(asked->second) } }), ShowTradeAsked });
 				}
-				entries.push_back({ Text::Get("chat.row"), ShowChatInput, Text::Format("chat.row_hint", { { "key", UiKeyNames::Display(Config::Get().keyChat) } }) });
+				entries.push_back({ Text::Get("chat.row"), [] {
+									   chatOpened = std::chrono::steady_clock::now();
+									   ShowChat();
+								   },
+					Text::Format("chat.row_hint", { { "key", UiKeyNames::Display(Config::Get().keyChat) } }) });
 				entries.push_back({ Text::Get("trade.row"), [] { ShowTrade(0); }, Text::Get("trade.row_hint") });
+			}
+			if (status.link == Session::Status::Link::kJoined) {
+				for (const auto& [id, n] : Trades::Waits()) {
+					entries.push_back({ TakeBackRow(id, n), [id] {
+										   Trades::TakeBack(id);
+										   ShowMain();
+									   } });
+				}
 			}
 			entries.push_back({ Text::Get("menu.settings"), [] { ShowSettings(0); } });
 			if (inPanel) {
@@ -1656,6 +1791,70 @@ namespace UiPages
 			}
 		}
 
+		// The chat's box, the newest lines above it. The row chosen is Send, so Enter sends.
+		void ShowChat()
+		{
+			std::vector<Button> rows{ { Text::Get("menu.close"), {} } };
+			rows.push_back({ Text::Get("chat.send"), [] {
+								if (Chat::Send(typedChat)) {
+									typedChat.clear();  // sent, and the box closes: the game goes on
+								} else {
+									nextPage.keepRow = true;
+									ShowChat();
+								}
+							} });
+			nextPage.input = true;
+			nextPage.inputText = UiChatEntry::Tail(typedChat);
+			ShowDialog(Text::Get("chat.title"), Chat::Page(), std::move(rows));
+			lastBody = {};  // not for the dev channel's report (Describe)
+			typing = Typing::kChat;
+			UiPanel::CaptureText(true);
+		}
+
+		void ShowTogether(const Together::Choices& a_choices);
+
+		// The gestures, and the poses held until our player moves. Each closes the menu, so it is seen.
+		void ShowEmotes()
+		{
+			std::vector<Button> rows{ { Text::Get("menu.back"), [] { ShowTogether(Together::Look()); } } };
+			for (const auto emote : EmoteRules::ALL) {
+				rows.push_back({ Text::Get(EmoteRules::FilesOf(emote).text), [emote] { Emotes::Play(emote); } });
+			}
+			Show(Text::Format("emote.what", { { "key", UiKeyNames::Display(Config::Get().keyTogether) } }), std::move(rows));
+		}
+
+		// What two friends can do, and the emotes. Each closes the menu, so it is seen.
+		void ShowTogether(const Together::Choices& a_choices)
+		{
+			using Protocol::TogetherKind;
+			std::vector<Button> rows{ { Text::Get("menu.close"), {} } };
+			std::string         body;
+			if (a_choices.in) {
+				body = Text::Format("together.with", { { "player", a_choices.friendName } });
+				rows.push_back({ Text::Get("together.let_go"), Together::LetGo });
+			} else if (a_choices.askedFor) {
+				const auto what = *a_choices.askedFor == TogetherKind::kHug ? "together.wants_hug" : *a_choices.askedFor == TogetherKind::kHighFive ? "together.wants_five" : "together.wants_hands";
+				body = Text::Format(what, { { "player", a_choices.friendName } });
+				rows.push_back({ Text::Get("together.yes"), [] { Together::Answer(true); } });
+				rows.push_back({ Text::Get("together.no"), [] { Together::Answer(false); } });
+			} else if (!a_choices.friendName.empty()) {
+				body = Text::Format("together.with", { { "player", a_choices.friendName } });
+				rows.push_back({ Text::Get("together.hug"), [] { Together::Ask(TogetherKind::kHug); } });
+				rows.push_back({ Text::Get("together.five"), [] { Together::Ask(TogetherKind::kHighFive); } });
+				rows.push_back({ Text::Get("together.hands"), [] { Together::Ask(TogetherKind::kHands); } });
+			} else {
+				body = Text::Get("together.look_at");
+			}
+			rows.push_back({ Text::Get("menu.kb_point"), [] { Party::Emote(Protocol::ShotAction::kPoint); } });
+			rows.push_back({ Text::Get("menu.kb_cheer"), [] { Party::Emote(Protocol::ShotAction::kCheer); } });
+			rows.push_back({ Text::Get("menu.kb_clap"), [] { Party::Emote(Protocol::ShotAction::kClap); } });
+			if (Emotes::Ours()) {
+				rows.push_back({ Text::Get("emote.stop"), Emotes::Leave });
+			}
+			rows.push_back({ Text::Get("emote.more"), ShowEmotes });
+			Show(body, std::move(rows));
+		}
+
 		void ShowSessionOptions(std::size_t a_page);
 		void ShowGroupPage(std::size_t a_page);
 		void ShowChoicePage(std::size_t a_page);
@@ -1704,6 +1903,9 @@ namespace UiPages
 				}
 			} else if (key == "sWhoBuilds") {
 				(void)Session::SendBuilders({});  // while hosting, at once; otherwise the next session hosted starts with it
+			}
+			if (UiSettingsRows::IsHost(a_row.page) && a_row.applies == UiSettingsRows::Applies::kNow) {
+				(void)Session::SendRules();  // the same way
 			}
 			// bQuestClassifierShadow needs nothing here: QuestClassifierGame::OnGameLoaded reads it at the next game loaded, and
 			// it judges once per game start (a run already made in this one is not made again).
@@ -1848,6 +2050,12 @@ namespace UiPages
 			return row;
 		}
 
+		const UiSettingsRows::Row& FriendlyFireRow()
+		{
+			static const auto& row = *std::ranges::find(UiSettingsRows::ROWS, std::string_view{ "bFriendlyFire" }, [](const auto& a_row) { return std::string_view{ a_row.key }; });
+			return row;
+		}
+
 		// Host controls: who may build at our settlements. The three choices, the one in force marked, and with "friends I choose"
 		// each player here, whom a press lets build or stops. All of it counts at once; the ticks are our server's word (it keeps
 		// them with the session), so the page waits a moment for it after a press.
@@ -1857,7 +2065,7 @@ namespace UiPages
 				ShowMain();
 				return;
 			}
-			constexpr auto      ANSWER_WAIT = 250ms;
+			static constexpr auto ANSWER_WAIT = 250ms;
 			const auto&         row = WhoBuildsRow();
 			const auto          current = UiSettingsRows::Current(row, Config::Get());
 			auto                body = Text::Get("menu.who_builds_what");
@@ -1926,6 +2134,8 @@ namespace UiPages
 
 	void Open()
 	{
+		togetherAsked.reset();
+		chatAsked = false;
 		if (std::exchange(inPanel, false)) {
 			UiPanel::Close();  // the panel could not be shown, or a box was asked for over it
 		}
@@ -1942,10 +2152,55 @@ namespace UiPages
 		if (UiPanel::Showing()) {
 			return;
 		}
+		togetherAsked.reset();
 		if (!Hud::IsSettled()) {
 			keyWaiting = true;  // opened from Frame once the UI has settled
 			return;
 		}
+		UiPanel::OpenCentered();
+	}
+
+	void OpenChat()
+	{
+		if (UiPanel::Showing() || !Hud::IsSettled() || !Config::Get().textChat) {
+			return;
+		}
+		if (const auto why = Chat::Refusal(); !why.empty()) {
+			Hud::Notify(why);
+			return;
+		}
+		togetherAsked.reset();
+		chatAsked = true;
+		chatOpened = std::chrono::steady_clock::now();
+		UiPanel::OpenCentered();
+	}
+
+	void ForgetChat()
+	{
+		typedChat.clear();
+	}
+
+	bool TakesText()
+	{
+		return inPanel && typing != Typing::kNone;
+	}
+
+	bool DrawChat()
+	{
+		if (!inPanel || typing != Typing::kChat) {
+			return false;
+		}
+		nextPage.keepRow = true;
+		ShowChat();
+		return true;
+	}
+
+	void OpenTogether()
+	{
+		if (UiPanel::Showing() || !Hud::IsSettled()) {
+			return;  // no list a while after the key: whom they looked at is gone by then
+		}
+		togetherAsked = Together::Look();
 		UiPanel::OpenCentered();
 	}
 
@@ -1957,16 +2212,17 @@ namespace UiPages
 			return;
 		}
 		pendingHost.reset();
-		ShowOpeningPage();
-	}
-
-	void OpenChat()
-	{
-		if (UiPanel::Showing()) {
+		if (std::exchange(chatAsked, false)) {
+			// A page first: the movie sizes the dialog by the one under it.
+			Show(Text::Get("chat.hint"), { { Text::Get("menu.close"), {} } });
+			ShowChat();
 			return;
 		}
-		chatOnOpen = true;
-		OpenFromKey();
+		if (const auto choices = std::exchange(togetherAsked, std::nullopt)) {
+			ShowTogether(*choices);
+			return;
+		}
+		ShowOpeningPage();
 	}
 
 	void PanelPress(std::uint32_t a_serial, std::uint32_t a_row)
@@ -2013,17 +2269,15 @@ namespace UiPages
 		if (!inPanel || typing == Typing::kNone) {
 			return;
 		}
-		if (typing == Typing::kChat) {  // Fallout 4 Online
-			if (a_key == UiKeyNames::BACKSPACE) {
-				if (typedChat.empty()) {
-					return;
-				}
-				typedChat.pop_back();
-			} else if (!AddChatTyped(typedChat, a_character)) {
+		if (typing == Typing::kChat) {
+			// The press that opened it is no letter of the line.
+			constexpr auto OPENING = std::chrono::milliseconds{ 250 };
+			if (a_key == Config::Get().keyChat && std::chrono::steady_clock::now() - chatOpened < OPENING) {
 				return;
 			}
-			nextPage.keepRow = true;
-			ShowChatInput();
+			if (a_key == UiKeyNames::BACKSPACE ? UiChatEntry::Back(typedChat) : UiChatEntry::Add(typedChat, a_character)) {
+				static_cast<void>(DrawChat());
+			}
 			return;
 		}
 		if (typing == Typing::kAllow) {
@@ -2063,12 +2317,9 @@ namespace UiPages
 			return;
 		}
 		const auto text = ReadClipboard();  // nothing of it is logged
-		if (typing == Typing::kChat) {  // Fallout 4 Online: the first line, what fits
-			for (const unsigned char c : std::string_view{ text }.substr(0, text.find_first_of("\r\n"))) {
-				AddChatTyped(typedChat, c);
-			}
-			nextPage.keepRow = true;
-			ShowChatInput();
+		if (typing == Typing::kChat) {
+			typedChat = ChatRules::Cleaned(typedChat + text);
+			static_cast<void>(DrawChat());
 			return;
 		}
 		if (typing == Typing::kAddress) {
@@ -2241,6 +2492,17 @@ namespace UiPages
 					const auto show = livePage->show;
 					nextPage.keepRow = true;
 					show();
+				}
+			}
+			if (inPanel && (reportShowing || reportAskShowing != 0) && Clock::now() >= nextReportCheck) {
+				nextReportCheck = Clock::now() + 500ms;
+				if (reportShowing && FriendReportBody() != reportBody) {
+					nextPage.keepRow = true;
+					ShowFriendReport();
+				} else if (reportAskShowing != 0) {
+					if (const auto question = FriendReports::Waiting(); !question || question->serial != reportAskShowing) {
+						ShowReportAsk();  // over, or another's: never under the same buttons
+					}
 				}
 			}
 			if (inPanel && buildersShowing && !pendingHost && Session::BuildersSerial() != buildersDrawn) {

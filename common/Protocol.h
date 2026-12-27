@@ -225,6 +225,14 @@ namespace Protocol
 	// handshake opens it and every packet after is sealed (common/SecureLink.h). A copy before 0.36 is refused at the
 	// handshake with a version refusal, and a new copy tells an old server its version the same way. The password's answer
 	// is tied to the connection, and the server proves the password back (kPasswordProof).
+	//
+	// The name a player gave an NPC of theirs, a robot named at the robot workbench (kReportNpcName 232, kNpcName 233,
+	// NpcName): new message ids only, no welcome bytes, no session layout change.
+	//
+	// After 0.39.0 (the release that takes it is a new minor version): a player's state names what they stand on, a lift's car or
+	// another animated static (PlayerState::platform, a U32 last in the state; only when it isn't 0, platformNode and px, py, pz
+	// after it), and a press on a world activator says which floor of a lift it asked for (Activation::floor, a byte last in
+	// the message of a plugin's reference). No new message ids, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -390,23 +398,38 @@ namespace Protocol
 	//   221-224   the stories of quest mods (kReportStoryPlan, kStoryPlan, kReportStoryMove, kStoryMove)
 	//   225, 226  the places and people such a quest picked (kReportStoryPicks, kStoryPicks)
 	//   227, 228  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
-	//   229, 230  the vertibird ride
+	//   229, 230  what a player rides (kReportRide, kPlayerRide)
 	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
-	//   232, 233  a robot's name on another open pull request
+	//   232, 233  the name a player gave an NPC (kReportNpcName, kNpcName)
 	//   234, 235  the radio everyone hears together (kReportRadio, kRadio)
 	//   236       the server's proof of the password (kPasswordProof)
 	//   237, 238  a creature's grab of a player (kReportPlayerGrab, kPlayerGrab)
 	//   239, 240  what a blow must take to put a player down (kReportVitals, kPlayerVitals)
 	//   241, 242  what a player's ping means, or that it is gone (kPingWord, kPingWordOf)
 	//   243, 244  who may build at the host's settlements (kSetBuilders, kBuildRight)
-	//   245       the next free value. The type is one byte, so 255 is the last.
-	// Fallout 4 Online (this fork): its own types sit in gaps upstream F4Multiplayer left unused. Client -> server 90-92
-	// (kChat 90, kTrade 91, kReportPartyStage 92); server -> client, which must be kWelcome (101) or above, 143, 144 and
-	// 147-150 (kChatRelay 143, kTradeUpdate 144, kStarterPack 147, kPartyStage 148, kPartyMembers 149, kDailyReward 150, kApprovedLooks 163).
-	// They moved from 84/85 and 203-209 (0.32.0), then from 236-245 (0.37.0), each time upstream reached them.
-	// Check this list against upstream's after every upstream merge.
+	//   245-248   friends' logs in a bug report (kAskReports, kReportAsked, kReportAnswer, kReportPiece)
+	//   249, 250  an item given to a friend directly (kReportTrade, kTrade)
+	//   251       what waits of a friend's builds while the host is away (kWaitingPieces)
+	//   252       the piece a player is placing in workshop mode (kPlacing)
+	//   253       how a player sneaks, and what an NPC has noticed of them (kSneak, the same number both ways)
+	//   254       kept for something sent very often; past it, take 256 and up.
+	//   256, 257  high fives, hugs and holding hands (kReportTogether, kTogether)
+	//   258       the whole group down (kGroupDown)
+	//   260, 261  a line of text chat (kReportChat, kChat)
+	//   262-269   kept for what other mods' interactions send
+	//   270       Overboss Colter's shield (kBossShield, the same number both ways)
+	// Fallout 4 Online (this fork): its own types are 1000 and up, two bytes on the wire, far from upstream F4Multiplayer's
+	//   1000-1002 client -> server (kOnlineChat, kOnlineTrade, kReportPartyStage)
+	//   1010-1016 server -> client (kChatRelay, kTradeUpdate, kStarterPack, kPartyStage, kPartyMembers, kDailyReward, kApprovedLooks)
+	// The next fork type takes the next free value there. They moved from 84/85 and 203-209 (0.32.0), from 236-245 and
+	// then 90-163 gaps (0.37.0) as upstream reached them. kOnlineChat/kOnlineTrade are the fork's own chat box and trades;
+	// upstream's kChat/kTrade (0.38) are its Y-key chat and direct gifts.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
-	enum class MessageType : std::uint8_t
+	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
+	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
+	inline constexpr std::uint8_t  LONG_TYPE = 255;
+	inline constexpr std::uint16_t FIRST_LONG_TYPE = 256;
+	enum class MessageType : std::uint16_t
 	{
 		// client -> server
 		kHello = 1,
@@ -451,9 +474,10 @@ namespace Protocol
 		kHostCommand = 54,         // the host's own game: kick, ban, unban, lock, unlock or change the password (HostCommand)
 		kRequestHostInfo = 55,     // the host's own game wants the host controls' state (answered with kHostInfo)
 		// 18 and 120 were the ping before version 43, which named only where the sender stood.
-		kChat = 90,                 // Fallout 4 Online: a line of text chat the sender typed (ChatLine)
-		kTrade = 91,                // Fallout 4 Online: a step of a trade with another player (TradeMsg)
+		kOnlineChat = 1000,                 // Fallout 4 Online: a line of text chat the sender typed (ChatLine)
+		kOnlineTrade = 1001,                // Fallout 4 Online: a step of a trade with another player (TradeMsg)
 		kPing = 56,                // the sender pinged what is under their crosshair: a spot, an NPC, an item or a friend
+		kSneak = 253,              // both ways: how the sender's player sneaks, or what the NPCs the sender runs have noticed of a friend who does (Sneak)
 		kPingWord = 241,           // what the sender's last ping means, when it is more than "look here", or that they took it away (PingWord)
 		kReportRadiantStart = 58,  // a radiant quest started in the sender's game: who and where it sends them to (RadiantRules)
 		kReportRadiantStage = 59,  // a shared radiant quest reached a new stage in the sender's game
@@ -485,6 +509,7 @@ namespace Protocol
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportPlayerGrab = 237,       // an NPC the sender's game runs began a paired animation on a friend's stand-in, or it is over (PlayerGrab)
+		kAskReports = 245,             // the sender writes a bug report and asks the others for theirs (the type alone; common/ReportBook.h)
 		kReportVitals = 239,           // what a blow must take to put the sender's player down, and whether a kill move may play on them (PlayerVitals)
 		kSetBuilders = 243,            // the host's own game: who may build at its settlements, and the friends it chose for it (SetBuilders)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
@@ -498,8 +523,12 @@ namespace Protocol
 		kReportStoryMove = 223,   // a planned story's scene or line takes the sender's player somewhere (StoryMove; 0.35.0)
 		kStoryOffer = 227,        // the sender's game would share its quest mods' stories (bShareModQuests); only a dedicated server answers (StoryOffer; 0.35.0)
 		kReportStoryPicks = 225,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
+		kReportRide = 229,        // the sender's player rides a vertibird, at which seat, or rides nothing now (Ride; 0.35.0)
 		kReportRadio = 234,       // how a radio station is in the sender's game, and what it plays there when it leads (RadioState)
 		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
+		kReportNpcName = 232,     // the name a player gave an NPC the sender's game runs, or their companion, as it is now (NpcName)
+
+		kReportTrade = 249,       // the sender gives a friend beside them an item, theirs alone to take (Trade: the item as in kReportDrop)
 
 		// server -> client
 		kWelcome = 101,
@@ -547,14 +576,14 @@ namespace Protocol
 		kRemoved = 154,           // the host removed you (kicked or banned); the connection closes after it
 		kHostInfo = 155,          // to the host's own game: the session's lock, password and ban list (HostInfo)
 		kPinged = 156,            // another player pinged something
-		kChatRelay = 143,          // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
-		kTradeUpdate = 144,        // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
-		kStarterPack = 147,        // Fallout 4 Online: the starter pack the server gave our character, its own (StarterPack; common/ServerCharacters.h)
-		kReportPartyStage = 92,   // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
-		kPartyStage = 148,         // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
-		kPartyMembers = 149,       // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
-		kDailyReward = 150,        // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
-		kApprovedLooks = 163,       // Fallout 4 Online: the looks the server's keeper approves for stand-ins (ApprovedLooks; common/ApprovedLooks.h)
+		kChatRelay = 1010,          // Fallout 4 Online: a line of text chat from a player (ChatLine; playerId 0: the server)
+		kTradeUpdate = 1011,        // Fallout 4 Online: a trade's state, or a step our game must carry out (TradeMsg)
+		kStarterPack = 1012,        // Fallout 4 Online: the starter pack the server gave our character, its own (StarterPack; common/ServerCharacters.h)
+		kReportPartyStage = 1002,   // Fallout 4 Online: a story quest's stage in the sender's game, for their party alone (QuestStage; common/PartyBook.h)
+		kPartyStage = 1013,         // Fallout 4 Online: a party member's story quest stage (QuestStage, playerId theirs): followed if we are on that quest
+		kPartyMembers = 1014,       // Fallout 4 Online: who is in our party now, us too (PartyMembers; none: no party)
+		kDailyReward = 1015,        // Fallout 4 Online: caps the server gives our player for their first join today (DailyReward; common/OnlineSocial.h)
+		kApprovedLooks = 1016,       // Fallout 4 Online: the looks the server's keeper approves for stand-ins (ApprovedLooks; common/ApprovedLooks.h)
 		kObjectHeld = 152,        // another player holds this object (unreliable); to a player refused it, who holds it
 		kObjectRested = 153,      // an object another player let go of, or moved, and where it came to rest (playerId 0: the session's, catching up)
 		kRadiantStarted = 158,    // a radiant quest started in another player's game, with its fills
@@ -596,6 +625,7 @@ namespace Protocol
 		kPlayerGrab = 238,        // an NPC another game runs grabbed a player there, or let go (PlayerGrab, with that game's player): played here on our copies, or on our player
 		kPlayerVitals = 240,      // another player's (PlayerVitals)
 		kBuildRight = 244,        // whether a player may build at the host's settlements (BuildRight): to that player, and to the host's game
+		kWaitingPieces = 251,     // to a builder who is back: which of their own pieces still wait for the host's game, which it made meanwhile, and which are gone (WaitingPieces)
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kQuestAliasDeaths = 205,  // the quest aliases whose creature died in the session, all of them (QuestAliasDeaths): a new one of ours from such an alias is killed quietly, never shared
 		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
@@ -608,8 +638,21 @@ namespace Protocol
 		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
 		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
+		kPlayerRide = 230,        // what another player rides now (Ride, with the server's id): their stand-in sits there (0.35.0)
+		kNpcName = 233,           // the name the session has for an NPC, cleaned (NpcName, with whose game said it); empty: none
+		kTrade = 250,             // an item given to one player (Trade): offered to its giver first, then waiting for its receiver; told to those two alone
 		kRadio = 235,             // who leads a radio station and what plays on it (RadioState, with the leader's id): each change, and to a joiner
+		kReportAsked = 246,       // a player writes a bug report: the moment for every log, and whether this player is asked for theirs (ReportAsked)
+		kReportAnswer = 247,      // both ways: what became of an ask for a player's report (ReportAnswer)
+		kReportPiece = 248,       // both ways: a piece of a report a player said yes to sending, passed to the asker alone (ReportPiece)
 		kPingWordOf = 242,        // what another player's ping means, or that it is gone (PingWord, with their id)
+		kReportTogether = 256,    // (client -> server) the sender asks a friend for a high five, a hug or to hold hands, answers, or stops (Together)
+		kTogether = 257,          // a friend asks for one, or one begins or is over, to the two alone (Together, with the friend's id)
+		kGroupDown = 258,         // both ways: where our downed player lies and the safe spot our game knows; and to that player alone: everybody is down, start again there (GroupDown)
+		kReportChat = 260,        // (client -> server) a line of text chat the sender wrote (Chat)
+		kChat = 261,              // a line another player wrote, to everyone else in the session (Chat, with the writer's id)
+		kBossShield = 270,        // both ways: how Overboss Colter's shield stands in the game that runs him (BossShield)
+		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -643,11 +686,33 @@ namespace Protocol
 		// (0 forward, 64 right, 128 back, 192 left), and the pitch they aim at, up (+) or down (-) in degrees.
 		std::uint8_t direction = 0;
 		std::int8_t  pitch = 0;
+		// What they stand on when the game's own animation moves such things (a lift's car; src/game/PlatformRide.h): the
+		// reference, the node of its 3D under their feet by name (empty: the root of its 3D), and where they are from that
+		// node. A friend's game places the stand-in from its own copy of the node, so it rides the car drawn there. 0: the
+		// ground, or anything else, and then nothing more of this is on the wire.
+		std::uint32_t platform = 0;
+		std::string   platformNode;
+		float         px = 0, py = 0, pz = 0;
+
+		static constexpr std::size_t MAX_PLATFORM_NODE = 64;
+		// A car is a room, and its node is in it or near it: a longer way from the node is no place on it.
+		static constexpr float       MAX_PLATFORM_OFFSET = 2048.0f;
+
+		// Nothing named, or a reference every game has, a node name of printable characters, and a place near the node.
+		[[nodiscard]] bool PlatformValid() const
+		{
+			if (platform == 0) {
+				return platformNode.empty() && px == 0.0f && py == 0.0f && pz == 0.0f;
+			}
+			const auto close = [](float a_v) { return std::isfinite(a_v) && a_v >= -MAX_PLATFORM_OFFSET && a_v <= MAX_PLATFORM_OFFSET; };
+			return IsShareableRef(platform) && platformNode.size() <= MAX_PLATFORM_NODE &&
+			       std::ranges::all_of(platformNode, [](char a_c) { return a_c >= 0x20 && a_c < 0x7F; }) && close(px) && close(py) && close(pz);
+		}
 
 		[[nodiscard]] bool IsFinite() const
 		{
 			return InWorld(x) && InWorld(y) && InWorld(z) &&
-			       std::isfinite(heading) && std::isfinite(speed);
+			       std::isfinite(heading) && std::isfinite(speed) && PlatformValid();
 		}
 	};
 
@@ -717,6 +782,10 @@ namespace Protocol
 		// After everything else, so an older server reads the hello as before; dllsSent says a newer game sent the list.
 		std::vector<std::string> dlls;
 		bool                     dllsSent = false;
+		// The joiner's Fallout 4, "1.11.191" (GameCheck.h), only when it is not the one the mod is built for: empty for
+		// 1.11.240, whose hello is the same bytes as before. One that names a version sets the byte at the old list's place
+		// too, so a server from before this, which would let it in without a word, refuses it.
+		std::string gameVersion;
 	};
 
 	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce and the
@@ -872,6 +941,9 @@ namespace Protocol
 		// Who may build at the host's settlements (0.37.0, the byte after creatureKillMoves). For one who may, sharedWorkshopEdit
 		// goes on saying whether they may also scrap, store, move and repair; the server refuses every request of one who may not.
 		BuildRule whoBuilds = BuildRule::kEveryone;
+		// With everybody down, the group starts again together at the last safe spot instead of each one dying and loading
+		// (common/GroupBook.h; bGroupRestart; on; the byte after whoBuilds).
+		bool groupRestart = true;
 
 		// Limits: what an ini or the wire may ask for is brought within them (Clamped).
 		static constexpr std::uint16_t MIN_BLEED_OUT = 5, MAX_BLEED_OUT = 600;
@@ -907,7 +979,36 @@ namespace Protocol
 			return out;
 		}
 
+		// These rules with the ones of a_asked that may change as the session runs. The rest stay as the session began with
+		// them: what they keep apart or bring together (the story's catch-up, loot, storage, the shared workshop) is set up as
+		// a game joins. Who may build has a message of its own (SetBuilders).
+		[[nodiscard]] SessionRules WithLive(const SessionRules& a_asked) const
+		{
+			auto out = a_asked;
+			out.quests = quests;
+			out.perPlayerLoot = perPlayerLoot;
+			out.containerGifts = containerGifts;
+			out.sharedStorage = sharedStorage;
+			out.sharedWorkshop = sharedWorkshop;
+			out.whoBuilds = whoBuilds;
+			return out.Clamped();
+		}
+
 		bool operator==(const SessionRules&) const = default;
+	};
+
+	// What the host may change as the session runs, all of it at once (HostAction::kSetRules): the rules (those of
+	// SessionRules::WithLive), and what the server alone or the welcome carries.
+	struct LiveRules
+	{
+		SessionRules rules;
+		bool         friendlyFire = false;
+		bool         sharedRadio = true;
+		float        groupVatsSpeed = 0.0f;  // 0 = off (TimeScaleBook::GroupSpeed)
+		std::uint8_t maxPlayers = 4;         // for those who join from now on: nobody is sent away
+		bool         saveSession = true;     // whether the server keeps the session on disk (Server::Options::saveSession)
+
+		bool operator==(const LiveRules&) const = default;
 	};
 
 	// Host controls (protocol 42). Only the host's own game may send kHostCommand and kRequestHostInfo (the server
@@ -922,8 +1023,9 @@ namespace Protocol
 		kSetPassword = 6,  // password; "" = none
 		kAdmit = 7,        // playerId: a joiner by address who waits (HostInfo::Waiting::id): let in
 		kRefuse = 8,       // playerId: the same, turned away
-		kMute = 9,         // Fallout 4 Online: playerId's text and voice chat is no longer passed on
-		kUnmute = 10,      // Fallout 4 Online: passed on again
+		kSetRules = 9,     // rules: the ones that may change as the session runs (LiveRules); every game is told (SessionRulesChanged)
+		kMute = 10,        // Fallout 4 Online: playerId's text and voice chat is no longer passed on
+		kUnmute = 11,      // Fallout 4 Online: passed on again
 	};
 	[[nodiscard]] constexpr bool IsHostAction(std::uint8_t a_value)
 	{
@@ -936,6 +1038,7 @@ namespace Protocol
 		std::uint32_t playerId = 0;
 		std::uint64_t ban = 0;
 		std::string   password;  // at most MAX_PASSWORD_LENGTH
+		LiveRules     rules;     // with kSetRules alone (the others leave it out)
 
 		bool operator==(const HostCommand&) const = default;
 	};
@@ -1062,12 +1165,13 @@ namespace Protocol
 		std::uint32_t hostId = 0;
 	};
 
-	// kSessionRules: the session's rules, changed while it runs (the dev channel's `rules set` on the host, for the rig: a
-	// rule tried both ways without hosting again). The same bytes as the welcome's rules. Each game plays by them from here,
-	// as it would have from a welcome that carried them.
+	// kSessionRules: the session's rules, changed while it runs (by the host's menu, or the dev channel's `rules set` on the
+	// host, for the rig: a rule tried both ways without hosting again). The same bytes as the welcome's rules, then whether
+	// players can hurt each other. Each game plays by them from here, as it would have from a welcome that carried them.
 	struct SessionRulesChanged
 	{
 		SessionRules rules;
+		bool         friendlyFire = false;
 	};
 
 	struct Reject
@@ -1310,6 +1414,8 @@ namespace Protocol
 		std::uint32_t   index = 0;
 		std::uint32_t   playerId = 0;
 		ContainerChange change;
+
+		bool operator==(const IndexedContainerChange&) const = default;
 	};
 
 	// Shared storage (SessionRules::sharedStorage): a home's or a settlement's container (LootScope::IsStorage in the
@@ -1620,8 +1726,25 @@ namespace Protocol
 		// takes it back nor lays it down again. 0: not known (an older build's record or file), which any character matches.
 		std::uint64_t        ownerCharacter = 0;
 		std::uint64_t        takerCharacter = 0;
+		// The player it was given to directly (Trade); 0: a drop or a gift, anyone's to take. Set only in the server's own
+		// book and its session file: on the wire the receiver is Trade's.
+		std::uint32_t        receiverId = 0;
 
 		bool operator==(const DroppedItem&) const = default;
+	};
+
+	// kReportTrade / kTrade: an item one player gives another directly (common/DropStore.h, a drop with a receiver). The item
+	// lies nowhere, so it has no holder; its place is where its giver stood. In a report the item's ids are 0, as in a
+	// drop's. The server answers the giver with the offer (drop ID 0: refused, the item stays theirs); once their game says
+	// the item left their inventory (kClaimDrop kPlaced), it is the receiver's to take: told to them and the giver alone,
+	// again with every list of what lies there, and taken with kTake as a drop is, by the receiver's game at once, or by the
+	// giver's to have it back. kDropGone goes to those two.
+	struct Trade
+	{
+		std::uint32_t receiverId = 0;
+		DroppedItem   item;
+
+		bool operator==(const Trade&) const = default;
 	};
 
 	// ---- weapons on weapon racks (protocol 83; their racks, 84) --------------------------------------------------------
@@ -1818,6 +1941,14 @@ namespace Protocol
 		kPart = 3,  // press the part of the piece whose base is Activation::part (0.34.0)
 	};
 
+	// Which end of a lift's shaft (Activation::floor).
+	enum class LiftFloor : std::uint8_t
+	{
+		kNone = 0,
+		kBottom = 1,
+		kTop = 2,
+	};
+
 	// A button, switch or lever the sender pressed: the others press the same one, so what it drives
 	// (a door, an elevator, a light) happens in their games too. Only activators travel; doors,
 	// containers and pickups have their own messages.
@@ -1838,6 +1969,9 @@ namespace Protocol
 		// script placed and linked to it (an elevator's button). That reference has no name in the session, as each game's
 		// script places its own. refId is the piece it is linked to.
 		std::uint32_t part = 0;
+		// A plugin's reference only: the floor the press sends its lift to in the presser's own game (src/game/LiftRules.h), so
+		// a friend's lift goes to that floor too, never the other way. kNone: no lift we know, press it and see.
+		LiftFloor floor = LiftFloor::kNone;
 
 		bool operator==(const Activation&) const = default;
 	};
@@ -2124,7 +2258,7 @@ namespace Protocol
 	// destruction data, as their game has it now: its health (the engine's own units, as Destruction's; NO_PIECE_HEALTH
 	// while it has none: never damaged, or repaired) and whether the engine counts it destroyed (what workshop mode's
 	// Repair goes by). Unlike Destruction it is the builder's game's say alone and goes both ways: a copy is wrecked to
-	// it and mended to it (src/game/WorkshopDamage.h).
+	// it and mended to it (src/game/WorkshopDamage.h). An entry may name a turret: destroyed is down, and it has no health.
 	inline constexpr float NO_PIECE_HEALTH = -1.0f;
 	inline constexpr float MAX_PIECE_HEALTH = 1.0e7f;  // past this a message is no game's: dropped
 
@@ -2244,6 +2378,15 @@ namespace Protocol
 		return "?";
 	}
 
+	//
+	// While the host is away from that settlement the server keeps the request (common/WaitingBuilds.h) and asks the host's game
+	// later, under a number of its own: WAITING_SEQ and up, which no friend's game may use. The host's game knows by it that
+	// the friend may be anywhere by now, and goes by where they stood as they asked (askedAt, the server's note). A build
+	// names the friend's own piece (target: its reference in their world), and that is how a wire's end or an edit names it
+	// while it waits: that reference, and who built it (builder for the target or wireFrom, toBuilder for wireTo; 0: a piece
+	// of the host's).
+	inline constexpr std::uint32_t WAITING_SEQ = 0x8000'0000;
+
 	struct WorkshopRequest
 	{
 		std::uint32_t        playerId = 0;  // who asks (the server sets it)
@@ -2256,8 +2399,13 @@ namespace Protocol
 		float                scale = 1.0f;
 		std::uint32_t        wireFrom = 0;  // kWire: the host's pieces at each end
 		std::uint32_t        wireTo = 0;
-		std::uint32_t        target = 0;    // kScrap, kStore, kMove, kRepair: the host's piece. kAssign: the host's piece the settler is given. kSupplyLine, kTransfer: the location it goes to
+		std::uint32_t        target = 0;    // kBuild: the friend's own piece (0: not said). kScrap, kStore, kMove, kRepair: the host's piece. kAssign: the host's piece the settler is given. kSupplyLine, kTransfer: the location it goes to
 		std::uint32_t        settler = 0;   // kAssign, kSupplyLine, kTransfer: the settler, as the session knows it (a plugin's NPC, or a spawn id)
+		std::uint32_t        builder = 0;   // whose piece the target or wireFrom is, while it waits (0: the host's)
+		std::uint32_t        toBuilder = 0; // ...and wireTo
+		std::uint32_t        askedCell = 0;  // the server's: where the friend stood as they asked (PlayerState's cell, worldspace, place); all 0 as they send it
+		std::uint32_t        askedWorldspace = 0;
+		std::array<float, 3> askedAt{};
 
 		bool operator==(const WorkshopRequest&) const = default;
 	};
@@ -2296,8 +2444,9 @@ namespace Protocol
 			kNoLocalLeader,   // the host's game: its player lacks Local Leader (a supply line needs it)
 			kAlreadyLinked,   // the host's game: a supply line already links the two settlements (it would be a second one)
 			kNoSuchForm,      // the server: the host's game lacks the plugin of something the request names, so its game would never see it (0.36.0)
+			kWaits,           // the server: the host isn't near that settlement; the request is kept and done once they are (common/WaitingBuilds.h). Another answer to the same request comes then
 		};
-		static constexpr Why LAST_WHY = Why::kNoSuchForm;
+		static constexpr Why LAST_WHY = Why::kWaits;
 
 		std::uint32_t seq = 0;
 		std::uint32_t playerId = 0;
@@ -2308,6 +2457,41 @@ namespace Protocol
 
 		bool operator==(const WorkshopAnswer&) const = default;
 	};
+
+	// kWaitingPieces: pieces in the world the player plays now that they built at the host's settlements while the host was away.
+	// Sent as their game says whose world it is, as one of them is done while they play another run of their game, and as
+	// another friend moves one. The piece is theirs by its reference and only if its base is this one, and, made or gone, it
+	// stands at this place: another save may have another piece there.
+	struct WaitingPiece
+	{
+		enum class State : std::uint8_t
+		{
+			kWaits = 0,  // stays standing as their own, at this place
+			kMade,       // the host's game made it (made): theirs is taken over as a copy of that
+			kGone,       // another friend scrapped it: theirs goes
+		};
+		static constexpr State LAST_STATE = State::kGone;
+
+		std::uint32_t        refId = 0;  // in their own world
+		State                state = State::kWaits;
+		std::uint32_t        workshop = 0;
+		std::uint32_t        base = 0;
+		std::array<float, 3> position{};
+		std::array<float, 3> rotation{};
+		std::uint32_t        made = 0;  // kMade: the host's piece
+
+		bool operator==(const WaitingPiece&) const = default;
+	};
+
+	struct WaitingPieces
+	{
+		std::uint32_t             hostId = 0;  // whose pieces `made` are
+		std::vector<WaitingPiece> pieces;
+
+		bool operator==(const WaitingPieces&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_WAITING_PIECES_PER_PACKET = 100;
 
 	constexpr const char* Name(WorkshopAnswer::Why a_why)
 	{
@@ -2366,6 +2550,8 @@ namespace Protocol
 			return "a supply line links them already";
 		case WorkshopAnswer::Why::kNoSuchForm:
 			return "the host's game lacks its plugin";
+		case WorkshopAnswer::Why::kWaits:
+			return "waits until the host is near";
 		}
 		return "unknown";
 	}
@@ -2526,6 +2712,24 @@ namespace Protocol
 		std::vector<ItemCount>     counts;
 
 		bool operator==(const NpcEquipment&) const = default;
+	};
+
+	// A name on the wire, in bytes of UTF-8. What may be in it, and how many characters: NpcNames::Clean (common/NpcNames.h).
+	inline constexpr std::size_t MAX_NPC_NAME_LENGTH = 128;
+
+	// The name a player gave an NPC: a robot at Automatron's robot workbench, or a companion of a mod that lets them
+	// be named. The game keeps it on the reference, which no friend's game reads. refId: a plugin's NPC or a spawn. name:
+	// empty when it has none (any more). changed (client -> server only): the sender's game saw it change while it looked,
+	// so it is its player's doing and replaces the session's. playerId is ignored client -> server. The text is one another
+	// player typed: the server takes it only as whole UTF-8 and cleans it, a game cleans it again, and neither logs it.
+	struct NpcName
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t refId = 0;
+		bool          changed = false;
+		std::string   name;
+
+		bool operator==(const NpcName&) const = default;
 	};
 
 	// Mods on one NPC's own reference: a robot has a few attach points (torso, head, two arms, legs, armor and paint on
@@ -2717,6 +2921,9 @@ namespace Protocol
 		// The pitch its owner's copy aims its gun at, up (+) or down (-) in degrees (AimPoint.h), or NO_AIM while that
 		// copy has no aim point. The flags have no bit left to say which.
 		std::int8_t aimPitch = NO_AIM;
+		// How far that aim is turned from the body's heading (PackAimTurn), 0 with no aim: an NPC shoots to its side as it
+		// walks, and its copies would point the gun and fire along the body.
+		std::int8_t aimTurn = 0;
 		// When the owner's game sampled it, on the owner's clock (SentMs; 0: not said), as PlayerState::sentMs: the copies
 		// draw the states as far apart as they were sampled, however they arrive (MirrorClock.h).
 		std::uint32_t sentMs = 0;
@@ -2754,6 +2961,23 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return static_cast<float>(a_aimPitch);
+	}
+
+	// ActorState::aimTurn from the angle an NPC's aim is turned from its body's heading (radians, clockwise positive, as
+	// headings are): 256 steps a turn, about 1.4 degrees each. No finite angle is no turn.
+	inline std::int8_t PackAimTurn(float a_radians)
+	{
+		constexpr float TURN = 2.0f * 3.14159265358979f;
+		if (!std::isfinite(a_radians)) {
+			return 0;
+		}
+		const auto steps = static_cast<int>(std::lround(std::remainder(a_radians, TURN) / TURN * 256.0f));
+		return static_cast<std::int8_t>(steps >= 128 ? steps - 256 : steps);
+	}
+
+	inline float UnpackAimTurn(std::int8_t a_aimTurn)
+	{
+		return static_cast<float>(a_aimTurn) / 256.0f * 2.0f * 3.14159265358979f;
 	}
 
 	// kPlayerHit: playerId is the victim; byPlayer = the sender hit them (friendly fire), not an
@@ -2813,7 +3037,21 @@ namespace Protocol
 		// only. They arrive with the 0.30.0 minor release, and a game from before it never joins one that sends them.
 		inline constexpr std::uint8_t kDrinkStart = 10;
 		inline constexpr std::uint8_t kDrinkStop = 11;
-		inline constexpr std::uint8_t kMax = kDrinkStop;
+		// What two friends do together, for everyone who sees them (src/game/TogetherPose.h): said again every second while it
+		// lasts, and the figure lets go some seconds past the last one it heard. Players only.
+		inline constexpr std::uint8_t kHugRight = 12;
+		inline constexpr std::uint8_t kHugLeft = 13;
+		inline constexpr std::uint8_t kHighFive = 14;
+		inline constexpr std::uint8_t kHandLeft = 15;
+		inline constexpr std::uint8_t kHandRight = 16;
+		inline constexpr std::uint8_t kLetGo = 17;
+		// Emotes that play files of the game's own (src/game/EmoteRules.h has them in this order): a gesture is said once, a pose
+		// held again every second. Players only.
+		inline constexpr std::uint8_t kEmoteFirst = 18;
+		inline constexpr std::uint8_t kEmoteLast = 27;
+		inline constexpr std::uint8_t kEmoteUp = 28;    // the pose ends by its way out (they stand up)
+		inline constexpr std::uint8_t kEmoteOver = 29;  // it ends at once (they walk off)
+		inline constexpr std::uint8_t kMax = kEmoteOver;
 	}
 
 	// A weapon shot (or another ShotAction), for the animation. refId 0 = the player themselves,
@@ -2894,6 +3132,66 @@ namespace Protocol
 		bool          free = false;
 
 		friend bool operator==(const PlayerVitals&, const PlayerVitals&) = default;
+	};
+
+	// What the game's detection reads of a player beyond where they are and whether they sneak (RE::DetectionFormulaData), as
+	// their own game has it, their perks reckoned in (src/game/SneakRules.h).
+	struct SneakSelf
+	{
+		static constexpr float MOST = 100000.0f;
+
+		float agility = 0;
+		float sneak = 0;       // the sneak value
+		float noise = 1;       // how loud their movement is
+		float weight = 0;      // what they wear weighs
+		float light = 0;       // how lit they are
+		float lightTimes = 1;  // perks on the light: times this ...
+		float lightPlus = 0;   // ... and this more
+		float moving = 1;      // perks on being seen moving: times this
+		float unseen = 0;      // invisibility, of 100
+		bool  lightFoot = false;  // a perk has their running not heard
+		bool  moves = false;      // on the move, and running, as their own game has it: a stand-in is placed, so it goes at no speed
+		bool  runs = false;
+
+		friend bool operator==(const SneakSelf&, const SneakSelf&) = default;
+	};
+
+	// How far an NPC has noticed a sneaking player: the game's detection level, above 0 noticed.
+	inline constexpr std::size_t MAX_SNEAK_SEEN = 32;
+	inline constexpr int         MAX_SNEAK_LEVEL = 100;  // either way: the game's own go further, and mean no more
+	inline constexpr std::int8_t SNEAK_ASIDE = 127;         // instead of a level: whatever it noticed says nothing (a player's companion), in any game
+	struct SneakSight
+	{
+		std::uint32_t refId = 0;
+		std::int8_t   level = 0;
+
+		friend bool operator==(const SneakSight&, const SneakSight&) = default;
+	};
+
+	// kSneak. kSelf: how a player sneaks, said as it changes, to everyone and to a joiner; playerId is the server's to set.
+	// kSeen: what the NPCs a game runs have noticed of a friend who sneaks, to that friend's game alone; playerId is the friend
+	// to the server, and from it the player whose game runs the NPCs.
+	struct Sneak
+	{
+		static constexpr std::uint8_t kSelf = 1;
+		static constexpr std::uint8_t kSeen = 2;
+
+		std::uint8_t            kind = kSelf;
+		std::uint32_t           playerId = 0;
+		SneakSelf               self;
+		std::vector<SneakSight> npcs;
+
+		friend bool operator==(const Sneak&, const Sneak&) = default;
+	};
+
+	// kBossShield: how Overboss Colter's shield stands in the game that runs him, for the copies to follow
+	// (src/game/OverbossRules.h). value: 0 it is up, to 1 just brought down, as his script keeps it.
+	struct BossShield
+	{
+		std::uint32_t refId = 0;
+		float         value = 0.0f;
+
+		friend bool operator==(const BossShield&, const BossShield&) = default;
 	};
 
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
@@ -3040,6 +3338,53 @@ namespace Protocol
 
 		bool operator==(const Loading&) const = default;
 	};
+
+	// Where a player sits in a vertibird (0.35.0), by the seat's own keyword (Fallout4.esm's p-AttachGunner, ...;
+	// src/game/RideRules.h). kNone: they ride nothing.
+	enum class RideSeat : std::uint8_t
+	{
+		kNone = 0,
+		kGunner = 1,  // the door gun: every player's in their own game
+		kPilot = 2,
+		kCopilot = 3,
+		kPassenger = 4,
+		kSlot1 = 5,
+		kSlot2 = 6,
+	};
+	inline constexpr std::uint8_t MAX_RIDE_SEAT = static_cast<std::uint8_t>(RideSeat::kSlot2);
+
+	// What a player rides, said when it changes and kept by the server for who joins later (0.35.0). Two names for the bird,
+	// each when there is one: the reference every game has or the spawn id their game shares it under, and the quest alias
+	// that holds it, which in a friend's game holds that game's own bird of the same flight. No place in it: the seat says that,
+	// and the friend's game puts their stand-in in the seat of its own bird.
+	struct Ride
+	{
+		std::uint32_t playerId = 0;  // ignored client -> server; the server sets it
+		RideSeat      seat = RideSeat::kNone;
+		std::uint32_t vehicle = 0;
+		std::uint32_t quest = 0;
+		std::uint16_t alias = 0;
+
+		bool operator==(const Ride&) const = default;
+
+		// Riding nothing names nothing, and an alias is a plugin quest's.
+		[[nodiscard]] bool Valid() const
+		{
+			if (static_cast<std::uint8_t>(seat) > MAX_RIDE_SEAT || (vehicle != 0 && !IsActorRef(vehicle)) || (quest != 0 && !IsShareableRef(quest)) || (quest == 0 && alias != 0)) {
+				return false;
+			}
+			return seat != RideSeat::kNone || (vehicle == 0 && quest == 0);
+		}
+	};
+
+	// Two players aboard one bird: the very same one, or each their own game's bird of one flight (the same quest alias). Each game
+	// flies its own along the path in its own time, so their places can be thousands of units apart while each sees the other in the
+	// seat beside them. For any rule that asks whether two players are beside each other, they are.
+	constexpr bool RideTogether(const Ride& a_one, const Ride& a_other)
+	{
+		return a_one.seat != RideSeat::kNone && a_other.seat != RideSeat::kNone &&
+		       ((a_one.vehicle != 0 && a_one.vehicle == a_other.vehicle) || (a_one.quest != 0 && a_one.quest == a_other.quest && a_one.alias == a_other.alias));
+	}
 
 	// The radio everyone hears together (kReportRadio, kRadio with the server's id; common/RadioRules.h, RadioBook.h): how a station is
 	// in the sender's game, and from its leader what plays on it. A game reports when it starts or stops listening, at a pause, and
@@ -3336,18 +3681,148 @@ namespace Protocol
 	inline constexpr int PING_SERVER_BURST = 2;
 	inline constexpr int PING_WORD_BURST = 4;
 
+	struct GroupPoint
+	{
+		float x = 0, y = 0, z = 0;
+
+		bool operator==(const GroupPoint&) const = default;
+	};
+
+	// The whole group down (the server's book: common/GroupBook.h). kOffer, from a game whose player is down: the interior
+	// cell or the worldspace they lie in, where in it, and the last safe spot there its game knows (spot; at and heading),
+	// which may be on this side of something that shut behind them (shut). Said again when it changes. kStart, from the server
+	// to one player: start again at that spot, or, with none, get up where you lie. A place the reader lacks reads 0 and 0.
+	struct GroupDown
+	{
+		enum Kind : std::uint8_t
+		{
+			kOffer = 0,
+			kStart = 1,
+		};
+		std::uint8_t  kind = kOffer;
+		std::uint32_t number = 0;  // which of its downs, by the player's own game; a start says the offer's again
+		std::uint32_t cell = 0;
+		std::uint32_t worldspace = 0;
+		GroupPoint    lies;
+		bool          spot = false;
+		bool          shut = false;
+		GroupPoint    at;
+		float         heading = 0;
+
+		[[nodiscard]] bool IsFinite() const
+		{
+			return InWorld(lies.x) && InWorld(lies.y) && InWorld(lies.z) && InWorld(at.x) && InWorld(at.y) && InWorld(at.z) && std::isfinite(heading);
+		}
+
+		bool operator==(const GroupDown&) const = default;
+	};
+
+	// High fives, hugs and holding hands (common/TogetherBook.h, src/game/TogetherRules.h).
+	enum class TogetherKind : std::uint8_t
+	{
+		kNone = 0,
+		kHighFive = 1,
+		kHug = 2,
+		kHands = 3,
+	};
+	enum class TogetherWord : std::uint8_t
+	{
+		// from a game
+		kAsk = 1,
+		kYes = 2,
+		kNo = 3,  // and from the server: the friend said no
+		kStop = 4,
+		// from the server
+		kAsked = 5,     // the friend asks
+		kBegun = 6,     // to both
+		kOver = 7,      // the one of that number, begun or only asked for
+		kNoAnswer = 8,  // the asker's ask ran out
+		kCant = 9,      // the asker's ask can't be: too far, one of the two is down or in one already, asked again too soon
+	};
+	inline constexpr auto  TOGETHER_ASK_LASTS = std::chrono::seconds{ 10 };
+	inline constexpr auto  TOGETHER_ASK_AGAIN = std::chrono::seconds{ 10 };  // the same friend, after their no or an ask they didn't answer
+	inline constexpr auto  HIGH_FIVE_LASTS = std::chrono::seconds{ 3 };
+	inline constexpr float TOGETHER_REACH = 200.0f;  // how near the two are for one to begin
+	inline constexpr float TOGETHER_APART = 300.0f;  // farther than this ends it
+	inline constexpr float HANDS_APART = 250.0f;     // and this, holding hands
+	inline constexpr int   TOGETHER_ASK_BURST = 4;   // a player's asks at once, then one every two seconds. No other word has a limit.
+	struct Together
+	{
+		TogetherWord  word = TogetherWord::kStop;
+		TogetherKind  kind = TogetherKind::kNone;
+		std::uint32_t playerId = 0;  // the friend: whom, or from the server who
+		std::uint32_t number = 0;    // the server's number for the ask and what it begins; in a stop 0: whatever the sender is in or asked for
+		std::uint32_t ask = 0;       // the asker's own number for their ask, back to them alone (0: none)
+
+		bool operator==(const Together&) const = default;
+	};
+
+	// A line of text chat (common/ChatRules.h). playerId: who wrote it (ignored client -> server: always the sender's). The
+	// text is what someone else typed: whoever takes it cleans it (ChatRules::Cleaned) before showing or passing it on, and
+	// never writes it to a log.
+	inline constexpr std::size_t MAX_CHAT_LENGTH = 800;  // in bytes: 200 characters of UTF-8, up to four each
+	struct Chat
+	{
+		std::uint32_t playerId = 0;
+		std::string   text;
+
+		bool operator==(const Chat&) const = default;
+	};
+
 	// A word about a player's last ping: what it means (PingGestures::Meaning by its number; one this version doesn't know
-	// reads as "look here"), or that it is gone. playerId: whose ping it is (ignored client -> server: a word is always
-	// about the sender's own).
+	// reads as "look here"), or that it is gone. playerId: whose word it is, and ping (ignored client -> server: always the
+	// sender's). about: 0, or whose ping the word answers instead: then it is ON_MY_WAY, which is said of no other.
 	struct PingWord
 	{
 		static constexpr std::uint8_t GONE = 255;
+		static constexpr std::uint8_t ON_MY_WAY = 254;
 
 		std::uint32_t playerId = 0;
 		std::uint8_t  word = 0;
+		std::uint32_t about = 0;
 
 		friend bool operator==(const PingWord&, const PingWord&) = default;
 	};
+
+	// The piece a player holds in workshop mode, not built yet: what the others show a see-through copy of (the rules:
+	// src/game/PlacingRules.h). base 0: they hold none any more, and the rest is nothing. The server keeps no piece, only
+	// whether a player shows one, so that it can say the end of it when they leave. Moves go unreliable, so each word has a
+	// number, and one that isn't newer is dropped.
+	struct Placing
+	{
+		std::uint32_t        playerId = 0;  // whose (set by the server)
+		std::uint32_t        sequence = 0;
+		std::uint32_t        base = 0;
+		std::uint32_t        cell = 0;  // interior cell, or 0 outside
+		std::uint32_t        worldspace = 0;
+		std::array<float, 3> position{};
+		std::array<float, 3> rotation{};
+		float                scale = 1.0f;
+		bool                 canPlace = false;  // it could be put down where it is
+
+		friend bool operator==(const Placing&, const Placing&) = default;
+	};
+
+	// How many words of a held piece the server passes on at once, and a second after that (a game sends ten at most).
+	inline constexpr int PLACING_BURST = 15;
+	inline constexpr int PLACING_PER_SECOND = 12;
+
+	// Whether a number that counts up, and may wrap, is past another.
+	[[nodiscard]] constexpr bool IsNewerSequence(std::uint32_t a_sequence, std::uint32_t a_than)
+	{
+		return static_cast<std::int32_t>(a_sequence - a_than) > 0;
+	}
+
+	// A held piece as a word may name it: a plugin's object, in one space (an interior or a worldspace), with a place, angles
+	// and a scale that SaneTransform takes.
+	[[nodiscard]] inline bool IsSanePlacing(const Placing& a_msg)
+	{
+		WorkshopItem item;
+		std::ranges::copy(a_msg.position, item.position);
+		std::ranges::copy(a_msg.rotation, item.rotation);
+		item.scale = a_msg.scale;
+		return IsShareableRef(a_msg.base) && (a_msg.cell == 0) != (a_msg.worldspace == 0) && SaneTransform(item);
+	}
 
 	// A line of dialogue. speaker: the NPC who said it (a plugin's reference, or the spawn id of an NPC the sender's game
 	// made and shares: IsActorRef), or 0 for the player (playerId) themselves.
@@ -3402,6 +3877,52 @@ namespace Protocol
 	struct VoiceData
 	{
 		std::uint32_t             playerId = 0;
+		std::vector<std::uint8_t> data;
+	};
+
+	// Friends' logs in one bug report (common/ReportBook.h has the server's rules, src/ReportShare.h the games').
+	inline constexpr std::size_t MAX_REPORT_BYTES = 2 * 1024 * 1024;  // one player's report
+	inline constexpr std::size_t MAX_REPORT_PIECE = 8 * 1024;         // every piece but the last is this long
+
+	struct ReportAsk
+	{};
+
+	struct ReportAsked
+	{
+		std::uint32_t ask = 0;       // the server's number for it, from 1
+		std::uint32_t playerId = 0;  // who asks
+		bool          asked = false;  // this player is asked for theirs (false: only the moment, for the log)
+	};
+
+	enum class ReportWord : std::uint8_t
+	{
+		// A player's game, and passed on to the asker:
+		kYes,      // sends it, `size` bytes, when it is their turn
+		kNo,
+		kCant,     // it could not be written there
+		kStopped,  // it goes no further: they stopped it, left, broke the rules, or (to the sender) the asker left
+		// The server's own:
+		kAsked,     // to the asker: this player was asked
+		kBegin,     // it is this player's turn to send
+		kNoAnswer,  // the question lapsed
+		kRefused,   // to the asker: nobody is asked now (another ask is open, or theirs came too soon)
+	};
+	inline constexpr std::uint8_t REPORT_WORDS_FROM_PLAYERS = 4;
+	inline constexpr std::uint8_t REPORT_WORDS = 8;
+
+	struct ReportAnswer
+	{
+		std::uint32_t ask = 0;       // 0 with kRefused alone
+		std::uint32_t playerId = 0;  // whose report it is about (from a player: ignored, the server names them)
+		ReportWord    word = ReportWord::kNo;
+		std::uint32_t size = 0;      // with kYes alone
+	};
+
+	struct ReportPiece
+	{
+		std::uint32_t             ask = 0;
+		std::uint32_t             playerId = 0;  // whose report (from a player: ignored, the server names them)
+		std::uint32_t             offset = 0;
 		std::vector<std::uint8_t> data;
 	};
 
@@ -3555,7 +4076,16 @@ namespace Protocol
 	class Writer
 	{
 	public:
-		explicit Writer(MessageType a_type) { U8(static_cast<std::uint8_t>(a_type)); }
+		explicit Writer(MessageType a_type)
+		{
+			const auto type = static_cast<std::uint16_t>(a_type);
+			if (type < LONG_TYPE) {
+				U8(static_cast<std::uint8_t>(type));
+			} else {
+				U8(LONG_TYPE);
+				U16(type);  // 255 itself is no type: no reader takes it
+			}
+		}
 
 		void U8(std::uint8_t a_value) { buffer.push_back(a_value); }
 		void U16(std::uint16_t a_value) { Raw(&a_value, sizeof(a_value)); }
@@ -3607,6 +4137,17 @@ namespace Protocol
 		explicit Reader(std::span<const std::uint8_t> a_data) :
 			data(a_data)
 		{}
+
+		// The type a packet begins with. After LONG_TYPE only one of FIRST_LONG_TYPE and up counts: a lower one has its own byte.
+		MessageType Type()
+		{
+			std::uint16_t type = U8();
+			if (type == LONG_TYPE) {
+				type = U16();
+				failed = failed || type < FIRST_LONG_TYPE;
+			}
+			return failed ? MessageType{} : static_cast<MessageType>(type);
+		}
 
 		std::uint8_t  U8() { return Read<std::uint8_t>(); }
 		std::uint16_t U16() { return Read<std::uint16_t>(); }
@@ -3679,12 +4220,12 @@ namespace Protocol
 		bool                          failed = false;
 	};
 
+	// The type of a packet, or none if it doesn't begin with one. Whoever asks turns away a type they don't know.
 	inline std::optional<MessageType> PeekType(std::span<const std::uint8_t> a_data)
 	{
-		if (a_data.empty()) {
-			return std::nullopt;
-		}
-		return static_cast<MessageType>(a_data[0]);
+		Reader     r{ a_data };
+		const auto type = r.Type();
+		return r.Ok() ? std::optional{ type } : std::nullopt;
 	}
 
 	// Each Encode returns a complete packet; each Decode expects one (including the type byte)
@@ -3705,6 +4246,13 @@ namespace Protocol
 		a_writer.U32(a_state.sentMs);
 		a_writer.U8(a_state.direction);
 		a_writer.U8(static_cast<std::uint8_t>(a_state.pitch));
+		a_writer.U32(a_state.platform);
+		if (a_state.platform != 0) {
+			a_writer.Str(a_state.platformNode, PlayerState::MAX_PLATFORM_NODE);
+			a_writer.F32(a_state.px);
+			a_writer.F32(a_state.py);
+			a_writer.F32(a_state.pz);
+		}
 	}
 
 	inline PlayerState ReadState(Reader& a_reader)
@@ -3723,6 +4271,13 @@ namespace Protocol
 		state.sentMs = a_reader.U32();
 		state.direction = a_reader.U8();
 		state.pitch = static_cast<std::int8_t>(a_reader.U8());
+		state.platform = a_reader.U32();
+		if (state.platform != 0) {
+			state.platformNode = a_reader.Str(PlayerState::MAX_PLATFORM_NODE);
+			state.px = a_reader.F32();
+			state.py = a_reader.F32();
+			state.pz = a_reader.F32();
+		}
 		return state;
 	}
 
@@ -3770,11 +4325,15 @@ namespace Protocol
 		w.U64(a_msg.identity);
 		// Where versions before 35 had their list (a byte's count of names of up to 80 bytes): empty, so a server of
 		// one of those still reads the hello whole and says the version differs. The list follows.
-		w.U8(0);
+		// (1 instead when a game version comes at the end, which no older server takes.)
+		w.U8(a_msg.gameVersion.empty() ? 0 : 1);
 		WritePlugins(w, a_msg.plugins);
 		w.Bytes(a_msg.proof);
+		if (!a_msg.gameVersion.empty()) {
+			w.Str(a_msg.gameVersion, VersionCheck::MAX_LENGTH);
+		}
 		if (a_msg.dllsSent) {
-			WritePlugins(w, a_msg.dlls);  // Fallout 4 Online
+			WritePlugins(w, a_msg.dlls);  // Fallout 4 Online: after the game version, as DecodeHello reads them
 		}
 		return w.Data();
 	}
@@ -3791,7 +4350,7 @@ namespace Protocol
 	{
 		Reader    r{ a_data };
 		Challenge msg;
-		r.U8();
+		r.Type();
 		msg.salt = r.Bytes(CHALLENGE_SALT_SIZE);
 		msg.nonce = r.Bytes(CHALLENGE_NONCE_SIZE);
 		if (!r.Ok() || !r.AtEnd() || msg.salt.size() != CHALLENGE_SALT_SIZE || msg.nonce.size() != CHALLENGE_NONCE_SIZE) {
@@ -3821,7 +4380,7 @@ namespace Protocol
 	{
 		Reader        r{ a_data };
 		PasswordProof msg;
-		r.U8();
+		r.Type();
 		msg.proof = r.Bytes(PROOF_SIZE);
 		if (!r.Ok() || !r.AtEnd() || msg.proof.size() != PROOF_SIZE) {
 			return std::nullopt;
@@ -3841,7 +4400,7 @@ namespace Protocol
 	inline std::optional<JoinWait> DecodeJoinWait(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
 		}
@@ -3854,7 +4413,7 @@ namespace Protocol
 	inline std::optional<Hello> DecodeHello(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Hello msg;
 		msg.modVersion.clear();
 		msg.magic = r.U32();
@@ -3879,11 +4438,18 @@ namespace Protocol
 		msg.world.sessionId = r.U64();
 		msg.world.containerFrom = r.U32();
 		msg.identity = r.U64();
-		if (r.U8() != 0) {
+		const auto more = r.U8();
+		if (more > 1) {
 			return std::nullopt;  // the old list's place, empty since version 35
 		}
 		auto plugins = ReadPlugins(r);
 		msg.proof = r.Bytes(PROOF_SIZE);
+		if (more == 1) {
+			msg.gameVersion = r.Str(VersionCheck::MAX_LENGTH);
+			if (msg.gameVersion.empty()) {
+				return std::nullopt;
+			}
+		}
 		if (!plugins || !r.Ok() || (!msg.proof.empty() && msg.proof.size() != PROOF_SIZE)) {
 			return std::nullopt;
 		}
@@ -3910,7 +4476,7 @@ namespace Protocol
 	inline std::optional<LoadOrder> DecodeLoadOrder(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		auto plugins = ReadPlugins(r);
 		auto ignored = plugins ? ReadPlugins(r, MAX_IGNORED_PLUGINS) : std::nullopt;
 		if (!plugins || !ignored || !r.Ok() || !r.AtEnd()) {
@@ -3929,7 +4495,7 @@ namespace Protocol
 	inline std::optional<PluginTable> DecodePluginTable(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		auto plugins = ReadPlugins(r);
 		if (!plugins || !r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
@@ -3945,12 +4511,15 @@ namespace Protocol
 	inline std::optional<LoadOrderRequest> DecodeLoadOrderRequest(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
 		}
 		return LoadOrderRequest{};
 	}
+
+	inline void         WriteRules(Writer& a_w, const SessionRules& a_rules);
+	inline SessionRules ReadRules(Reader& a_r);
 
 	inline std::vector<std::uint8_t> Encode(const HostCommand& a_msg)
 	{
@@ -3959,6 +4528,14 @@ namespace Protocol
 		w.U32(a_msg.playerId);
 		w.U64(a_msg.ban);
 		w.Str(a_msg.password, MAX_PASSWORD_LENGTH);
+		if (a_msg.action == HostAction::kSetRules) {
+			WriteRules(w, a_msg.rules.rules);
+			w.U8(a_msg.rules.friendlyFire ? 1 : 0);
+			w.U8(a_msg.rules.sharedRadio ? 1 : 0);
+			w.F32(a_msg.rules.groupVatsSpeed);
+			w.U8(a_msg.rules.maxPlayers);
+			w.U8(a_msg.rules.saveSession ? 1 : 0);
+		}
 		return w.Data();
 	}
 
@@ -3966,11 +4543,22 @@ namespace Protocol
 	{
 		Reader      r{ a_data };
 		HostCommand msg;
-		r.U8();
+		r.Type();
 		const auto action = r.U8();
 		msg.playerId = r.U32();
 		msg.ban = r.U64();
 		msg.password = r.Str(MAX_PASSWORD_LENGTH);
+		if (action == static_cast<std::uint8_t>(HostAction::kSetRules)) {
+			msg.rules.rules = ReadRules(r);
+			msg.rules.friendlyFire = r.U8() != 0;
+			msg.rules.sharedRadio = r.U8() != 0;
+			msg.rules.groupVatsSpeed = r.F32();
+			msg.rules.maxPlayers = r.U8();
+			msg.rules.saveSession = r.U8() != 0;
+			if (!std::isfinite(msg.rules.groupVatsSpeed) || msg.rules.maxPlayers == 0) {
+				return std::nullopt;
+			}
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsHostAction(action)) {
 			return std::nullopt;
 		}
@@ -3994,7 +4582,7 @@ namespace Protocol
 	inline std::optional<SetBuilders> DecodeSetBuilders(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		SetBuilders msg;
 		const auto  rule = r.U8();
 		const auto  count = r.U8();
@@ -4030,7 +4618,7 @@ namespace Protocol
 	inline std::optional<BuildRight> DecodeBuildRight(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		BuildRight msg;
 		msg.playerId = r.U32();
 		const auto mayBuild = r.U8();
@@ -4051,7 +4639,7 @@ namespace Protocol
 	inline std::optional<HostInfoRequest> DecodeHostInfoRequest(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
 		}
@@ -4068,7 +4656,7 @@ namespace Protocol
 	inline std::optional<Removed> DecodeRemoved(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		const auto reason = r.U8();
 		if (!r.Ok() || !r.AtEnd() || (reason != static_cast<std::uint8_t>(RemovedReason::kKicked) && reason != static_cast<std::uint8_t>(RemovedReason::kBanned))) {
 			return std::nullopt;
@@ -4105,7 +4693,7 @@ namespace Protocol
 	{
 		Reader   r{ a_data };
 		HostInfo msg;
-		r.U8();
+		r.Type();
 		const auto flags = r.U8();
 		const auto result = r.U8();
 		const auto action = r.U8();
@@ -4154,7 +4742,7 @@ namespace Protocol
 	inline std::optional<WorldRequest> DecodeWorldRequest(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		WorldRequest msg;
 		msg.sessionId = r.U64();
 		msg.containerFrom = r.U32();
@@ -4175,7 +4763,7 @@ namespace Protocol
 	inline std::optional<PlayerState> DecodePlayerState(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		auto state = ReadState(r);
 		if (!r.Ok() || !r.AtEnd() || !state.IsFinite()) {
 			return std::nullopt;
@@ -4206,6 +4794,7 @@ namespace Protocol
 		a_w.U8(rules.perPlayerLoot ? 1 : 0);  // 0.25.0
 		a_w.U8(rules.creatureKillMoves ? 1 : 0);  // 0.37.0
 		a_w.U8(static_cast<std::uint8_t>(rules.whoBuilds));  // 0.37.0
+		a_w.U8(rules.groupRestart ? 1 : 0);
 	}
 
 	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
@@ -4238,6 +4827,7 @@ namespace Protocol
 		rules.perPlayerLoot = a_r.U8() != 0;  // 0.25.0
 		rules.creatureKillMoves = a_r.U8() != 0;  // 0.37.0
 		rules.whoBuilds = static_cast<BuildRule>(a_r.U8());  // 0.37.0
+		rules.groupRestart = a_r.U8() != 0;
 		return rules.Clamped();
 	}
 
@@ -4256,7 +4846,7 @@ namespace Protocol
 	inline std::optional<Welcome> DecodeWelcome(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Welcome msg;
 		msg.playerId = r.U32();
 		msg.sessionId = r.U64();
@@ -4276,14 +4866,16 @@ namespace Protocol
 	{
 		Writer w{ MessageType::kSessionRules };
 		WriteRules(w, a_msg.rules);
+		w.U8(a_msg.friendlyFire ? 1 : 0);
 		return w.Data();
 	}
 
 	inline std::optional<SessionRulesChanged> DecodeSessionRules(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		SessionRulesChanged msg{ ReadRules(r) };
+		msg.friendlyFire = r.U8() != 0;
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
 		}
@@ -4427,7 +5019,7 @@ namespace Protocol
 	inline std::optional<Reject> DecodeReject(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Reject msg;
 		msg.reason = r.Str(MAX_REASON_LENGTH);
 		if (!r.Ok()) {
@@ -4448,7 +5040,7 @@ namespace Protocol
 	inline std::optional<PlayerJoined> DecodePlayerJoined(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PlayerJoined msg;
 		msg.playerId = r.U32();
 		msg.name = r.Str(MAX_NAME_LENGTH);
@@ -4469,7 +5061,7 @@ namespace Protocol
 	inline std::optional<PlayerLeft> DecodePlayerLeft(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PlayerLeft msg;
 		msg.playerId = r.U32();
 		if (!r.Ok()) {
@@ -4488,7 +5080,7 @@ namespace Protocol
 	inline std::optional<PlayerReloaded> DecodePlayerReloaded(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PlayerReloaded msg;
 		msg.playerId = r.U32();
 		if (!r.Ok()) {
@@ -4510,12 +5102,40 @@ namespace Protocol
 	inline std::optional<Loading> DecodeLoading(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Loading msg;
 		msg.playerId = r.U32();
 		msg.kind = r.U8();
 		msg.lastSequence = r.U32();
 		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportRide or kPlayerRide.
+	inline std::vector<std::uint8_t> Encode(const Ride& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(a_msg.seat));
+		w.U32(a_msg.vehicle);
+		w.U32(a_msg.quest);
+		w.U16(a_msg.alias);
+		return w.Data();
+	}
+
+	inline std::optional<Ride> DecodeRide(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		Ride msg;
+		msg.playerId = r.U32();
+		msg.seat = static_cast<RideSeat>(r.U8());
+		msg.vehicle = r.U32();
+		msg.quest = r.U32();
+		msg.alias = r.U16();
+		if (!r.Ok() || !r.AtEnd() || !msg.Valid()) {
 			return std::nullopt;
 		}
 		return msg;
@@ -4573,7 +5193,7 @@ namespace Protocol
 	inline std::optional<RadioState> DecodeRadioState(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		RadioState msg;
 		msg.playerId = r.U32();
 		msg.kind = r.U8();
@@ -4605,7 +5225,7 @@ namespace Protocol
 	inline std::optional<Rename> DecodeRename(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Rename msg;
 		msg.playerId = r.U32();
 		msg.name = r.Str(MAX_NAME_LENGTH);
@@ -4631,7 +5251,7 @@ namespace Protocol
 	inline std::optional<PlayerStates> DecodePlayerStates(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PlayerStates msg;
 		msg.serverTick = r.U32();
 		const auto count = r.U8();
@@ -4667,7 +5287,7 @@ namespace Protocol
 	inline std::optional<ActorDeath> DecodeActorDeath(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		ActorDeath msg;
 		msg.refId = r.U32();
 		msg.playerId = r.U32();
@@ -4706,7 +5326,7 @@ namespace Protocol
 	inline std::optional<Explosion> DecodeExplosion(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Explosion msg;
 		msg.playerId = r.U32();
 		msg.base = r.U32();
@@ -4733,6 +5353,8 @@ namespace Protocol
 			if (a_msg.want == BuiltWant::kPart) {
 				w.U32(a_msg.part);
 			}
+		} else {
+			w.U8(static_cast<std::uint8_t>(a_msg.floor));
 		}
 		return w.Data();
 	}
@@ -4742,7 +5364,7 @@ namespace Protocol
 	inline std::optional<Activation> DecodeActivation(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Activation msg;
 		msg.playerId = r.U32();
 		msg.refId = r.U32();
@@ -4764,9 +5386,11 @@ namespace Protocol
 			}
 			return msg;
 		}
-		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.refId)) {
+		const auto floor = r.U8();
+		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.refId) || floor > static_cast<std::uint8_t>(LiftFloor::kTop)) {
 			return std::nullopt;
 		}
+		msg.floor = static_cast<LiftFloor>(floor);
 		return msg;
 	}
 
@@ -4811,7 +5435,7 @@ namespace Protocol
 	inline std::optional<TrapState> DecodeTrapState(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		TrapState msg;
 		if (!detail::ReadTrap(r, msg) || !r.AtEnd()) {
 			return std::nullopt;
@@ -4836,7 +5460,7 @@ namespace Protocol
 	inline std::optional<TrapStates> DecodeTrapStates(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		TrapStates msg;
 		const auto live = r.U8();
 		const auto count = r.U16();
@@ -4887,7 +5511,7 @@ namespace Protocol
 	inline std::optional<ObjectHold> DecodeObjectHold(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		ObjectHold msg;
 		msg.playerId = r.U32();
 		msg.refId = r.U32();
@@ -4926,7 +5550,7 @@ namespace Protocol
 	inline std::optional<ObjectRest> DecodeObjectRest(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		ObjectRest msg;
 		msg.playerId = r.U32();
 		msg.refId = r.U32();
@@ -4974,7 +5598,7 @@ namespace Protocol
 	inline std::optional<Spawn> DecodeSpawn(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Spawn msg;
 		msg.playerId = r.U32();
 		msg.refId = r.U32();
@@ -5017,7 +5641,7 @@ namespace Protocol
 	inline std::optional<QuestAliasDeaths> DecodeQuestAliasDeaths(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		QuestAliasDeaths msg;
 		const auto       count = r.U16();
 		if (!r.Ok() || count > MAX_QUEST_ALIAS_DEATHS) {
@@ -5053,7 +5677,7 @@ namespace Protocol
 	inline std::optional<QuestAliasDeath> DecodeQuestAliasDeath(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		QuestAliasDeath msg;
 		msg.key.quest = r.U32();
 		msg.key.alias = r.U16();
@@ -5093,7 +5717,7 @@ namespace Protocol
 	inline std::optional<ActorHealth> DecodeActorHealth(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		const auto type = static_cast<MessageType>(r.U8());
+		const auto type = r.Type();
 		ActorHealth msg;
 		msg.refId = r.U32();
 		msg.health = r.F32();
@@ -5131,7 +5755,7 @@ namespace Protocol
 	inline std::optional<DamageAnswer> DecodeDamageAnswer(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		DamageAnswer msg;
 		msg.refId = r.U32();
 		msg.seq = r.U32();
@@ -5178,7 +5802,7 @@ namespace Protocol
 	inline std::optional<ContainerChange> DecodeContainerChange(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		ContainerChange msg;
 		ReadHolder(r, msg);
 		if (!r.Ok() || !r.AtEnd()) {
@@ -5215,7 +5839,7 @@ namespace Protocol
 	inline std::optional<IndexedContainerChange> DecodeIndexedContainerChange(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		IndexedContainerChange msg;
 		msg.index = r.U32();
 		msg.playerId = r.U32();
@@ -5244,7 +5868,7 @@ namespace Protocol
 	inline std::optional<StorageListing> DecodeStorageListing(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StorageListing msg;
 		msg.container = r.U32();
 		msg.asOf = r.U32();
@@ -5279,7 +5903,7 @@ namespace Protocol
 	inline std::optional<StorageView> DecodeStorageView(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StorageView msg;
 		msg.container = r.U32();
 		const auto open = r.U8();
@@ -5300,7 +5924,7 @@ namespace Protocol
 	inline std::optional<StorageRelease> DecodeStorageRelease(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StorageRelease msg;
 		msg.container = r.U32();
 		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.container)) {
@@ -5325,7 +5949,7 @@ namespace Protocol
 	inline std::optional<StorageOwners> DecodeStorageOwners(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StorageOwners msg;
 		const auto    count = r.U16();
 		if (!r.Ok() || count > MAX_STORAGE_OWNERS_PER_PACKET) {
@@ -5364,7 +5988,7 @@ namespace Protocol
 	inline std::optional<BenchLinks> DecodeBenchLinks(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		BenchLinks msg;
 		msg.bench = r.U32();
 		const auto count = r.U16();
@@ -5395,7 +6019,7 @@ namespace Protocol
 	inline std::optional<StorageCaughtUp> DecodeStorageCaughtUp(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StorageCaughtUp msg;
 		msg.asked = r.U32();
 		if (!r.Ok() || !r.AtEnd()) {
@@ -5428,7 +6052,7 @@ namespace Protocol
 	inline std::optional<StorageSettle> DecodeStorageSettle(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StorageSettle msg;
 		msg.asked = r.U32();
 		msg.next = r.U32();
@@ -5478,7 +6102,7 @@ namespace Protocol
 	inline std::optional<StorageReversals> DecodeStorageReversals(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StorageReversals msg;
 		const auto       count = r.U16();
 		if (!r.Ok() || count > MAX_STORAGE_REVERSALS_PER_PACKET) {
@@ -5512,7 +6136,7 @@ namespace Protocol
 	inline std::optional<StorageShort> DecodeStorageShort(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StorageShort msg;
 		msg.index = r.U32();
 		msg.missing = static_cast<std::int32_t>(r.U32());
@@ -5539,7 +6163,7 @@ namespace Protocol
 	inline std::optional<StorageRefusal> DecodeStorageRefusal(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StorageRefusal msg;
 		msg.container = r.U32();
 		if ((msg.container >> 24) == 0xFF) {
@@ -5580,7 +6204,7 @@ namespace Protocol
 	inline std::optional<RefPickedUp> DecodeRefPickedUp(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		RefPickedUp msg;
 		msg.refId = r.U32();
 		msg.playerId = r.U32();
@@ -5617,7 +6241,7 @@ namespace Protocol
 	inline std::optional<RefState> DecodeRefState(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		RefState msg;
 		msg.refId = r.U32();
 		msg.open = r.U8();
@@ -5665,7 +6289,7 @@ namespace Protocol
 	inline std::optional<Equipment> DecodeEquipment(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Equipment msg;
 		msg.playerId = r.U32();
 		const auto count = r.U8();
@@ -5782,7 +6406,7 @@ namespace Protocol
 	inline std::optional<WorkshopItem> DecodeWorkshopItem(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		WorkshopItem msg;
 		if (!detail::ReadWorkshopItem(r, msg) || !r.AtEnd()) {
 			return std::nullopt;
@@ -5810,7 +6434,7 @@ namespace Protocol
 		inline std::optional<std::vector<WorkshopItem>> DecodeWorkshopItems(std::span<const std::uint8_t> a_data, bool a_withWire, bool a_characters = false)
 		{
 			Reader     r{ a_data };
-			const auto type = static_cast<MessageType>(r.U8());
+			const auto type = r.Type();
 			const bool lost = a_characters || type == MessageType::kOwnWorkshopItems;  // what the server keeps: kLost may be there
 			const auto count = r.U8();
 			if (!r.Ok() || count > MAX_ACTORS_PER_PACKET) {
@@ -5883,7 +6507,7 @@ namespace Protocol
 	inline std::optional<PowerStates> DecodePowerStates(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PowerStates msg;
 		msg.playerId = r.U32();
 		const auto count = r.U8();
@@ -5923,7 +6547,7 @@ namespace Protocol
 	inline std::optional<BuiltStates> DecodeBuiltStates(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		BuiltStates msg;
 		msg.playerId = r.U32();
 		const auto count = r.U8();
@@ -5973,7 +6597,7 @@ namespace Protocol
 	inline std::optional<BuiltAnims> DecodeBuiltAnims(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		BuiltAnims msg;
 		msg.playerId = r.U32();
 		const auto count = r.U8();
@@ -6020,7 +6644,7 @@ namespace Protocol
 	inline std::optional<MachineMoves> DecodeMachineMoves(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		const auto count = r.U8();
 		if (!r.Ok() || count == 0 || count > MAX_MACHINE_MOVES) {
 			return std::nullopt;
@@ -6063,7 +6687,7 @@ namespace Protocol
 	inline std::optional<BuiltContents> DecodeBuiltContents(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		BuiltContents msg;
 		msg.builder = r.U32();
 		msg.refId = r.U32();
@@ -6114,7 +6738,7 @@ namespace Protocol
 	inline std::optional<PieceDamages> DecodePieceDamages(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PieceDamages msg;
 		msg.playerId = r.U32();
 		const auto count = r.U8();
@@ -6174,7 +6798,7 @@ namespace Protocol
 	inline std::optional<ResourceStates> DecodeResourceStates(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		ResourceStates msg;
 		msg.playerId = r.U32();
 		const auto count = r.U8();
@@ -6222,6 +6846,17 @@ namespace Protocol
 		if (a_msg.seq == 0 || a_msg.workshop == 0 || !WorkshopRequestOp::IsKnown(a_msg.op)) {
 			return false;
 		}
+		// Whose piece an end is: only an edit's target and a wire's ends have a builder, and only a piece made at run time.
+		const bool wire = a_msg.op == WorkshopRequestOp::kWire;
+		if (a_msg.builder != 0 && !(wire && (a_msg.wireFrom >> 24) == 0xFF) && !(WorkshopRequestOp::IsEdit(a_msg.op) && (a_msg.target >> 24) == 0xFF)) {
+			return false;
+		}
+		if (a_msg.toBuilder != 0 && !(wire && (a_msg.wireTo >> 24) == 0xFF)) {
+			return false;
+		}
+		if (!std::ranges::all_of(a_msg.askedAt, [](float a_v) { return std::isfinite(a_v); })) {
+			return false;
+		}
 		if (WorkshopRequestOp::IsTransfer(a_msg.op)) {
 			return IsActorRef(a_msg.settler) && a_msg.target != 0 && (a_msg.target >> 24) != 0xFF && a_msg.target != a_msg.workshop && a_msg.base == 0 && a_msg.wireFrom == 0 &&
 			       a_msg.wireTo == 0;
@@ -6246,11 +6881,11 @@ namespace Protocol
 			}
 			return true;
 		}
-		if (a_msg.target != 0) {
-			return false;
+		if (wire) {
+			return a_msg.target == 0 && a_msg.wireFrom != 0 && a_msg.wireTo != 0 && (a_msg.wireFrom != a_msg.wireTo || a_msg.builder != a_msg.toBuilder) && a_msg.base == 0;
 		}
-		if (a_msg.op == WorkshopRequestOp::kWire) {
-			return a_msg.wireFrom != 0 && a_msg.wireTo != 0 && a_msg.wireFrom != a_msg.wireTo && a_msg.base == 0;
+		if (a_msg.target != 0 && (a_msg.target >> 24) != 0xFF) {
+			return false;  // a build: the friend's own piece, made at run time
 		}
 		if (a_msg.base == 0 || (a_msg.base >> 24) == 0xFF || a_msg.wireFrom != 0 || a_msg.wireTo != 0) {
 			return false;
@@ -6283,13 +6918,20 @@ namespace Protocol
 		w.U32(a_msg.wireTo);
 		w.U32(a_msg.target);
 		w.U32(a_msg.settler);
+		w.U32(a_msg.builder);
+		w.U32(a_msg.toBuilder);
+		w.U32(a_msg.askedCell);
+		w.U32(a_msg.askedWorldspace);
+		for (const float v : a_msg.askedAt) {
+			w.F32(v);
+		}
 		return w.Data();
 	}
 
 	inline std::optional<WorkshopRequest> DecodeWorkshopRequest(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		WorkshopRequest msg;
 		msg.playerId = r.U32();
 		msg.seq = r.U32();
@@ -6307,9 +6949,185 @@ namespace Protocol
 		msg.wireTo = r.U32();
 		msg.target = r.U32();
 		msg.settler = r.U32();
+		msg.builder = r.U32();
+		msg.toBuilder = r.U32();
+		msg.askedCell = r.U32();
+		msg.askedWorldspace = r.U32();
+		for (float& v : msg.askedAt) {
+			v = r.F32();
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsValid(msg)) {
 			return std::nullopt;
 		}
+		return msg;
+	}
+
+	// At most MAX_WAITING_PIECES_PER_PACKET (any more are left off: the server splits them).
+	inline std::vector<std::uint8_t> Encode(const WaitingPieces& a_msg)
+	{
+		Writer     w{ MessageType::kWaitingPieces };
+		const auto count = (std::min)(a_msg.pieces.size(), MAX_WAITING_PIECES_PER_PACKET);
+		w.U32(a_msg.hostId);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& piece = a_msg.pieces[i];
+			w.U32(piece.refId);
+			w.U8(std::to_underlying(piece.state));
+			w.U32(piece.workshop);
+			w.U32(piece.base);
+			for (const float v : piece.position) {
+				w.F32(v);
+			}
+			for (const float v : piece.rotation) {
+				w.F32(v);
+			}
+			w.U32(piece.made);
+		}
+		return w.Data();
+	}
+
+	// None if a piece is none made at run time, stands nowhere, or says the host's game made it without its piece.
+	inline std::optional<WaitingPieces> DecodeWaitingPieces(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		WaitingPieces msg;
+		msg.hostId = r.U32();
+		const std::size_t count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_WAITING_PIECES_PER_PACKET) {
+			return std::nullopt;
+		}
+		msg.pieces.resize(count);
+		for (auto& piece : msg.pieces) {
+			piece.refId = r.U32();
+			const auto state = r.U8();
+			piece.state = static_cast<WaitingPiece::State>(state);
+			piece.workshop = r.U32();
+			piece.base = r.U32();
+			for (float& v : piece.position) {
+				v = r.F32();
+			}
+			for (float& v : piece.rotation) {
+				v = r.F32();
+			}
+			piece.made = r.U32();
+			if (!r.Ok() || (piece.refId >> 24) != 0xFF || state > std::to_underlying(WaitingPiece::LAST_STATE) || piece.workshop == 0 || piece.base == 0 ||
+				(piece.state == WaitingPiece::State::kMade) != (piece.made != 0 && msg.hostId != 0) ||
+				!std::ranges::all_of(piece.position, [](float a_v) { return InWorld(a_v); }) || !std::ranges::all_of(piece.rotation, [](float a_v) { return std::isfinite(a_v); })) {
+				return std::nullopt;
+			}
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// The server's session file since its layout 58 (SessionFile::WAITING_BUILDS): a request that waits, as the host's game is
+	// asked it, with what the server knows of it besides.
+	struct KeptWaiting
+	{
+		WorkshopRequest request;
+		WorkshopRequest original;         // as the friend asked it
+		std::uint64_t   character = 0;    // whose world a build's own piece is in
+		std::uint64_t   fromCharacter = 0;  // ...the piece the target or wireFrom names, and wireTo
+		std::uint64_t   toCharacter = 0;
+		std::uint32_t   fromPlayer = 0;   // whose those are (0: the host's)
+		std::uint32_t   toPlayer = 0;
+		std::uint8_t    flags = 0;        // kMayHaveRun, kGone
+
+		static constexpr std::uint8_t kMayHaveRun = 1 << 0;
+		static constexpr std::uint8_t kGone = 1 << 1;
+
+		bool operator==(const KeptWaiting&) const = default;
+	};
+
+	// ...and a build done or scrapped that its builder hasn't been told of: a WaitingPieces of that one piece, with whose it is.
+	struct KeptOwed
+	{
+		std::uint32_t player = 0;
+		std::uint64_t character = 0;
+		WaitingPiece  piece;
+
+		bool operator==(const KeptOwed&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> EncodeKeptWaiting(const KeptWaiting& a_msg)
+	{
+		Writer     w{ MessageType::kWorkshopRequest };
+		const auto request = Encode(a_msg.request, MessageType::kWorkshopRequest);
+		const auto original = Encode(a_msg.original, MessageType::kWorkshopRequest);
+		for (const auto* packet : { &request, &original }) {
+			w.U8(static_cast<std::uint8_t>(packet->size()));
+			for (const auto byte : *packet) {
+				w.U8(byte);
+			}
+		}
+		w.U64(a_msg.character);
+		w.U64(a_msg.fromCharacter);
+		w.U64(a_msg.toCharacter);
+		w.U32(a_msg.fromPlayer);
+		w.U32(a_msg.toPlayer);
+		w.U8(a_msg.flags);
+		return w.Data();
+	}
+
+	inline std::optional<KeptWaiting> DecodeKeptWaiting(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		KeptWaiting msg;
+		for (auto* request : { &msg.request, &msg.original }) {
+			std::vector<std::uint8_t> packet(r.U8());
+			for (auto& byte : packet) {
+				byte = r.U8();
+			}
+			const auto decoded = r.Ok() && !packet.empty() ? DecodeWorkshopRequest(packet) : std::nullopt;
+			if (!decoded) {
+				return std::nullopt;
+			}
+			*request = *decoded;
+		}
+		msg.character = r.U64();
+		msg.fromCharacter = r.U64();
+		msg.toCharacter = r.U64();
+		msg.fromPlayer = r.U32();
+		msg.toPlayer = r.U32();
+		msg.flags = r.U8();
+		if (!r.Ok() || !r.AtEnd() || msg.request.seq < WAITING_SEQ || msg.original.seq >= WAITING_SEQ || msg.request.op != msg.original.op || msg.request.op > WorkshopRequestOp::kRepair ||
+			msg.request.playerId == 0 || msg.flags > (KeptWaiting::kMayHaveRun | KeptWaiting::kGone)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> EncodeKeptOwed(const KeptOwed& a_msg)
+	{
+		Writer w{ MessageType::kWaitingPieces };
+		w.U32(a_msg.player);
+		w.U64(a_msg.character);
+		for (const auto byte : Encode(WaitingPieces{ 1, { a_msg.piece } })) {
+			w.U8(byte);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<KeptOwed> DecodeKeptOwed(std::span<const std::uint8_t> a_data)
+	{
+		constexpr std::size_t HEAD = 1 + sizeof(std::uint32_t) + sizeof(std::uint64_t);
+		if (a_data.size() <= HEAD) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.Type();
+		KeptOwed msg;
+		msg.player = r.U32();
+		msg.character = r.U64();
+		const auto word = DecodeWaitingPieces(a_data.subspan(HEAD));
+		if (!word || word->pieces.size() != 1 || word->pieces[0].state == WaitingPiece::State::kWaits || msg.player == 0) {
+			return std::nullopt;
+		}
+		msg.piece = word->pieces[0];
 		return msg;
 	}
 
@@ -6329,7 +7147,7 @@ namespace Protocol
 	inline std::optional<WorkshopAnswer> DecodeWorkshopAnswer(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		WorkshopAnswer msg;
 		msg.seq = r.U32();
 		msg.playerId = r.U32();
@@ -6398,7 +7216,7 @@ namespace Protocol
 	inline std::optional<TerminalChoice> DecodeTerminalChoice(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		TerminalChoice msg;
 		msg.playerId = r.U32();
 		msg.row = r.U8();
@@ -6437,7 +7255,7 @@ namespace Protocol
 	inline std::optional<Destructions> DecodeDestructions(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		const bool report = static_cast<MessageType>(r.U8()) == MessageType::kReportDestruction;
+		const bool report = r.Type() == MessageType::kReportDestruction;
 		Destructions msg;
 		msg.playerId = r.U32();
 		const auto count = r.U8();
@@ -6568,7 +7386,7 @@ namespace Protocol
 	inline std::optional<Face> DecodeFace(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Face msg;
 		msg.playerId = r.U32();
 		msg.female = r.U8() != 0;
@@ -6702,6 +7520,33 @@ namespace Protocol
 		return msg;
 	}
 
+	// kReportNpcName or kNpcName.
+	inline std::vector<std::uint8_t> Encode(const NpcName& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.refId);
+		w.U8(a_msg.changed ? 1 : 0);
+		w.Str(a_msg.name, MAX_NPC_NAME_LENGTH);
+		return w.Data();
+	}
+
+	inline std::optional<NpcName> DecodeNpcName(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		NpcName msg;
+		msg.playerId = r.U32();
+		msg.refId = r.U32();
+		const auto changed = r.U8();
+		msg.name = r.Str(MAX_NPC_NAME_LENGTH);
+		if (!r.Ok() || !r.AtEnd() || changed > 1 || !IsActorRef(msg.refId)) {
+			return std::nullopt;
+		}
+		msg.changed = changed != 0;
+		return msg;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const NpcEquipment& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
@@ -6777,7 +7622,7 @@ namespace Protocol
 	inline std::optional<NpcEquipment> DecodeNpcEquipment(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		NpcEquipment msg;
 		msg.playerId = r.U32();
 		msg.refId = r.U32();
@@ -6902,7 +7747,7 @@ namespace Protocol
 	inline std::optional<NpcIdentity> DecodeNpcIdentity(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		NpcIdentity msg;
 		msg.playerId = r.U32();
 		msg.refId = r.U32();
@@ -6960,7 +7805,7 @@ namespace Protocol
 	inline std::optional<std::vector<NpcIdentity>> DecodeNpcIdentities(std::span<const std::uint8_t> a_data)
 	{
 		Reader     r{ a_data };
-		r.U8();
+		r.Type();
 		const auto count = r.U8();
 		if (!r.Ok() || count > MAX_IDENTITIES_PER_PACKET) {
 			return std::nullopt;
@@ -6969,7 +7814,7 @@ namespace Protocol
 		out.reserve(count);
 		for (std::uint8_t i = 0; i < count; ++i) {
 			const auto packet = r.Bytes(0xFFFF);
-			if (!r.Ok() || packet.empty() || packet[0] != static_cast<std::uint8_t>(MessageType::kNpcIdentity)) {
+			if (!r.Ok() || PeekType(packet) != MessageType::kNpcIdentity) {
 				return std::nullopt;
 			}
 			auto identity = DecodeNpcIdentity(packet);
@@ -7008,7 +7853,7 @@ namespace Protocol
 	inline std::optional<SessionWorld> DecodeSessionWorld(std::span<const std::uint8_t> a_data)
 	{
 		Reader       r{ a_data };
-		r.U8();
+		r.Type();
 		SessionWorld msg;
 		msg.level = r.U16();
 		msg.legendaryMult = r.U16();
@@ -7046,7 +7891,7 @@ namespace Protocol
 	std::optional<std::vector<T>> DecodeList(std::span<const std::uint8_t> a_data, ReadFn a_read)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		const auto count = r.U8();
 		if (count > MAX_ACTORS_PER_PACKET) {
 			return std::nullopt;
@@ -7175,7 +8020,7 @@ namespace Protocol
 	inline std::optional<CompanionReport> DecodeCompanionReport(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		CompanionReport msg;
 		msg.refId = r.U32();
 		const auto recruited = r.U8();
@@ -7211,7 +8056,7 @@ namespace Protocol
 	{
 		Reader       r{ a_data };
 		PartyMembers msg;
-		r.U8();
+		r.Type();
 		const auto count = r.U8();
 		if (count > MAX_PARTY_MEMBERS) {
 			return std::nullopt;
@@ -7251,7 +8096,7 @@ namespace Protocol
 	{
 		Reader        r{ a_data };
 		ApprovedLooks msg;
-		r.U8();
+		r.Type();
 		const auto count = r.U8();
 		if (count > MAX_APPROVED_LOOKS) {
 			return std::nullopt;
@@ -7277,7 +8122,7 @@ namespace Protocol
 	inline std::optional<CompanionOwner> DecodeCompanionOwner(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		CompanionOwner msg;
 		msg.refId = r.U32();
 		msg.playerId = r.U32();
@@ -7346,7 +8191,7 @@ namespace Protocol
 	inline std::optional<SettlementAttack> DecodeSettlementAttack(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		SettlementAttack msg;
 		msg.workshop = r.U32();
 		msg.quest = r.U32();
@@ -7381,7 +8226,7 @@ namespace Protocol
 	inline std::optional<SettlementOwner> DecodeSettlementOwner(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		SettlementOwner msg;
 		msg.workshop = r.U32();
 		const auto owned = r.U8();
@@ -7463,7 +8308,7 @@ namespace Protocol
 	inline std::optional<BenchNumbers> DecodeBenchNumbers(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		const auto count = r.U8();
 		if (!r.Ok() || count > MAX_BENCH_NUMBERS) {
 			return std::nullopt;
@@ -7533,7 +8378,7 @@ namespace Protocol
 	inline std::optional<BenchSettlers> DecodeBenchSettlers(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		BenchSettlers msg;
 		msg.bench = r.U32();
 		const auto count = r.U16();
@@ -7587,7 +8432,7 @@ namespace Protocol
 	inline std::optional<HostSettlements> DecodeHostSettlements(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		HostSettlements msg;
 		msg.localLeader = r.U8();
 		const auto count = r.U16();
@@ -7670,7 +8515,7 @@ namespace Protocol
 	inline std::optional<TimeScale> DecodeTimeScale(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		TimeScale msg;
 		msg.playerId = r.U32();
 		msg.flags = r.U8();
@@ -7700,7 +8545,7 @@ namespace Protocol
 	inline std::optional<TimeScales> DecodeTimeScales(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		TimeScales msg;
 		msg.groupSpeed = r.F32();
 		const auto count = r.U8();
@@ -7794,7 +8639,7 @@ namespace Protocol
 	inline std::optional<QuestReward> DecodeQuestReward(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		const auto type = static_cast<MessageType>(r.U8());
+		const auto type = r.Type();
 		QuestReward msg;
 		msg.id = r.U32();
 		msg.playerId = r.U32();
@@ -7848,6 +8693,7 @@ namespace Protocol
 			w.U8(a.gait);
 			w.U8(a.gaitRate);
 			w.U8(static_cast<std::uint8_t>(a.aimPitch));
+			w.U8(static_cast<std::uint8_t>(a.aimTurn));
 			w.U32(a.sentMs);
 			w.U8(a.life);
 		});
@@ -7871,6 +8717,7 @@ namespace Protocol
 			a.gait = r.U8();
 			a.gaitRate = r.U8();
 			a.aimPitch = static_cast<std::int8_t>(r.U8());
+			a.aimTurn = static_cast<std::int8_t>(r.U8());
 			a.sentMs = r.U32();
 			a.life = r.U8() == ActorLife::kDown ? ActorLife::kDown : ActorLife::kUp;
 			return a;
@@ -7901,7 +8748,7 @@ namespace Protocol
 	inline std::optional<PlayerHit> DecodePlayerHit(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PlayerHit msg;
 		msg.playerId = r.U32();
 		msg.damage = r.F32();
@@ -7944,7 +8791,7 @@ namespace Protocol
 	inline std::optional<Shot> DecodeShot(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Shot msg;
 		msg.playerId = r.U32();
 		msg.refId = r.U32();
@@ -7980,7 +8827,7 @@ namespace Protocol
 	inline std::optional<KillMove> DecodeKillMove(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		KillMove msg;
 		msg.playerId = r.U32();
 		msg.attacker = r.U32();
@@ -8027,7 +8874,7 @@ namespace Protocol
 	inline std::optional<PlayerVitals> DecodePlayerVitals(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PlayerVitals msg;
 		msg.playerId = r.U32();
 		msg.health = r.F32();
@@ -8041,7 +8888,7 @@ namespace Protocol
 	inline std::optional<PlayerGrab> DecodePlayerGrab(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PlayerGrab msg;
 		msg.playerId = r.U32();
 		msg.attacker = r.U32();
@@ -8110,7 +8957,7 @@ namespace Protocol
 	inline std::optional<PlayerStatus> DecodePlayerStatus(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PlayerStatus msg;
 		msg.playerId = r.U32();
 		msg.location = r.U32();
@@ -8191,7 +9038,7 @@ namespace Protocol
 		inline std::optional<WorldTime> DecodeWorldTime(std::span<const std::uint8_t> a_data, bool a_change)
 		{
 			Reader r{ a_data };
-			r.U8();
+			r.Type();
 			WorldTime msg;
 			msg.playerId = r.U32();
 			msg.gameHour = r.F32();
@@ -8252,22 +9099,234 @@ namespace Protocol
 		return w.Data();
 	}
 
+	inline std::vector<std::uint8_t> Encode(const BossShield& a_msg)
+	{
+		Writer w{ MessageType::kBossShield };
+		w.U32(a_msg.refId);
+		w.F32(a_msg.value);
+		return w.Data();
+	}
+
+	// None for a reference of no plugin file or a value that is no number from 0 to 1.
+	inline std::optional<BossShield> DecodeBossShield(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		BossShield msg;
+		msg.refId = r.U32();
+		msg.value = r.F32();
+		return r.Ok() && r.AtEnd() && IsShareableRef(msg.refId) && msg.value >= 0.0f && msg.value <= 1.0f ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Sneak& a_msg)
+	{
+		Writer w{ MessageType::kSneak };
+		w.U8(a_msg.kind);
+		w.U32(a_msg.playerId);
+		if (a_msg.kind == Sneak::kSelf) {
+			const auto& s = a_msg.self;
+			for (const auto v : { s.agility, s.sneak, s.noise, s.weight, s.light, s.lightTimes, s.lightPlus, s.moving, s.unseen }) {
+				w.F32(v);
+			}
+			w.U8(static_cast<std::uint8_t>((s.lightFoot ? 1 : 0) | (s.moves ? 2 : 0) | (s.runs ? 4 : 0)));
+			return w.Data();
+		}
+		const auto count = (std::min)(a_msg.npcs.size(), MAX_SNEAK_SEEN);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.npcs[i].refId);
+			const auto level = a_msg.npcs[i].level;
+			w.U8(level == SNEAK_ASIDE ? std::uint8_t{ 0xFF } : static_cast<std::uint8_t>(std::clamp<int>(level, -MAX_SNEAK_LEVEL, MAX_SNEAK_LEVEL) + MAX_SNEAK_LEVEL));
+		}
+		return w.Data();
+	}
+
+	// None for a kind or a flag it doesn't know, a number that is none or past MOST, more than MAX_SNEAK_SEEN NPCs, one of no id, a level
+	// past MAX_SNEAK_LEVEL, or a byte too many or few. A list of none reads: the form translation may leave every NPC out.
+	inline std::optional<Sneak> DecodeSneak(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		Sneak msg;
+		msg.kind = r.U8();
+		msg.playerId = r.U32();
+		if (msg.kind == Sneak::kSelf) {
+			auto& s = msg.self;
+			for (const auto v : { &s.agility, &s.sneak, &s.noise, &s.weight, &s.light, &s.lightTimes, &s.lightPlus, &s.moving, &s.unseen }) {
+				*v = r.F32();
+				if (!(*v >= -SneakSelf::MOST && *v <= SneakSelf::MOST)) {
+					return std::nullopt;
+				}
+			}
+			const auto flags = r.U8();
+			s.lightFoot = (flags & 1) != 0;
+			s.moves = (flags & 2) != 0;
+			s.runs = (flags & 4) != 0;
+			return r.Ok() && r.AtEnd() && flags <= 7 ? std::optional{ msg } : std::nullopt;
+		}
+		const auto count = r.U8();
+		if (!r.Ok() || msg.kind != Sneak::kSeen || count > MAX_SNEAK_SEEN) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			const auto ref = r.U32();
+			const auto byte = r.U8();
+			const int  level = byte == 0xFF ? 0 : byte - MAX_SNEAK_LEVEL;
+			if (!r.Ok() || ref == 0 || level > MAX_SNEAK_LEVEL) {
+				return std::nullopt;
+			}
+			msg.npcs.push_back({ ref, byte == 0xFF ? SNEAK_ASIDE : static_cast<std::int8_t>(level) });
+		}
+		return r.AtEnd() ? std::optional{ msg } : std::nullopt;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const PingWord& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
 		w.U32(a_msg.playerId);
 		w.U8(a_msg.word);
+		w.U32(a_msg.about);
 		return w.Data();
 	}
 
 	inline std::optional<PingWord> DecodePingWord(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		PingWord msg;
 		msg.playerId = r.U32();
 		msg.word = r.U8();
+		msg.about = r.U32();
 		return r.Ok() && r.AtEnd() ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const GroupDown& a_msg)
+	{
+		Writer w{ MessageType::kGroupDown };
+		w.U8(a_msg.kind);
+		w.U32(a_msg.number);
+		w.U32(a_msg.cell);
+		w.U32(a_msg.worldspace);
+		w.U8(static_cast<std::uint8_t>((a_msg.spot ? 1 : 0) | (a_msg.shut ? 2 : 0)));
+		for (const auto v : { a_msg.lies.x, a_msg.lies.y, a_msg.lies.z, a_msg.at.x, a_msg.at.y, a_msg.at.z, a_msg.heading }) {
+			w.F32(v);
+		}
+		return w.Data();
+	}
+
+	// None for a kind or a flag there isn't, or a place no world has.
+	inline std::optional<GroupDown> DecodeGroupDown(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		GroupDown msg;
+		msg.kind = r.U8();
+		msg.number = r.U32();
+		msg.cell = r.U32();
+		msg.worldspace = r.U32();
+		const auto flags = r.U8();
+		msg.spot = (flags & 1) != 0;
+		msg.shut = (flags & 2) != 0;
+		for (auto* v : { &msg.lies.x, &msg.lies.y, &msg.lies.z, &msg.at.x, &msg.at.y, &msg.at.z, &msg.heading }) {
+			*v = r.F32();
+		}
+		if (!r.Ok() || !r.AtEnd() || msg.kind > GroupDown::kStart || flags > 3 || !msg.IsFinite()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Together& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U8(static_cast<std::uint8_t>(a_msg.word));
+		w.U8(static_cast<std::uint8_t>(a_msg.kind));
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.number);
+		w.U32(a_msg.ask);
+		return w.Data();
+	}
+
+	// None for a word or a kind there isn't.
+	inline std::optional<Together> DecodeTogether(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		Together   msg;
+		const auto word = r.U8();
+		const auto kind = r.U8();
+		msg.playerId = r.U32();
+		msg.number = r.U32();
+		msg.ask = r.U32();
+		if (!r.AtEnd() || word < static_cast<std::uint8_t>(TogetherWord::kAsk) || word > static_cast<std::uint8_t>(TogetherWord::kCant) || kind > static_cast<std::uint8_t>(TogetherKind::kHands)) {
+			return std::nullopt;
+		}
+		msg.word = static_cast<TogetherWord>(word);
+		msg.kind = static_cast<TogetherKind>(kind);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Chat& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.LongStr(a_msg.text, MAX_CHAT_LENGTH);
+		return w.Data();
+	}
+
+	inline std::optional<Chat> DecodeChat(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		Chat msg;
+		msg.playerId = r.U32();
+		msg.text = r.LongStr(MAX_CHAT_LENGTH);
+		return r.Ok() && r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Placing& a_msg)
+	{
+		Writer w{ MessageType::kPlacing };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.sequence);
+		w.U32(a_msg.base);
+		if (a_msg.base == 0) {
+			return w.Data();
+		}
+		w.U32(a_msg.cell);
+		w.U32(a_msg.worldspace);
+		for (const auto* values : { &a_msg.position, &a_msg.rotation }) {
+			for (const auto v : *values) {
+				w.F32(v);
+			}
+		}
+		w.F32(a_msg.scale);
+		w.U8(a_msg.canPlace ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<Placing> DecodePlacing(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		Placing msg;
+		msg.playerId = r.U32();
+		msg.sequence = r.U32();
+		msg.base = r.U32();
+		if (msg.base == 0) {
+			return r.Ok() && r.AtEnd() ? std::optional{ msg } : std::nullopt;
+		}
+		msg.cell = r.U32();
+		msg.worldspace = r.U32();
+		for (auto* values : { &msg.position, &msg.rotation }) {
+			for (auto& v : *values) {
+				v = r.F32();
+			}
+		}
+		msg.scale = r.F32();
+		const auto canPlace = r.U8();
+		msg.canPlace = canPlace == 1;
+		return r.Ok() && r.AtEnd() && canPlace <= 1 && IsSanePlacing(msg) ? std::optional{ msg } : std::nullopt;
 	}
 
 	// Whether a ping's target fits its kind: a spot names nothing; an NPC or an item names, if anything, a base form and
@@ -8290,7 +9349,7 @@ namespace Protocol
 	inline std::optional<Ping> DecodePing(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Ping msg;
 		msg.playerId = r.U32();
 		msg.cell = r.U32();
@@ -8336,7 +9395,7 @@ namespace Protocol
 	{
 		Reader      r{ a_data };
 		DailyReward msg;
-		r.U8();
+		r.Type();
 		msg.caps = r.U32();
 		msg.streak = r.U16();
 		if (!r.Ok() || !r.AtEnd() || msg.caps == 0 || msg.caps > MAX_DAILY_REWARD) {
@@ -8356,7 +9415,7 @@ namespace Protocol
 	{
 		Reader      r{ a_data };
 		StarterPack msg;
-		r.U8();
+		r.Type();
 		msg.pack = r.U16();
 		if (!r.Ok() || !r.AtEnd() || msg.pack > MAX_STARTER_PACK) {
 			return std::nullopt;
@@ -8376,7 +9435,7 @@ namespace Protocol
 	{
 		Reader   r{ a_data };
 		ChatLine msg;
-		r.U8();
+		r.Type();
 		msg.playerId = r.U32();
 		msg.text = r.Str(MAX_CHAT_LENGTH);
 		if (!r.Ok() || !r.AtEnd()) {
@@ -8411,7 +9470,7 @@ namespace Protocol
 	{
 		Reader   r{ a_data };
 		TradeMsg msg;
-		r.U8();
+		r.Type();
 		const auto op = r.U8();
 		msg.tradeId = r.U32();
 		msg.otherId = r.U32();
@@ -8459,7 +9518,7 @@ namespace Protocol
 	inline std::optional<Line> DecodeLine(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Line msg;
 		msg.playerId = r.U32();
 		msg.speaker = r.U32();
@@ -8489,7 +9548,7 @@ namespace Protocol
 	inline std::optional<Heartbeat> DecodeHeartbeat(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Heartbeat msg;
 		msg.token = r.U32();
 		if (!r.Ok() || !r.AtEnd()) {
@@ -8509,7 +9568,7 @@ namespace Protocol
 	inline std::optional<XpGain> DecodeXpGain(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		XpGain msg;
 		msg.playerId = r.U32();
 		msg.xp = r.F32();
@@ -8535,7 +9594,7 @@ namespace Protocol
 	inline std::optional<MarkersFound> DecodeMarkers(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		MarkersFound msg;
 		msg.playerId = r.U32();
 		const auto count = r.U16();
@@ -8567,11 +9626,101 @@ namespace Protocol
 	inline std::optional<VoiceData> DecodeVoice(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		VoiceData msg;
 		msg.playerId = r.U32();
 		msg.data = r.Bytes(MAX_VOICE_BYTES);
 		if (!r.Ok() || !r.AtEnd() || msg.data.empty()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(ReportAsk)
+	{
+		return Writer{ MessageType::kAskReports }.Data();
+	}
+
+	inline std::optional<ReportAsk> DecodeReportAsk(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		return r.Ok() && r.AtEnd() ? std::optional{ ReportAsk{} } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ReportAsked& a_msg)
+	{
+		Writer w{ MessageType::kReportAsked };
+		w.U32(a_msg.ask);
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.asked ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<ReportAsked> DecodeReportAsked(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		ReportAsked msg;
+		msg.ask = r.U32();
+		msg.playerId = r.U32();
+		const auto asked = r.U8();
+		if (!r.Ok() || !r.AtEnd() || msg.ask == 0 || msg.playerId == 0 || asked > 1) {
+			return std::nullopt;
+		}
+		msg.asked = asked != 0;
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ReportAnswer& a_msg)
+	{
+		Writer w{ MessageType::kReportAnswer };
+		w.U32(a_msg.ask);
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(a_msg.word));
+		w.U32(a_msg.size);
+		return w.Data();
+	}
+
+	inline std::optional<ReportAnswer> DecodeReportAnswer(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		ReportAnswer msg;
+		msg.ask = r.U32();
+		msg.playerId = r.U32();
+		const auto word = r.U8();
+		msg.size = r.U32();
+		if (!r.Ok() || !r.AtEnd() || word >= REPORT_WORDS || msg.size > MAX_REPORT_BYTES) {
+			return std::nullopt;
+		}
+		msg.word = static_cast<ReportWord>(word);
+		if ((msg.word == ReportWord::kYes) != (msg.size != 0) || (msg.word == ReportWord::kRefused) != (msg.ask == 0)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ReportPiece& a_msg)
+	{
+		Writer w{ MessageType::kReportPiece };
+		w.U32(a_msg.ask);
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.offset);
+		w.Bytes(a_msg.data);
+		return w.Data();
+	}
+
+	inline std::optional<ReportPiece> DecodeReportPiece(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		ReportPiece msg;
+		msg.ask = r.U32();
+		msg.playerId = r.U32();
+		msg.offset = r.U32();
+		msg.data = r.Bytes(MAX_REPORT_PIECE);
+		if (!r.Ok() || !r.AtEnd() || msg.ask == 0 || msg.data.empty() || msg.offset > MAX_REPORT_BYTES - msg.data.size()) {
 			return std::nullopt;
 		}
 		return msg;
@@ -8587,7 +9736,7 @@ namespace Protocol
 	inline std::optional<Revive> DecodeRevive(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		Revive msg;
 		msg.playerId = r.U32();
 		if (!r.Ok() || !r.AtEnd()) {
@@ -8607,7 +9756,7 @@ namespace Protocol
 	inline std::optional<QuestDone> DecodeQuestDone(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		QuestDone msg;
 		msg.playerId = r.U32();
 		msg.quest = r.U32();
@@ -8623,8 +9772,8 @@ namespace Protocol
 	{
 		// a_holders false: as the session files from before gifts held a drop (SessionFile::GIFTS), with no holder.
 		// a_characters: as a session file since SessionFile::CHARACTERS holds it, with its owner's and taker's characters
-		// (never on the wire).
-		inline void WriteDrop(Writer& w, const DroppedItem& a_drop, bool a_holders = true, bool a_characters = false)
+		// (never on the wire). a_receivers: as one since SessionFile::TRADES holds it, with who it was given to as well.
+		inline void WriteDrop(Writer& w, const DroppedItem& a_drop, bool a_holders = true, bool a_characters = false, bool a_receivers = false)
 		{
 			w.U32(a_drop.dropId);
 			w.U32(a_drop.ownerId);
@@ -8656,6 +9805,9 @@ namespace Protocol
 			if (a_holders && a_characters) {
 				w.U64(a_drop.ownerCharacter);
 				w.U64(a_drop.takerCharacter);
+				if (a_receivers) {
+					w.U32(a_drop.receiverId);
+				}
 			}
 		}
 
@@ -8663,7 +9815,7 @@ namespace Protocol
 		// none), and one place: an interior or a worldspace, at a coordinate the world holds. A gift's holder is a plugin's
 		// reference with no builder, or a built holder (a runtime reference) with one, and a gift is one item (each item put in
 		// is given on its own).
-		inline std::optional<DroppedItem> ReadDrop(Reader& r, bool a_holders = true, bool a_characters = false)
+		inline std::optional<DroppedItem> ReadDrop(Reader& r, bool a_holders = true, bool a_characters = false, bool a_receivers = false)
 		{
 			DroppedItem drop;
 			drop.dropId = r.U32();
@@ -8701,6 +9853,12 @@ namespace Protocol
 			if (a_holders && a_characters) {
 				drop.ownerCharacter = r.U64();
 				drop.takerCharacter = r.U64();
+				if (a_receivers) {
+					drop.receiverId = r.U32();
+				}
+			}
+			if (drop.receiverId != 0 && (drop.holder != 0 || drop.receiverId == drop.ownerId)) {
+				return std::nullopt;  // given to a player, so in no container, and never to its giver
 			}
 			const bool healthOk = drop.health == -1.0f || (std::isfinite(drop.health) && drop.health >= 0.0f && drop.health <= 1.0f);
 			const bool holderOk = drop.holder == 0          ? drop.holderBuilder == 0 :
@@ -8725,12 +9883,33 @@ namespace Protocol
 	inline std::optional<DroppedItem> DecodeDroppedItem(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		auto drop = detail::ReadDrop(r);
 		if (!drop || !r.AtEnd()) {
 			return std::nullopt;
 		}
 		return drop;
+	}
+
+	// kReportTrade, kTrade
+	inline std::vector<std::uint8_t> Encode(const Trade& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.receiverId);
+		detail::WriteDrop(w, a_msg.item, false);
+		return w.Data();
+	}
+
+	inline std::optional<Trade> DecodeTrade(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		const auto receiver = r.U32();
+		auto       item = detail::ReadDrop(r, false);
+		if (!item || !r.AtEnd() || receiver == 0 || receiver == item->ownerId) {
+			return std::nullopt;
+		}
+		return Trade{ receiver, std::move(*item) };
 	}
 
 	// kReportRackWeapons, kRackWeapons: the player, a count, and each entry: its key, the weapon as a drop (no holder), its
@@ -8762,7 +9941,7 @@ namespace Protocol
 	inline std::optional<RackWeapons> DecodeRackWeapons(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		RackWeapons msg;
 		msg.playerId = r.U32();
 		const auto count = r.U8();
@@ -8806,7 +9985,7 @@ namespace Protocol
 	inline std::optional<ClaimDrop> DecodeClaimDrop(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		ClaimDrop msg;
 		msg.dropId = r.U32();
 		const auto op = r.U8();
@@ -8828,7 +10007,7 @@ namespace Protocol
 	inline std::optional<DropGone> DecodeDropGone(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		DropGone msg;
 		msg.dropId = r.U32();
 		msg.takerId = r.U32();
@@ -8859,7 +10038,7 @@ namespace Protocol
 	inline std::optional<DropRecord> DecodeDropRecord(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		DropRecord msg;
 		msg.sessionId = r.U64();
 		const auto made = r.U16();
@@ -8885,22 +10064,22 @@ namespace Protocol
 
 	namespace detail
 	{
-		inline std::vector<std::uint8_t> EncodeDropList(const DropList& a_msg, bool a_holders, bool a_characters = false)
+		inline std::vector<std::uint8_t> EncodeDropList(const DropList& a_msg, bool a_holders, bool a_characters = false, bool a_receivers = false)
 		{
 			Writer w{ MessageType::kDropList };
 			w.U8(a_msg.last ? 1 : 0);
 			const auto count = (std::min)(a_msg.drops.size(), MAX_DROPS_PER_PACKET);
 			w.U8(static_cast<std::uint8_t>(count));
 			for (std::size_t i = 0; i < count; ++i) {
-				detail::WriteDrop(w, a_msg.drops[i], a_holders, a_characters);
+				detail::WriteDrop(w, a_msg.drops[i], a_holders, a_characters, a_receivers);
 			}
 			return w.Data();
 		}
 
-		inline std::optional<DropList> DecodeDropList(std::span<const std::uint8_t> a_data, bool a_holders, bool a_characters = false)
+		inline std::optional<DropList> DecodeDropList(std::span<const std::uint8_t> a_data, bool a_holders, bool a_characters = false, bool a_receivers = false)
 		{
 			Reader r{ a_data };
-			r.U8();
+			r.Type();
 			DropList msg;
 			const auto last = r.U8();
 			const auto count = r.U8();
@@ -8909,7 +10088,7 @@ namespace Protocol
 			}
 			msg.last = last == 1;
 			for (std::uint8_t i = 0; i < count; ++i) {
-				auto drop = ReadDrop(r, a_holders, a_characters);
+				auto drop = ReadDrop(r, a_holders, a_characters, a_receivers);
 				if (!drop) {
 					return std::nullopt;
 				}
@@ -8949,6 +10128,17 @@ namespace Protocol
 	inline std::vector<std::uint8_t> EncodeWithCharacters(const DropList& a_msg)
 	{
 		return detail::EncodeDropList(a_msg, true, true);
+	}
+
+	// ... and since SessionFile::TRADES: with the player each was given to as well.
+	inline std::vector<std::uint8_t> EncodeWithReceivers(const DropList& a_msg)
+	{
+		return detail::EncodeDropList(a_msg, true, true, true);
+	}
+
+	inline std::optional<DropList> DecodeDropListWithReceivers(std::span<const std::uint8_t> a_data)
+	{
+		return detail::DecodeDropList(a_data, true, true, true);
 	}
 
 	inline std::optional<DropList> DecodeDropListWithCharacters(std::span<const std::uint8_t> a_data)
@@ -9003,7 +10193,7 @@ namespace Protocol
 	inline std::optional<QuestStage> DecodeQuestStage(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		QuestStage msg;
 		msg.quest = r.U32();
 		msg.stage = r.U16();
@@ -9039,7 +10229,7 @@ namespace Protocol
 	inline std::optional<RadiantStart> DecodeRadiantStart(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		RadiantStart msg;
 		msg.playerId = r.U32();
 		msg.quest = r.U32();
@@ -9091,7 +10281,7 @@ namespace Protocol
 	inline std::optional<RadiantStage> DecodeRadiantStage(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		RadiantStage msg;
 		msg.playerId = r.U32();
 		msg.quest = r.U32();
@@ -9196,7 +10386,7 @@ namespace Protocol
 	inline std::optional<WorldState> detail::DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		WorldState msg;
 		const auto readIds = [&](std::vector<std::uint32_t>& a_out) {
 			const auto count = r.U32();
@@ -9295,7 +10485,7 @@ namespace Protocol
 	inline std::optional<FrameBorrow> DecodeFrameBorrow(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		FrameBorrow msg;
 		msg.playerId = r.U32();
 		msg.spawnId = r.U32();
@@ -9381,7 +10571,7 @@ namespace Protocol
 	inline std::optional<FrameLending> DecodeFrameLending(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		FrameLending msg;
 		msg.ownerId = r.U32();
 		msg.borrowerId = r.U32();
@@ -9438,7 +10628,7 @@ namespace Protocol
 	inline std::optional<FrameReturn> DecodeFrameReturn(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		FrameReturn msg;
 		msg.borrowerId = r.U32();
 		msg.ownerId = r.U32();
@@ -9501,7 +10691,7 @@ namespace Protocol
 	inline std::optional<FrameKit> DecodeFrameKit(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		FrameKit msg;
 		msg.playerId = r.U32();
 		msg.spawnId = r.U32();

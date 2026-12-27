@@ -3,6 +3,7 @@
 #include "ModRules.h"
 #include "OnlineExtras.h"
 #include "Protocol.h"
+#include "SessionBack.h"
 #include "Transport.h"
 
 #include <array>
@@ -10,10 +11,12 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,6 +34,8 @@ public:
 	{
 		std::uint16_t port = 7779;
 		std::size_t   maxPlayers = 4;
+		std::size_t   seats = 0;  // connections are made for this many at least, so the host can raise maxPlayers as the session runs
+		[[nodiscard]] std::size_t Seats() const { return maxPlayers < seats ? seats : maxPlayers; }
 		std::string   password;  // empty = no password
 
 		// The only source addresses that may connect over UDP, as the setting is written (common/AddressAllowList.h: IPv4
@@ -149,6 +154,15 @@ public:
 		// Where the session's world is saved (and loaded from at start), so it survives the host
 		// quitting. Empty = not saved.
 		std::string sessionFile;
+		// Off: sessionFile is neither read nor written, until the host turns it on as the session runs (Protocol::LiveRules).
+		// Turned on, what the server holds is saved at once, and a session kept there from before is set aside first
+		// (SessionFile::SetEarlierAside). Turned off, the file stays as it was last saved.
+		bool saveSession = true;
+
+		// The session just went back with the host's save (common/SessionBack.h): the quest stages (quest, stage) it had and has no
+		// more. A friend whose game stayed up sends the stages of its last minute again as it is let back in; one of these from
+		// them in the first moments (UNDONE_FOR) is no news and must not push the quest forward again.
+		std::set<std::pair<std::uint32_t, std::uint32_t>> undoneStages;
 
 		// How often the session file is checked for changes to write. Tests shorten it.
 		std::chrono::milliseconds saveInterval{ 15000 };
@@ -259,6 +273,25 @@ public:
 	// the file is then never older than the host's save). Any thread.
 	void RequestSave() { saveRequested = true; }
 
+	// The host's game is saving: a copy of the session as it stands goes beside its file under the save's own key
+	// (common/SessionBack.h), written on the server thread once it has read the host's game's a_after-th kRequestHostInfo of its
+	// connection. Their game sends that one behind its last moves, so they are in the copy. Any thread.
+	struct CopyRequest
+	{
+		std::filesystem::path folder;
+		std::filesystem::path saves;  // the game's saves, whose copies stay
+		bool                  dev = false;
+		SessionBack::Info     info;   // its time is set as it is written
+		std::uint32_t         after = 0;
+	};
+	void KeepCopy(CopyRequest a_request)
+	{
+		std::lock_guard lock{ consoleMutex };
+		if (copyRequests.size() < 16) {
+			copyRequests.push_back(std::move(a_request));
+		}
+	}
+
 	// A line typed at the dedicated server's console (help, players, kick <n>, ban <n>, bans, unban <n|alias|all>,
 	// password [<text> | -], lock, unlock, allow <address | range | all>, disallow <n | address | range>, allowed): carried out
 	// on the server thread's next tick, the answer in the log. The console is the server's owner, as the host's own game is
@@ -349,6 +382,11 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(consoleLines, {});
 	}
+	std::vector<CopyRequest> TakeCopyRequests()
+	{
+		std::lock_guard lock{ consoleMutex };
+		return std::exchange(copyRequests, {});
+	}
 	std::vector<std::pair<std::string, bool>> TakeDevRules()
 	{
 		std::lock_guard lock{ consoleMutex };
@@ -374,5 +412,6 @@ private:
 	std::mutex                                    consoleMutex;
 	std::vector<std::string>                      consoleLines;
 	std::vector<std::pair<std::string, bool>>     devRules;
+	std::vector<CopyRequest>                      copyRequests;
 	std::optional<std::string>                    allowChange;
 };

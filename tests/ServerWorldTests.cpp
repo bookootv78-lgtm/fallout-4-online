@@ -2255,6 +2255,42 @@ TEST("server world: a help-up reaches only a player whose game says they are dow
 	CHECK(f.LoggedSoon(std::format("refused player {}'s help-up from far away", mallory)));
 }
 
+TEST("server world: a friend aboard the same flight helps up a player whose own game flies it thousands of units away")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, StateAt(1, 401.0f, 0.0f));
+	f.fake->Deliver(2, StateAt(1, -7290.0f, 0.0f));
+	const auto rides = [&](PeerId a_key, std::uint32_t a_vehicle, std::uint16_t a_alias, Protocol::RideSeat a_seat) {
+		Protocol::Ride ride;
+		ride.seat = a_seat;
+		if (a_seat != Protocol::RideSeat::kNone) {
+			ride.vehicle = a_vehicle, ride.quest = 0x05D3DE, ride.alias = a_alias;
+		}
+		f.fake->Deliver(a_key, Protocol::Encode(ride, MT::kReportRide));
+	};
+	Protocol::PlayerStatus status;
+	status.downed = true;
+	f.fake->Deliver(2, Protocol::Encode(status, MT::kReportStatus));
+	const auto helped = [&] {
+		Clear(f, { 1, 2 });
+		f.fake->Deliver(1, Protocol::Encode(Protocol::Revive{ bob }, MT::kRevive));
+		return Count(Received(f, 2), MT::kRevived);
+	};
+
+	CHECK(helped() == 0);  // no ride told: far apart
+	rides(2, 0xFFB07102, 7, Protocol::RideSeat::kPassenger);
+	CHECK(helped() == 0);  // only one of them rides
+	rides(1, 0xFFB07101, 8, Protocol::RideSeat::kGunner);
+	CHECK(helped() == 0);  // another flight
+	rides(1, 0xFFB07101, 7, Protocol::RideSeat::kGunner);
+	CHECK(helped() == 1);  // the same flight, each in their own game's bird
+	rides(1, 0, 0, Protocol::RideSeat::kNone);
+	CHECK(helped() == 0);  // got off
+	CHECK(f.LoggedSoon(std::format("refused player {}'s help-up from far away", alice)));
+}
+
 TEST("server world: a death another player reports is believed only near them, and near where another game ran the NPC")
 {
 	Fixture    f;
@@ -3906,7 +3942,7 @@ TEST("server trust: an explosion is relayed near its reporter, reliably, with no
 	f.fake->Deliver(1, Explosion(600.0f, 300.0f));
 	Sync(f, 1);  // handled in order: by the answer to this, the explosion was handled too
 	auto sent = f.fake->TakeSent(2);
-	std::erase_if(sent, [](const auto& a_sent) { return a_sent.data.empty() || a_sent.data[0] != Type(MT::kExplosion); });
+	std::erase_if(sent, [](const auto& a_sent) { return Protocol::PeekType(a_sent.data) != MT::kExplosion; });
 	REQUIRE(sent.size() == 1);
 	CHECK(sent[0].reliable);
 }
@@ -4581,7 +4617,7 @@ namespace
 			a_f, a_watcher,
 			[&](const Packets& a_packets) {
 				for (const auto& packet : a_packets) {
-					if (packet[0] == Type(MT::kPlayerStates)) {
+					if (Protocol::PeekType(packet) == MT::kPlayerStates) {
 						Note(a_heard, packet);
 					}
 				}
@@ -4638,13 +4674,13 @@ namespace
 		void Handle(const Packets& a_packets)
 		{
 			for (const auto& packet : a_packets) {
-				if (packet[0] == Type(MT::kPlayerStates)) {
+				if (Protocol::PeekType(packet) == MT::kPlayerStates) {
 					Note(heard, packet);
-				} else if (packet[0] == Type(MT::kActorDied)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorDied) {
 					const auto death = Protocol::DecodeActorDeath(packet);
 					REQUIRE(death);
 					Take(death->refId, book.Received(*death, now));
-				} else if (packet[0] == Type(MT::kWorldState)) {
+				} else if (Protocol::PeekType(packet) == MT::kWorldState) {
 					const auto world = Protocol::DecodeWorldState(packet);
 					REQUIRE(world);
 					for (const auto ref : world->deadActors) {
@@ -4845,7 +4881,7 @@ namespace
 		void Handle(const Packets& a_packets)
 		{
 			for (const auto& packet : a_packets) {
-				if (packet[0] == Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto batch = Protocol::DecodeOwners(packet);
 					REQUIRE(batch);
 					for (const auto& entry : *batch) {
@@ -4855,13 +4891,13 @@ namespace
 							owners[entry.refId] = entry.playerId;
 						}
 					}
-				} else if (packet[0] == Type(MT::kPlayerStates)) {
+				} else if (Protocol::PeekType(packet) == MT::kPlayerStates) {
 					const auto batch = Protocol::DecodePlayerStates(packet);
 					REQUIRE(batch);
 					for (const auto& entry : batch->players) {
 						lastStates[entry.playerId] = entry.state;
 					}
-				} else if (packet[0] == Type(MT::kActorStatesRelay)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorStatesRelay) {
 					const auto states = Protocol::DecodeActorStates(packet);
 					REQUIRE(states);
 					for (const auto& state : *states) {

@@ -12,7 +12,7 @@ namespace
 {
 	const auto T0 = PvpRules::Clock::time_point{} + 1h;
 
-	auto Chat(std::string_view a_text) { return Protocol::Encode(Protocol::ChatLine{ 0, std::string{ a_text } }, MT::kChat); }
+	auto Chat(std::string_view a_text) { return Protocol::Encode(Protocol::ChatLine{ 0, std::string{ a_text } }, MT::kOnlineChat); }
 
 	auto Hit(std::uint32_t a_victim, float a_damage)
 	{

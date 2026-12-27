@@ -338,6 +338,10 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 		@(2224981, 0x124F, 2195152, 'the workshop menu''s Accept drops the held piece (Workshop::UpdateActiveEdit)'),
 		@(2195152, 0x6E4, 2200898, 'Workshop::UpdateActiveEdit''s grab asks TESObjectREFR::CanBeMoved'),
 		@(2195152, 0x716, 2195158, 'Workshop::UpdateActiveEdit''s grab calls Workshop::SetFurnitureUsed'), @(2195152, 0xB4D, 2195055, 'Workshop::UpdateActiveEdit''s drop calls Workshop::MakeReferenceStatic'),
+		@(2195119, 0xCC, 2194804, 'Workshop::SetSelectedEditItem takes the old highlight off first'),
+		@(2195055, 0x68, 2202888, 'Workshop::MakeReferenceStatic looks up the worldspace''s cell at the piece''s spot'),
+		@(2195055, 0x83, 2201149, 'Workshop::MakeReferenceStatic hands a piece dropped in another cell over to it (TESObjectREFR::MoveRefToNewSpace)'),
+		@(2229712, 0x205, 2201149, 'the engine''s move of an actor to a spot hands it over to the cell there (TESObjectREFR::MoveRefToNewSpace)'),
 		@(2195152, 0x1165, 2195158, 'Workshop::UpdateActiveEdit''s drop calls Workshop::SetFurnitureUsed'), @(2195152, 0x1198, 2195288, 'Workshop::UpdateActiveEdit''s drop asks the moved event''s source'),
 		@(2194932, 0x9, 2195288, 'Workshop::RegisterForItemMoved asks the moved event''s source'),
 		@(2194899, 0x12, 2192700, 'Workshop::Repair clears the piece''s destruction first (BGSDestructibleObjectForm::ClearDestruction)'),
@@ -619,6 +623,17 @@ if ($null -ne $cameraPush) {
 		$at = $fn + $site[1]
 		$call = BytesAt $at 5
 		Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $cameraPush) ('{0}+0x{1:X} (+{2:X}) calls the camera''s push' -f $site[0], $site[1], $at)
+	}
+}
+# The kill's look for the actor's ride (Downed.cpp's RideOfHook): it comes before the kill's question whether the actor may die,
+# and the plugin checks the call itself at load.
+$kill = Resolve 2230339
+$rideOf = Resolve 2200870
+$mayDie = Resolve 2229623
+if (($null -ne $kill) -and ($null -ne $rideOf) -and ($null -ne $mayDie)) {
+	foreach ($site in @(@(0x52F, $rideOf, 'looks for the actor''s ride'), @(0x9F9, $mayDie, 'asks whether the actor may die'))) {
+		$call = BytesAt ($kill + $site[0]) 5
+		Report ($call[0] -eq 0xE8 -and ($kill + $site[0] + 5 + [BitConverter]::ToInt32($call, 1)) -eq $site[1]) ('the kill {0} at +0x{1:X}' -f $site[2], $site[0])
 	}
 }
 # The camera's SetState (Downed.cpp EndTransition): the current state (+28) told its End (vtable +50), then the new one

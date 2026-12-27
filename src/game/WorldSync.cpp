@@ -1,3 +1,4 @@
+#include "game/Trades.h"
 #include "game/WorldSync.h"
 #include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
@@ -40,6 +41,8 @@
 #include "game/InventoryNow.h"
 #include "game/ItemCopies.h"
 #include "game/KillBlasts.h"
+#include "game/LiftRules.h"
+#include "game/Lifts.h"
 #include "game/LinkedTargets.h"
 #include "game/LogPace.h"
 #include "game/LootScope.h"
@@ -1882,7 +1885,8 @@ namespace WorldSync
 			{
 				// Shared storage's own changes (a friend's copy shown, a refused move undone) and Gifts' (a gift's copy, a take held
 				// back or granted): never a move of the player's.
-				if (Storage::Applying() || Gifts::Applying()) {
+				// Trades' (giving a friend an item directly), and the player's moves into and out of its window: no container of the world.
+				if (Storage::Applying() || Gifts::Applying() || Trades::Applying() || Trades::IsBox(a_event.oldContainerFormID) || Trades::IsBox(a_event.newContainerFormID)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				// Only moves the local player makes. Changes we apply for other players go between a
@@ -2056,6 +2060,9 @@ namespace WorldSync
 			{
 				const auto& target = a_event.objectActivated;
 				const auto& by = a_event.actionRef;
+				if (Lifts::Pressing()) {
+					return RE::BSEventNotifyControl::kContinue;  // a friend's press, made in our player's name (Lifts.h)
+				}
 				if (by && by->IsPlayerRef()) {
 					FrameLoans::OnPlayerActivated(target.get());  // their own fusion cores, before the game puts one into a friend's frame (FrameLoans.h)
 					QuestSync::OnPlayerActivated();  // a menu it opens (a workbench, a bobblehead's inspection) is our player's (CatchUpMenus)
@@ -2553,7 +2560,7 @@ namespace WorldSync
 				}
 			}
 			for (auto& packet : loot.Report(a_moves, engine)) {
-				if (const auto change = !packet.empty() && packet[0] == static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer) ? Protocol::DecodeContainerChange(packet) : std::nullopt) {
+				if (const auto change = Protocol::PeekType(packet) == Protocol::MessageType::kReportContainer ? Protocol::DecodeContainerChange(packet) : std::nullopt) {
 					Trace::Mark(Trace::MarkId::kLootSent, change->container, change->item);  // the engine trace's ring, when it records
 				}
 				Queue(std::move(packet));
@@ -4329,6 +4336,11 @@ namespace WorldSync
 		lootRule.OnSessionLeft();
 	}
 
+	bool OnFriendlyFire(bool a_on)
+	{
+		return friendlyFire.exchange(a_on) != a_on;
+	}
+
 	bool FriendlyFire()
 	{
 		return friendlyFire.load(std::memory_order_relaxed);
@@ -4413,13 +4425,16 @@ namespace WorldSync
 					// A gate's terminal can be down the corridor. An ambush's creature runs in their game wherever they stand
 					// in its loaded cells (AmbushShare::REACH).
 					const auto  reach = IsSharedGate(ref) ? SharedGates::REACH : IsAmbush(ref) ? AmbushShare::REACH : IsLairControl(ref) ? LairDoors::REACH : ACTIVATION_REACH;
-					if (!senderAt || senderAt->GetDistance(ref->data.location) > reach) {
+					// A door on a lift's car rides with it (LiftRules::Apart).
+					const auto  at = [](const RE::NiPoint3& a_point) { return LiftRules::At{ a_point.x, a_point.y, a_point.z }; };
+					const float apart = senderAt ? LiftRules::Apart(at(*senderAt), at(ref->data.location), at(ref->Get3D()->world.translate)) : 0.0f;
+					if (!senderAt || apart > reach) {
 						refusedStates.Keep(a_state, Clock::now());
 						if (!a_retry) {
 							++refStatesRefused;
 							REX::INFO("WorldSync: {:08X} (cell {:08X}) state from player {} refused: they are {} away; offered again for {} s", a_state.refId,
 								thingCell ? thingCell->GetFormID() : 0, a_state.playerId,
-								senderAt ? std::format("{:.0f}", senderAt->GetDistance(ref->data.location)) : std::format("nowhere known ({})", why.empty() ? "no cell to compare with" : why),
+								senderAt ? std::format("{:.0f}", apart) : std::format("nowhere known ({})", why.empty() ? "no cell to compare with" : why),
 								std::chrono::duration_cast<std::chrono::seconds>(DoorShare::Refused::KEEP).count());
 						}
 						return;
@@ -4522,7 +4537,7 @@ namespace WorldSync
 		return a_actor ? StartWaitingFor(a_actor) : nullptr;
 	}
 
-	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId)
+	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId, Protocol::LiftFloor a_floor)
 	{
 		if (!InWorld() || Story::InOpening() || !IsShareableRef(a_refId)) {
 			return;
@@ -4532,8 +4547,8 @@ namespace WorldSync
 			return;  // not where we are: whatever it drives reaches us as a door state, or not at all
 		}
 		const auto base = ref->GetObjectReference();
-		if (!base || !base->Is(RE::ENUM_FORM_ID::kACTI)) {
-			return;
+		if (!base || (!base->Is(RE::ENUM_FORM_ID::kACTI) && (!base->Is(RE::ENUM_FORM_ID::kDOOR) || a_floor == Protocol::LiftFloor::kNone))) {
+			return;  // a door only as what calls a lift
 		}
 		// A shared gate pressed by hand: its state follows (SharedGates), where a replayed press would toggle it, the
 		// wrong way if ours and theirs disagree.
@@ -4550,7 +4565,17 @@ namespace WorldSync
 		// Only a press by someone standing at the thing: a report naming a far-away activator (or
 		// from a player we know nothing about) would run its script here on their say-so.
 		const auto senderAt = RemotePlayers::PositionOf(a_playerId);
-		if (!senderAt || senderAt->GetDistance(ref->data.location) > ACTIVATION_REACH) {
+		const auto at = [](const RE::NiPoint3& a_point) { return LiftRules::At{ a_point.x, a_point.y, a_point.z }; };
+		if (!senderAt || !LiftRules::PressedBeside(at(*senderAt), at(ref->data.location), at(ref->Get3D()->world.translate), a_floor != Protocol::LiftFloor::kNone, ACTIVATION_REACH)) {
+			++activationsRefused;
+			return;
+		}
+		// A lift goes to the floor theirs went to (Lifts), and a load elevator's own panel never takes our player along from afar.
+		if (Lifts::TakePress(*ref, a_playerId, a_floor)) {
+			++activationsApplied;
+			return;
+		}
+		if (base->Is(RE::ENUM_FORM_ID::kDOOR) || Lifts::TakesUsAway(*ref)) {
 			++activationsRefused;
 			return;
 		}
@@ -5012,6 +5037,7 @@ namespace WorldSync
 	{
 		MainThread::Assert("WorldSync::Frame");
 		PutBackLandedProtections(Clock::now());  // first: a kill the last frame's task queue landed
+		Lifts::Frame();
 		CopyWatch::Frame();
 		std::vector<std::uint32_t> newDeaths;
 		std::vector<std::pair<std::uint32_t, bool>> newLoads;
@@ -5151,8 +5177,11 @@ namespace WorldSync
 			// A button, switch or lever: the others press it too, so what it drives happens in their games. Not a trap: its
 			// state is shared (Traps), and a press replayed by our stand-in would disarm theirs and give their player the XP.
 			const auto base = RE::TESForm::GetFormByID(activation.base);
-			if (base && base->Is(RE::ENUM_FORM_ID::kACTI) && !Traps::IsTrap(SaveGuard::LookUp<RE::TESObjectREFR>(activation.ref))) {
-				Queue(Protocol::Encode(Protocol::Activation{ 0, activation.ref }, Protocol::MessageType::kReportActivation));
+			// A lift's button says which floor its lift goes to, and so does a lift's outer door, the only door that goes this way.
+			const auto ref = base && (base->Is(RE::ENUM_FORM_ID::kACTI) || base->Is(RE::ENUM_FORM_ID::kDOOR)) ? SaveGuard::LookUp<RE::TESObjectREFR>(activation.ref) : nullptr;
+			const auto floor = ref ? Lifts::OurPress(*ref) : Protocol::LiftFloor::kNone;
+			if (base && (base->Is(RE::ENUM_FORM_ID::kACTI) ? !Traps::IsTrap(ref) : floor != Protocol::LiftFloor::kNone)) {
+				Queue(Protocol::Encode(Protocol::Activation{ .refId = activation.ref, .floor = floor }, Protocol::MessageType::kReportActivation));
 				++activationsSent;
 			}
 		}
@@ -5370,7 +5399,7 @@ namespace WorldSync
 
 	void Unsent(std::span<const std::uint8_t> a_packet)
 	{
-		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kReportContainer) {
 			return;
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet); change && Protocol::IsBuiltHolder(*change)) {
@@ -5381,7 +5410,7 @@ namespace WorldSync
 
 	void Sent(std::span<const std::uint8_t> a_packet)
 	{
-		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kReportContainer) {
 			return;
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet)) {
@@ -5454,6 +5483,7 @@ namespace WorldSync
 
 	void Reset()
 	{
+		Lifts::Reset();
 		EventTap::OnSessionEnd();  // the sinks on the sources are listed again in the next session
 		// No lift waits past the session (KillNamingNoKiller). After a load (its thread) none is left: Session put them back
 		// before it, in the world they name.

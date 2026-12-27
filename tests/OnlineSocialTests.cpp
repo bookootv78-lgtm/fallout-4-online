@@ -31,7 +31,7 @@ namespace
 		return std::ranges::any_of(a_lines, [&](const std::string& a_line) { return a_line.find(a_text) != std::string::npos; });
 	}
 
-	auto Chat(std::string_view a_text) { return Protocol::Encode(Protocol::ChatLine{ 0, std::string{ a_text } }, MT::kChat); }
+	auto Chat(std::string_view a_text) { return Protocol::Encode(Protocol::ChatLine{ 0, std::string{ a_text } }, MT::kOnlineChat); }
 
 	// Their game's status: playing this character at this level (what the server judges server characters by).
 	void Status(Fixture& a_f, PeerId a_peer, std::uint64_t a_character, std::uint16_t a_level)

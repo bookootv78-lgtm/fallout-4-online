@@ -1,4 +1,6 @@
 #include "game/Online.h"
+
+#include "game/Chat.h"
 #include "game/Extras.h"
 
 #include "game/Hud.h"
@@ -37,7 +39,7 @@ namespace Online
 
 		RE::PlayerCharacter* Player() { return RE::PlayerCharacter::GetSingleton(); }
 
-		void Send(const Protocol::TradeMsg& a_msg) { outgoing.push_back(Protocol::Encode(a_msg, Protocol::MessageType::kTrade)); }
+		void Send(const Protocol::TradeMsg& a_msg) { outgoing.push_back(Protocol::Encode(a_msg, Protocol::MessageType::kOnlineTrade)); }
 
 		std::string NameOf(std::uint32_t a_player)
 		{
@@ -178,7 +180,7 @@ namespace Online
 		if (a_text.find_first_not_of(' ') == std::string::npos) {
 			return;
 		}
-		outgoing.push_back(Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kChat));
+		outgoing.push_back(Protocol::Encode(Protocol::ChatLine{ 0, a_text.substr(0, Protocol::MAX_CHAT_LENGTH) }, Protocol::MessageType::kOnlineChat));
 	}
 
 	void ApplyChat(const Protocol::ChatLine& a_line)
@@ -193,7 +195,11 @@ namespace Online
 			chat.pop_front();
 		}
 		++serial;
-		Hud::Notify(line);  // the HUD's message list: shown for a few seconds, then it fades
+		// The chat box's list and the HUD's message list (Chat). Our own line came back from the server: the box has it
+		// already, as "You: ...".
+		if (a_line.playerId == 0 || a_line.playerId != localId) {
+			Chat::HearLine(line);
+		}
 	}
 
 	std::vector<std::string> RecentChat()

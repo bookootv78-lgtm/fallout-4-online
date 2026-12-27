@@ -5,7 +5,7 @@
 Fallout 4 Online is one always-on Fallout 4 server that everyone plays on together. All the hard parts come from
 F4Multiplayer by Jolley71717: syncing players, NPCs, combat, loot and quests. This fork adds a one-click launcher
 that connects you to the server by itself, a fast start in Diamond City, chat, trading and rules for a shared public
-server. It is built on F4Multiplayer **0.37.0** and keeps that protocol version.
+server. It is built on F4Multiplayer **0.40.2** and keeps that protocol version.
 
 **There is exactly one server.** It runs on the project owner's PC and the launcher connects to it by itself when you
 start the game. There is no hosting your own game, no server list, no joining someone else's game and no address or
@@ -126,6 +126,7 @@ How far along each feature and fix for the next release is. Click the picture fo
 ## Requirements
 
 - Fallout 4 **1.11.240** (built and tested on the Steam version; without Steam you host and join by address, see [Playing without Steam](dist/INSTALL.md#playing-without-steam))
+- Older versions are experimental: 1.11.169, 1.11.191 and 1.11.221. Only 1.11.191 has been played with two players, see [Older versions of the game](dist/INSTALL.md#older-versions-of-the-game)
 - [F4SE](https://f4se.silverlock.org/) 0.7.9
 - [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327) (1.11.240 version)
 
@@ -180,7 +181,8 @@ Steam's part.
 
 The mod keeps its settings, logs and crash reports on your PC (see [INSTALL.md](dist/INSTALL.md), "Problems"). A bug
 report is a file you attach yourself, and the mod takes names, Steam IDs, addresses and your Windows user name out of it
-first.
+first. A friend you play with can ask for yours to go with theirs. It is sent only if you pick *Send* when asked, each
+time, with the same things taken out first, through the session to that friend alone.
 
 ## Code signing policy
 
