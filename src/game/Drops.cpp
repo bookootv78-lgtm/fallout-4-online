@@ -1585,7 +1585,7 @@ namespace Drops
 			DropBook::ItemFacts facts;
 			facts.kind = KindOf(a_object);
 			facts.count = a_count;
-			facts.featured = Featured(a_object);
+			facts.featured = ItemCopies::Featured(a_object);
 			facts.runtimeBase = a_object->IsCreated();
 			facts.questItem = InventoryStacks::QuestItem(a_extra);
 			if (const auto instance = a_extra ? a_extra->GetByType<RE::BGSObjectInstanceExtra>() : nullptr; instance && instance->values) {
